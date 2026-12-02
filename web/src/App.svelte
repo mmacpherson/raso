@@ -6,7 +6,6 @@
     Code2,
     Cpu,
     ExternalLink,
-    Layers,
     Package,
     RefreshCw,
     SlidersHorizontal,
@@ -274,13 +273,31 @@
   <header class="hero">
     <div class="hero-top">
       <div class="brand">
-        <Layers size={26} />
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" />
+          <circle cx="16" cy="7" r="4" />
+          <path d="M11 14h7v6h-7" />
+        </svg>
         <h1>raso</h1>
-        <span class="pill">Rust → WASM</span>
+        <span class="pill">high dimensions, low profile.</span>
       </div>
       <nav class="links">
         <a href="https://github.com/mmacpherson/raso" target="_blank" rel="noreferrer">
           <Code2 size={16} /> GitHub
+        </a>
+        <a href="https://pypi.org/project/raso/" target="_blank" rel="noreferrer">
+          <Package size={16} /> PyPI
         </a>
         <a href="https://crates.io/crates/raso" target="_blank" rel="noreferrer">
           <Package size={16} /> crates.io

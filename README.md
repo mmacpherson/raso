@@ -1,6 +1,24 @@
 # raso
 
-Pure-Rust dimensionality reduction and density clustering with Python `abi3` bindings, WebAssembly bindings, and an interactive comparison demo. Methods include PCA, PPCA, truncated SVD, kernel PCA, classical MDS, spectral embedding, Isomap, PaCMAP, UMAP, t-SNE, and HDBSCAN.
+<p align="center">
+  <img src="assets/raso-banner.jpg" alt="raso — high dimensions, low profile." width="100%">
+</p>
+
+[![CI](https://github.com/mmacpherson/raso/actions/workflows/ci.yml/badge.svg)](https://github.com/mmacpherson/raso/actions/workflows/ci.yml)
+[![Pages](https://github.com/mmacpherson/raso/actions/workflows/pages.yml/badge.svg)](https://mmacpherson.github.io/raso/)
+
+[![PyPI](https://img.shields.io/pypi/v/raso.svg)](https://pypi.org/project/raso/)
+[![crates.io](https://img.shields.io/crates/v/raso.svg)](https://crates.io/crates/raso)
+[![Python versions](https://img.shields.io/pypi/pyversions/raso.svg)](https://pypi.org/project/raso/)
+[![Downloads](https://img.shields.io/pypi/dm/raso.svg)](https://pypi.org/project/raso/)
+
+[![License](https://img.shields.io/github/license/mmacpherson/raso.svg)](https://github.com/mmacpherson/raso/blob/main/LICENSE)
+[![Operating System](https://img.shields.io/badge/OS-Linux_%7C_macOS_%7C_Windows-blue)](https://pypi.org/project/raso/)
+[![Built with uv](https://img.shields.io/badge/Built%20with-uv-purple.svg)](https://github.com/astral-sh/uv)
+
+**High dimensions, low profile.**
+
+Pure-Rust dimensionality reduction and density clustering with Python `abi3` bindings, WebAssembly bindings, and an [interactive comparison demo](https://mmacpherson.github.io/raso/). Methods include PCA, PPCA, truncated SVD, kernel PCA, classical MDS, spectral embedding, Isomap, PaCMAP, UMAP, t-SNE, and HDBSCAN.
 
 *Raso* (Spanish: flat, level, open, unobstructed) is about flattening high-dimensional embeddings into a 2D/3D plane where structure and clusters become legible.
 
