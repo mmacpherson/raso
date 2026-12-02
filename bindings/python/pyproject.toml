@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "raso"
 version = "0.2.0"
-description = "Pure-Rust PCA, PPCA, MDS, UMAP, t-SNE, and HDBSCAN for Python (abi3 wheels)"
+description = "Pure-Rust dimensionality reduction and density clustering for Python (abi3 wheels)"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Mike Macpherson" }]

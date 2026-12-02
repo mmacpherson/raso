@@ -27,3 +27,5 @@ raso-tsne = { path = "crates/raso-tsne", version = "0.2.0", default-features = f
 raso-umap = { path = "crates/raso-umap", version = "0.2.0", default-features = false }
 raso-pca = { path = "crates/raso-pca", version = "0.2.0", default-features = false }
 raso-mds = { path = "crates/raso-mds", version = "0.2.0", default-features = false }
+raso-manifold = { path = "crates/raso-manifold", version = "0.2.0", default-features = false }
+raso-pacmap = { path = "crates/raso-pacmap", version = "0.2.0", default-features = false }

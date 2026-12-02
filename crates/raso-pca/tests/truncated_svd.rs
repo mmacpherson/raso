@@ -167,3 +167,12 @@ proptest! {
         prop_assert!(error(&a.components().unwrap().t().dot(a.components().unwrap()),&b.components().unwrap().t().dot(b.components().unwrap()))<1e-16);
     }
 }
+
+#[test]
+fn centered_variance_preserves_representable_variation_on_large_offset() {
+    let x = array![[1e16], [1e16 + 2.], [1e16 + 4.]];
+    let mut m = TruncatedSvd::new().n_components(1);
+    m.fit(x.view()).unwrap();
+    close(m.explained_variance().unwrap()[0], 8. / 3., 1e-12);
+    close(m.explained_variance_ratio().unwrap()[0], 1., 1e-12);
+}

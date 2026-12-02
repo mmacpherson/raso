@@ -1,6 +1,6 @@
 # raso
 
-Pure-Rust manifold projection and density clustering (**PCA**, **probabilistic PCA**, **classical MDS**, **UMAP**, and **HDBSCAN**, with WASM bindings and a browser demo; **t-SNE** and Python `abi3` bindings are planned).
+Pure-Rust dimensionality reduction and density clustering with Python `abi3` bindings, WebAssembly bindings, and an interactive comparison demo. Methods include PCA, PPCA, truncated SVD, kernel PCA, classical MDS, spectral embedding, Isomap, PaCMAP, UMAP, t-SNE, and HDBSCAN.
 
 *Raso* (Spanish: flat, level, open, unobstructed) is about flattening high-dimensional embeddings into a 2D/3D plane where structure and clusters become legible.
 
@@ -8,9 +8,12 @@ Pure-Rust manifold projection and density clustering (**PCA**, **probabilistic P
 
 | Crate | Purpose |
 | --- | --- |
-| [`raso`](crates/raso) | Facade with `pca`, `mds`, `umap`, `hdbscan`, and `parallel` features |
-| [`raso-pca`](crates/raso-pca) | Exact centered PCA and low-rank probabilistic PCA EM |
+| [`raso`](crates/raso) | Feature-gated facade: `pca`, `svd`, `kernel-pca`, `mds`, `spectral`, `isomap`, `pacmap`, `umap`, `tsne`, `hdbscan`, and `parallel` |
+| [`raso-pca`](crates/raso-pca) | Exact centered PCA, low-rank PPCA EM, uncentered truncated SVD and kernel PCA |
 | [`raso-mds`](crates/raso-mds) | Classical MDS from features or precomputed distances |
+| [`raso-manifold`](crates/raso-manifold) | Spectral embedding (Laplacian Eigenmaps), reusable exact kNN graph and Isomap |
+| [`raso-pacmap`](crates/raso-pacmap) | Exact-neighbor PaCMAP with three-phase optimization |
+| [`raso-tsne`](crates/raso-tsne) | Exact t-SNE |
 | [`raso-umap`](crates/raso-umap) | Pure-Rust UMAP dimensionality reduction |
 | [`raso-hdbscan`](crates/raso-hdbscan) | Pure-Rust HDBSCAN density-based clustering (EOM and Leaf selection, membership probabilities, persistence) |
 
@@ -119,10 +122,47 @@ cargo check --workspace --no-default-features --target wasm32-unknown-unknown
 
 ## Roadmap
 
-- `raso-tsne` crate
-- `bindings/python` (PyO3 `abi3-py311` wheels for Python 3.11–3.15+)
 - Approximate k-NN (NN-Descent) for larger datasets in `raso-umap`
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+
+## Additional dimensionality reduction methods
+
+```rust
+use raso::{svd::TruncatedSvd, kernel_pca::{Kernel, KernelPca},
+           spectral::SpectralEmbedding, isomap::Isomap, pacmap::Pacmap};
+// x is an ndarray feature matrix; choose k < n_samples for graph methods.
+let linear = TruncatedSvd::new().n_components(2).fit_transform(x.view())?;
+let nonlinear = KernelPca::new().n_components(2)
+    .kernel(Kernel::Rbf { gamma: 0.1 }).fit_transform(x.view())?;
+let spectral = SpectralEmbedding::new().n_neighbors(10).fit_transform(x.view())?;
+let geodesic = Isomap::new().n_neighbors(10).fit_transform(x.view())?;
+let pairwise = Pacmap::new().n_neighbors(10).random_state(42).fit_transform(x.view())?;
+```
+
+- **Truncated SVD (LSA)** leaves the mean intact and diagonalizes a dense feature Gram matrix. Component rows are orthonormal; singular values are descending, while explained variances describe the *centered population variance* of the uncentered scores (as in scikit-learn). Supports `transform` and `inverse_transform`. Cost is O(n d² + d³), memory O(n d + d²). It accepts dense matrices, not sparse text matrices; it is not a randomized or sparse SVD solver.
+- **Kernel PCA** centers an RBF, polynomial or cosine Gram matrix. Positive modes yield nonlinear coordinates; requested zero modes are zero-filled. Out-of-sample `transform` uses the training kernel means. RBF gamma is positive; polynomial gamma is positive, degree is a positive integer and coef0 is nonnegative. Cosine treats zero rows as zero similarity. Cost O(n² d + n³), memory O(n² + n d). No inverse feature map is fitted.
+- **Spectral embedding** uses the symmetrized directed kNN connectivity graph, W=(A+Aᵀ)/2, excluding self edges. It solves the normalized Laplacian and returns D⁻¹ᐟ²u for the smallest nontrivial modes, so coordinates are degree-orthonormal. The connected graph's trivial mode is omitted. `KnnGraph`, `affinity()` and `normalized_laplacian()` are available for reuse and diagnosis. No out-of-sample transform is defined.
+- **Isomap** uses a union kNN distance graph, exact all-pairs shortest paths and classical MDS. Out-of-sample `transform` extends geodesics through nearest training neighbors and projects into the fitted MDS axes. Negative MDS modes remain in the diagnostic spectrum; output uses positive modes. Spectral embedding and Isomap both reject disconnected graphs: increase neighbors or analyze components separately. Both use dense O(n²) storage and bounded O(n³) eigensolver/shortest-path work; these are small-to-medium dataset implementations.
+- **PaCMAP** uses exact locally scaled nearest neighbors, second-of-six mid-near sampling and nonneighbor further pairs. The original three-phase rational losses use Adam, with defaults [100,100,250] iterations. Seeded Gaussian initialization and f64 arithmetic are deterministic but do not reproduce the reference Python RNG/approximate-neighbor trajectory. Tiny datasets clamp pair counts to available distinct candidates. Exact neighbor search costs O(n² d) with O(n²) memory, then O(n k q) optimization per iteration for embedding dimension q and fixed pair ratios. Pair diagnostics and scalar loss/gradient helpers support independent checks.
+
+The new implementations are serial and require no native BLAS/LAPACK; `parallel` remains a supported feature gate. Finite numerical range failures return errors rather than invalid embeddings. Eigenvector signs and bases in repeated eigenspaces are not uniquely identifiable: compare reconstructed kernels/distances or subspaces, not coordinate signs.
+
+### Python estimators
+
+```python
+from raso import TruncatedSVD, KernelPCA, SpectralEmbedding, Isomap, PaCMAP
+svd = TruncatedSVD(n_components=2).fit(X)
+coordinates = svd.transform(X)
+coordinates = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
+coordinates = SpectralEmbedding(n_neighbors=10).fit_transform(X)
+coordinates = Isomap(n_neighbors=10).fit_transform(X)
+coordinates = PaCMAP(n_neighbors=10, n_iter=450, random_state=42).fit_transform(X)
+```
+
+These new classes implement `fit(X, y=None)`, `fit_transform`, `get_params`, `set_params`, cloning/pipeline support and `n_features_in_`, without requiring scikit-learn at runtime. SVD, kernel PCA and Isomap also implement fitted `transform`; SVD has `inverse_transform`. Only dense array-like input is supported. Python kernel PCA defaults `gamma=None` to 1/n_features; the Rust default is gamma=1. Python/WASM PaCMAP's total `n_iter` is divided in the 100:100:250 ratio with at least one iteration per phase (minimum total 3). Spectral embedding counts *nonself* neighbors, so compare to scikit-learn connectivity graphs with their self-neighbor convention accounted for.
+
+All five methods are available in the browser's A/B selectors. Kernel and gamma controls apply to kernel PCA; graph neighbors applies to spectral embedding, Isomap and PaCMAP, while UMAP retains its sidebar controls. Dense nonlinear solvers can take longer on larger samples. Linear axes, kernel coordinates, geodesic distances and neighbor layouts answer different questions: a cleaner-looking cluster separation alone does not establish better preservation.

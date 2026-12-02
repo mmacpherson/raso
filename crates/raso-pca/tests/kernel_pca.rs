@@ -171,3 +171,74 @@ proptest! {
   let e=a.eigenvalues().unwrap();for j in 1..e.len(){prop_assert!(e[j]<=e[j-1]+1e-12);prop_assert!(e[j]>=0.);}
  }
 }
+
+#[test]
+fn constant_kernel_non_power_of_two_sample_count_has_no_spurious_mode() {
+    let x = Array2::from_elem((7, 2), 3.);
+    let mut m = KernelPca::new().n_components(2);
+    let y = m.fit_transform(x.view()).unwrap();
+    assert!(m.eigenvalues().unwrap().iter().all(|v| *v == 0.));
+    assert!(y.iter().all(|v| *v == 0.));
+}
+
+#[test]
+fn near_constant_rbf_preserves_small_genuine_embedding_mode() {
+    let x = array![[0.], [1.], [3.], [7.]];
+    // As s tends to zero, H exp(-s² D²) H / s² -> 2 H X Xᵀ H.
+    let centered_x = &x - 2.75;
+    let expected = 2. * centered_x.dot(&centered_x.t());
+    for scale in [1e-4, 1e-5, 1e-6, 1e-7, 1e-8] {
+        let mut m = KernelPca::new()
+            .n_components(3)
+            .kernel(Kernel::Rbf { gamma: 1. });
+        let scaled = &x * scale;
+        let y = m.fit_transform(scaled.view()).unwrap();
+        let normalized = &y / scale;
+        assert!(error(&normalized.dot(&normalized.t()), &expected) < 1e-8);
+        let transformed = m.transform(scaled.view()).unwrap();
+        assert!(error(&(&transformed / scale), &normalized) < 1e-12);
+    }
+}
+
+#[test]
+fn polynomial_large_constant_offset_preserves_nonconstant_geometry() {
+    let x = array![[0.], [1.], [3.], [7.]];
+    let c = 1e12_f64;
+    // (c+xy)^2 - c² = 2c xy + x²y²; center the nonconstant terms.
+    let shifted = Array2::from_shape_fn((4, 4), |(i, j)| {
+        2. * c * x[[i, 0]] * x[[j, 0]] + (x[[i, 0]] * x[[j, 0]]) * (x[[i, 0]] * x[[j, 0]])
+    });
+    let expected = centered(&shifted) / c;
+    let mut m = KernelPca::new().n_components(3).kernel(Kernel::Polynomial {
+        gamma: 1.,
+        degree: 2,
+        coef0: c,
+    });
+    let y = m.fit_transform(x.view()).unwrap() / c.sqrt();
+    assert!(error(&y.dot(&y.t()), &expected) < 1e-12);
+}
+
+#[test]
+fn near_constant_cosine_preserves_small_genuine_embedding_mode() {
+    let t = [0., 1., 3., 7.];
+    let centered_t = array![[-2.75], [-1.75], [0.25], [4.25]];
+    let expected = centered_t.dot(&centered_t.t());
+    for scale in [1e-4, 1e-5, 1e-6, 1e-7, 1e-8] {
+        let x = Array2::from_shape_fn((4, 2), |(i, j)| if j == 0 { 1. } else { t[i] * scale });
+        let mut m = KernelPca::new().n_components(3).kernel(Kernel::Cosine);
+        let y = m.fit_transform(x.view()).unwrap();
+        let normalized = &y / scale;
+        assert!(error(&normalized.dot(&normalized.t()), &expected) < 1e-8);
+        let z = m.transform(x.view()).unwrap() / scale;
+        assert!(error(&z, &normalized) < 1e-12);
+        let held = array![[1., 2. * scale], [0., 0.]];
+        let both = m.transform(held.view()).unwrap();
+        let single = m.transform(array![[1., 2. * scale]].view()).unwrap();
+        assert!(both.iter().all(|v| v.is_finite()));
+        for k in 0..3 {
+            close(both[[0, k]], single[[0, k]], 1e-15);
+        }
+        let norm = single.row(0).iter().fold(0_f64, |r, v| r.hypot(v / scale));
+        close(norm, 0.75, 1e-6);
+    }
+}

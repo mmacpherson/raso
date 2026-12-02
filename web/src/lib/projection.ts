@@ -4,11 +4,14 @@ export interface ProjectionInput {
   nSamples: number;
   nFeatures: number;
 }
-export type ProjectionMethod = "pca" | "ppca" | "mds" | "umap" | "tsne";
+export type ProjectionMethod = "pca" | "ppca" | "mds" | "umap" | "tsne" | "svd" | "kernel_pca" | "spectral" | "isomap" | "pacmap";
 export const METHODS: { id: ProjectionMethod; label: string }[] = [
   { id: "pca", label: "PCA" }, { id: "ppca", label: "PPCA (EM)" },
   { id: "mds", label: "Classical MDS" }, { id: "umap", label: "UMAP" },
   { id: "tsne", label: "t-SNE" },
+  { id: "svd", label: "Truncated SVD" }, { id: "kernel_pca", label: "Kernel PCA" },
+  { id: "spectral", label: "Spectral embedding" }, { id: "isomap", label: "Isomap" },
+  { id: "pacmap", label: "PaCMAP" },
 ];
 export interface ProjectionOptions {
   nNeighbors: number;
@@ -20,8 +23,18 @@ export interface ProjectionOptions {
   ppcaTol: number;
   tsnePerplexity?: number;
   tsneIter?: number;
+  kernel?: "rbf" | "poly" | "cosine";
+  kernelGamma?: number;
+  kernelDegree?: number;
+  pacmapIter?: number;
+  graphNeighbors?: number;
 }
 export interface ProjectionBackend {
+  svd_fit_transform(data: Float64Array, n: number, d: number, k: number): Float64Array;
+  kernel_pca_fit_transform(data: Float64Array, n: number, d: number, k: number, kernel: string, gamma: number, degree: number, coef0: number): Float64Array;
+  spectral_fit_transform(data: Float64Array, n: number, d: number, k: number, neighbors: number): Float64Array;
+  isomap_fit_transform(data: Float64Array, n: number, d: number, k: number, neighbors: number): Float64Array;
+  pacmap_fit_transform(data: Float64Array, n: number, d: number, k: number, neighbors: number, iterations: number, seed: bigint): Float64Array;
   pca_fit_transform(data: Float64Array, n: number, d: number, k: number): Float64Array;
   ppca_fit_transform(data: Float64Array, n: number, d: number, k: number, iterations: number, tol: number, seed: bigint): Float64Array;
   mds_fit_transform(data: Float64Array, n: number, d: number, k: number): Float64Array;
@@ -40,11 +53,16 @@ export function project(method: ProjectionMethod, input: ProjectionInput, option
   if (n < 2 || d < 1 || data.length !== n * d || !data.every(Number.isFinite)) {
     throw new Error("Projection requires a finite rectangular dataset with at least two rows.");
   }
-  const k = method === "ppca" ? Math.min(2, d - 1, n - 1) : Math.min(2, d, n);
+  const k = method === "ppca" ? Math.min(2, d - 1, n - 1) : method === "spectral" ? Math.min(2, n - 1) : method === "pca" || method === "svd" ? Math.min(2, d, n) : Math.min(2, n);
   if (k < 1) throw new Error("PPCA needs at least two input features.");
   const start = clock();
   let raw: Float64Array;
   switch (method) {
+    case "svd": raw = backend.svd_fit_transform(data, n, d, k); break;
+    case "kernel_pca": raw = backend.kernel_pca_fit_transform(data, n, d, k, options.kernel ?? "rbf", options.kernelGamma ?? 1 / d, options.kernelDegree ?? 3, 1); break;
+    case "spectral": raw = backend.spectral_fit_transform(data, n, d, k, Math.min(options.graphNeighbors ?? options.nNeighbors, n - 1)); break;
+    case "isomap": raw = backend.isomap_fit_transform(data, n, d, k, Math.min(options.graphNeighbors ?? options.nNeighbors, n - 1)); break;
+    case "pacmap": raw = backend.pacmap_fit_transform(data, n, d, k, Math.min(options.graphNeighbors ?? options.nNeighbors, n - 1), options.pacmapIter ?? 450, BigInt(options.seed)); break;
     case "pca": raw = backend.pca_fit_transform(data, n, d, k); break;
     case "ppca": raw = backend.ppca_fit_transform(data, n, d, k, options.ppcaMaxIter, options.ppcaTol, BigInt(options.seed)); break;
     case "mds": raw = backend.mds_fit_transform(data, n, d, k); break;

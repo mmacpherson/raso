@@ -450,7 +450,9 @@ name = "raso"
 version = "0.2.0"
 dependencies = [
  "raso-hdbscan",
+ "raso-manifold",
  "raso-mds",
+ "raso-pacmap",
  "raso-pca",
  "raso-tsne",
  "raso-umap",

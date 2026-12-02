@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Python (PyO3 abi3) bindings for raso (PCA, PPCA, MDS, UMAP, t-SNE, HDBSCAN)"
+description = "Python (PyO3 abi3) bindings for raso dimensionality reduction and clustering"
 
 [lib]
 name = "_raso"

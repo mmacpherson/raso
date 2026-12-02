@@ -288,7 +288,7 @@
       </nav>
     </div>
     <p class="subtitle">
-      Pure-Rust <strong>PCA, PPCA, MDS, UMAP</strong> and <strong>HDBSCAN</strong> compiled to
+      Pure-Rust <strong>linear and nonlinear projections</strong> and <strong>HDBSCAN</strong> compiled to
       WebAssembly — running 100% locally in your browser with no server and no
       <code>SharedArrayBuffer</code> headers.
     </p>
@@ -528,7 +528,7 @@
 
   <section class="explainer">
     <h2><BookOpen size={18} /> How it works</h2>
-    <p class="projection-guide">Start with PCA for a deterministic view of variance and global linear structure. PPCA adds a linear latent-variable model with isotropic noise, fitted by EM without a full feature covariance matrix. Classical MDS starts from distances; with Euclidean feature distances it matches PCA up to rotation/reflection. Use UMAP to inspect nonlinear neighborhoods, but do not read its cluster gaps as original distances. A visually cleaner separation alone does not establish better preservation.</p>
+    <p class="projection-guide">Start with PCA for a deterministic view of variance and global linear structure. PPCA adds a linear latent-variable model with isotropic noise, fitted by EM without a full feature covariance matrix. Classical MDS starts from distances; with Euclidean feature distances it matches PCA up to rotation/reflection. Uncentered SVD retains the mean direction; kernel PCA adds nonlinear feature similarities. Spectral embedding preserves graph neighborhoods, Isomap approximates geodesic distances, and PaCMAP balances nearby and distant pairs. Use UMAP or t-SNE to inspect nonlinear neighborhoods, but do not read their cluster gaps as original distances. A visually cleaner separation alone does not establish better preservation.</p>
     <div class="cards">
       <article>
         <h3>1. UMAP — Flattening high-D structure</h3>
