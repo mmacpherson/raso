@@ -179,3 +179,41 @@ pub fn mds_fit_transform(
         .map(|x| x.into_raw_vec_and_offset().0)
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
+
+/// Exact t-SNE on a flat row-major `(n_samples, n_features)` slice.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn tsne_fit_transform(
+    data: &[f64],
+    n_samples: usize,
+    n_features: usize,
+    n_components: usize,
+    perplexity: f64,
+    learning_rate: f64,
+    n_iter: usize,
+    metric: &str,
+    seed: u64,
+) -> Result<Vec<f64>, JsValue> {
+    let view = ArrayView2::from_shape((n_samples, n_features), data)
+        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
+    let metric = match metric {
+        "euclidean" => raso::tsne::DistanceMetric::Euclidean,
+        "cosine" => raso::tsne::DistanceMetric::Cosine,
+        "manhattan" => raso::tsne::DistanceMetric::Manhattan,
+        other => {
+            return Err(JsValue::from_str(&format!(
+                "unknown metric '{other}' (expected euclidean, cosine, or manhattan)"
+            )));
+        }
+    };
+    raso::tsne::Tsne::new()
+        .n_components(n_components)
+        .perplexity(perplexity)
+        .learning_rate(learning_rate)
+        .n_iter(n_iter)
+        .metric(metric)
+        .random_state(seed)
+        .fit_transform(view)
+        .map(|x| x.into_raw_vec_and_offset().0)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}

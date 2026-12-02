@@ -9,7 +9,7 @@ function backend(calls: { method: string; data: Float64Array; args: unknown[] }[
     const k = method === "umap" ? args[3] as number : args[2] as number;
     return new Float64Array((args[0] as number) * k).fill(2);
   };
-  return { pca_fit_transform: fn("pca"), ppca_fit_transform: fn("ppca"), mds_fit_transform: fn("mds"), umap_fit_transform: fn("umap") };
+  return { pca_fit_transform: fn("pca"), ppca_fit_transform: fn("ppca"), mds_fit_transform: fn("mds"), umap_fit_transform: fn("umap"), tsne_fit_transform: fn("tsne") };
 }
 
 describe("projection comparison", () => {

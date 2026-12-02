@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from raso import HDBSCAN, UMAP
+from raso import HDBSCAN, MDS, PCA, PPCA, TSNE, UMAP
 
 
 def _make_blobs(n_per: int = 30, seed: int = 42) -> np.ndarray:
@@ -11,6 +11,38 @@ def _make_blobs(n_per: int = 30, seed: int = 42) -> np.ndarray:
     c0 = rng.normal(loc=[0.0, 0.0, 0.0], scale=0.3, size=(n_per, 3))
     c1 = rng.normal(loc=[10.0, 10.0, 10.0], scale=0.3, size=(n_per, 3))
     return np.vstack([c0, c1])
+
+
+def test_pca_and_ppca():
+    X = _make_blobs(20, seed=42)
+    pca = PCA(n_components=2)
+    scores = pca.fit_transform(X)
+    assert scores.shape == (40, 2)
+    assert pca.components_ is not None and pca.components_.shape == (2, 3)
+    assert pca.explained_variance_ratio_ is not None
+    assert pca.explained_variance_ratio_.sum() <= 1.0 + 1e-9
+    recon = pca.inverse_transform(scores)
+    assert recon.shape == X.shape
+
+    ppca = PPCA(n_components=2, max_iter=200, random_state=42)
+    latent = ppca.fit_transform(X)
+    assert latent.shape == (40, 2)
+    assert ppca.noise_variance_ is not None and ppca.noise_variance_ > 0.0
+    assert ppca.inverse_transform(latent).shape == X.shape
+
+
+def test_mds_and_tsne():
+    X = _make_blobs(15, seed=7)
+    mds = MDS(n_components=2)
+    emb_mds = mds.fit_transform(X)
+    assert emb_mds.shape == (30, 2)
+    assert mds.eigenvalues_ is not None and len(mds.eigenvalues_) == 30
+
+    tsne = TSNE(n_components=2, perplexity=8.0, n_iter=150, random_state=42)
+    emb_tsne = tsne.fit_transform(X)
+    assert emb_tsne.shape == (30, 2)
+    assert np.all(np.isfinite(emb_tsne))
+    assert tsne.kl_divergence_ is not None and tsne.kl_divergence_ >= 0.0
 
 
 def test_umap_fit_transform_and_transform():
@@ -24,11 +56,9 @@ def test_umap_fit_transform_and_transform():
     assert model.embedding_ is not None
     np.testing.assert_array_equal(model.embedding_, emb)
 
-    # Determinism with same seed
     emb2 = UMAP(n_neighbors=8, n_components=2, min_dist=0.1, random_state=42).fit_transform(X)
     np.testing.assert_array_equal(emb, emb2)
 
-    # Out-of-sample transform
     X_new = _make_blobs(5, seed=99)
     proj = model.transform(X_new)
     assert proj.shape == (10, 2)

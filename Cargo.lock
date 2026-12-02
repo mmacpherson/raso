@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "raso"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "raso-hdbscan",
  "raso-mds",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "raso-hdbscan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "ndarray",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "raso-mds"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "ndarray",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "raso-pca"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "ndarray",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "raso-tsne"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "ndarray",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "raso-umap"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "approx",
  "ndarray",

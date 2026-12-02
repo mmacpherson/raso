@@ -209,17 +209,18 @@ dependencies = [
 
 [[package]]
 name = "raso"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "raso-hdbscan",
  "raso-mds",
  "raso-pca",
+ "raso-tsne",
  "raso-umap",
 ]
 
 [[package]]
 name = "raso-hdbscan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ndarray",
  "thiserror",
@@ -227,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "raso-mds"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ndarray",
  "thiserror",
@@ -235,7 +236,17 @@ dependencies = [
 
 [[package]]
 name = "raso-pca"
-version = "0.1.0"
+version = "0.2.0"
+dependencies = [
+ "ndarray",
+ "rand",
+ "rand_chacha",
+ "thiserror",
+]
+
+[[package]]
+name = "raso-tsne"
+version = "0.2.0"
 dependencies = [
  "ndarray",
  "rand",
@@ -245,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "raso-umap"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ndarray",
  "num-traits",
@@ -256,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "raso-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ndarray",
  "raso",

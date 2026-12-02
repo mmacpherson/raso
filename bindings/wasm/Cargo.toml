@@ -1,17 +1,17 @@
 [package]
 name = "raso-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "WebAssembly bindings for raso (UMAP and HDBSCAN)"
+description = "WebAssembly bindings for raso (PCA, PPCA, MDS, UMAP, t-SNE, HDBSCAN)"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ndarray = "0.16"
-raso = { path = "../../crates/raso", default-features = false, features = ["umap", "hdbscan", "pca", "mds"] }
+raso = { path = "../../crates/raso", default-features = false, features = ["umap", "hdbscan", "pca", "mds", "tsne"] }
 serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
 wasm-bindgen = "0.2"

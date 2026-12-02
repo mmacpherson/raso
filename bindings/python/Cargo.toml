@@ -1,10 +1,10 @@
 [package]
 name = "raso-python"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Python (PyO3 abi3) bindings for raso (UMAP and HDBSCAN)"
+description = "Python (PyO3 abi3) bindings for raso (PCA, PPCA, MDS, UMAP, t-SNE, HDBSCAN)"
 
 [lib]
 name = "_raso"
