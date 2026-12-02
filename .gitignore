@@ -1,6 +1,9 @@
 /target
 /bindings/wasm/target
 /bindings/wasm/pkg
+/bindings/python/target
+/bindings/python/.venv
+/bindings/python/wheels
 /web/node_modules
 /web/dist
 /web/src/wasm
