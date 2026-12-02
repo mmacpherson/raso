@@ -452,6 +452,7 @@ dependencies = [
  "raso-hdbscan",
  "raso-mds",
  "raso-pca",
+ "raso-tsne",
  "raso-umap",
 ]
 
@@ -487,6 +488,19 @@ dependencies = [
  "proptest",
  "rand 0.9.5",
  "rand_chacha",
+ "thiserror",
+]
+
+[[package]]
+name = "raso-tsne"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rand 0.9.5",
+ "rand_chacha",
+ "rayon",
  "thiserror",
 ]
 

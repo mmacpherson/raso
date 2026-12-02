@@ -26,6 +26,9 @@ pub enum UmapError {
     #[error("spread must be positive, got {0}")]
     InvalidSpread(f64),
 
+    #[error("input contains non-finite values (NaN or Inf)")]
+    NonFiniteInput,
+
     #[error("model has not been fit — call fit() before transform()")]
     NotFit,
 

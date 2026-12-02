@@ -146,9 +146,9 @@ fn varying_density_blobs() {
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
     let n_clusters = unique_clusters(&result.labels);
-    assert!(
-        n_clusters >= 2,
-        "varying density should find >= 2 clusters, got {n_clusters}"
+    assert_eq!(
+        n_clusters, 3,
+        "varying density should find all 3 clusters, got {n_clusters}"
     );
 }
 
@@ -513,6 +513,119 @@ fn cluster_persistence_and_probabilities_match_reference() {
         "got {}",
         res6.probabilities[5]
     );
+}
+
+#[test]
+fn many_identical_points_do_not_produce_nan_stability() {
+    // >= 2 * min_cluster_size identical points previously triggered INF - INF = NaN
+    // in stability computation when both birth and fallout occurred at distance 0.
+    let all_same = array![[0.0], [0.0], [0.0], [0.0], [0.0], [0.0]];
+    let res = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .allow_single_cluster(true)
+        .fit(all_same.view())
+        .unwrap();
+    assert!(res.probabilities.iter().all(|p| p.is_finite()));
+    assert!(res.cluster_persistence.iter().all(|p| p.is_finite()));
+
+    let two_quads = array![[0.0], [0.0], [0.0], [0.0], [10.0], [10.0], [10.0], [10.0],];
+    let res2 = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .fit(two_quads.view())
+        .unwrap();
+    assert_eq!(unique_clusters(&res2.labels), 2);
+    assert!(
+        res2.probabilities
+            .iter()
+            .all(|&p| p.is_finite() && (0.0..=1.0).contains(&p))
+    );
+    assert!(
+        res2.cluster_persistence
+            .iter()
+            .all(|&p| p.is_finite() && (0.0..=1.0).contains(&p))
+    );
+}
+
+#[test]
+fn non_finite_inputs_and_invalid_min_samples_return_errors() {
+    let data = array![[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]];
+    assert!(matches!(
+        Hdbscan::new().min_samples(0).fit(data.view()),
+        Err(HdbscanError::InvalidMinSamples(0))
+    ));
+    assert!(matches!(
+        Hdbscan::new()
+            .cluster_selection_epsilon(f64::NAN)
+            .fit(data.view()),
+        Err(HdbscanError::InvalidEpsilon(_))
+    ));
+    let nan_data = array![[0.0, f64::NAN], [1.0, 1.0], [2.0, 2.0]];
+    assert!(matches!(
+        Hdbscan::new().fit(nan_data.view()),
+        Err(HdbscanError::DegenerateDistances)
+    ));
+}
+
+#[test]
+fn cosine_metric_clusters_angular_groups() {
+    let data = array![
+        [1.0, 0.0],
+        [10.0, 0.2],
+        [5.0, -0.1],
+        [0.0, 1.0],
+        [0.2, 10.0],
+        [-0.1, 5.0],
+        [-1.0, 0.0],
+        [-10.0, 0.2],
+        [-5.0, -0.1],
+    ];
+    let res = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .metric(DistanceMetric::Cosine)
+        .fit(data.view())
+        .unwrap();
+    assert_eq!(unique_clusters(&res.labels), 3);
+    assert_eq!(res.labels[0], res.labels[1]);
+    assert_eq!(res.labels[1], res.labels[2]);
+    assert_eq!(res.labels[3], res.labels[4]);
+    assert_eq!(res.labels[6], res.labels[7]);
+    assert_ne!(res.labels[0], res.labels[3]);
+    assert_ne!(res.labels[3], res.labels[6]);
+}
+
+#[test]
+fn eom_vs_leaf_differential_four_level_tree() {
+    // 4-level tree where EOM merges {4,5,6,7} into its parent while Leaf keeps 5 clusters.
+    let data = array![
+        [0.0],
+        [0.1],
+        [1.0],
+        [1.1],
+        [5.0],
+        [5.8],
+        [6.7],
+        [7.5],
+        [20.0],
+        [20.5]
+    ];
+    let eom = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .cluster_selection_method(ClusterSelectionMethod::Eom)
+        .fit(data.view())
+        .unwrap();
+    let leaf = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .cluster_selection_method(ClusterSelectionMethod::Leaf)
+        .fit(data.view())
+        .unwrap();
+
+    assert_eq!(unique_clusters(&eom.labels), 4);
+    assert_eq!(unique_clusters(&leaf.labels), 5);
 }
 
 // ---------------------------------------------------------------------------

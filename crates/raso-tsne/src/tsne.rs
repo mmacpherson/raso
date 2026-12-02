@@ -1,0 +1,258 @@
+use ndarray::{Array2, ArrayView2};
+use rand::prelude::*;
+use rand_chacha::ChaCha8Rng;
+
+use crate::affinity::joint_probabilities;
+use crate::distance::DistanceMetric;
+use crate::error::TsneError;
+
+/// Exact t-SNE (van der Maaten & Hinton, 2008) in pure Rust.
+///
+/// Uses Gaussian perplexity-matched affinities, early exaggeration, momentum
+/// switching, and adaptive per-coordinate gains.
+pub struct Tsne {
+    n_components: usize,
+    perplexity: f64,
+    learning_rate: f64,
+    n_iter: usize,
+    early_exaggeration: f64,
+    metric: DistanceMetric,
+    random_state: Option<u64>,
+    embedding: Option<Array2<f64>>,
+    kl_divergence: Option<f64>,
+}
+
+impl Default for Tsne {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Tsne {
+    pub fn new() -> Self {
+        Self {
+            n_components: 2,
+            perplexity: 30.0,
+            learning_rate: 200.0,
+            n_iter: 1000,
+            early_exaggeration: 12.0,
+            metric: DistanceMetric::default(),
+            random_state: None,
+            embedding: None,
+            kl_divergence: None,
+        }
+    }
+
+    pub fn n_components(mut self, n: usize) -> Self {
+        self.n_components = n;
+        self
+    }
+
+    pub fn perplexity(mut self, p: f64) -> Self {
+        self.perplexity = p;
+        self
+    }
+
+    pub fn learning_rate(mut self, lr: f64) -> Self {
+        self.learning_rate = lr;
+        self
+    }
+
+    pub fn n_iter(mut self, n: usize) -> Self {
+        self.n_iter = n;
+        self
+    }
+
+    pub fn early_exaggeration(mut self, exag: f64) -> Self {
+        self.early_exaggeration = exag;
+        self
+    }
+
+    pub fn metric(mut self, m: DistanceMetric) -> Self {
+        self.metric = m;
+        self
+    }
+
+    pub fn random_state(mut self, seed: u64) -> Self {
+        self.random_state = Some(seed);
+        self
+    }
+
+    pub fn embedding(&self) -> Option<&Array2<f64>> {
+        self.embedding.as_ref()
+    }
+
+    pub fn kl_divergence(&self) -> Option<f64> {
+        self.kl_divergence
+    }
+
+    fn validate(&self, data: ArrayView2<'_, f64>) -> Result<(), TsneError> {
+        let (n_samples, n_features) = data.dim();
+        if n_samples == 0 {
+            return Err(TsneError::EmptyInput);
+        }
+        if n_features == 0 {
+            return Err(TsneError::ZeroFeatures);
+        }
+        if self.n_components == 0 {
+            return Err(TsneError::InvalidComponents(0));
+        }
+        if !self.perplexity.is_finite() || self.perplexity <= 0.0 {
+            return Err(TsneError::InvalidPerplexity(self.perplexity));
+        }
+        if !self.learning_rate.is_finite() || self.learning_rate <= 0.0 {
+            return Err(TsneError::InvalidLearningRate(self.learning_rate));
+        }
+        if !self.early_exaggeration.is_finite() || self.early_exaggeration < 1.0 {
+            return Err(TsneError::InvalidEarlyExaggeration(self.early_exaggeration));
+        }
+        if self.perplexity >= n_samples as f64 {
+            return Err(TsneError::PerplexityTooLarge {
+                perplexity: self.perplexity,
+                n_samples,
+            });
+        }
+        if !data.iter().all(|v| v.is_finite()) {
+            return Err(TsneError::NonFiniteInput);
+        }
+        Ok(())
+    }
+
+    /// Fit t-SNE and return the low-dimensional embedding.
+    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, TsneError> {
+        self.validate(data)?;
+
+        let n = data.nrows();
+        let d = self.n_components;
+        let p = joint_probabilities(data, self.perplexity, self.metric);
+
+        let mut rng = ChaCha8Rng::seed_from_u64(self.random_state.unwrap_or(0));
+        let mut y = Array2::zeros((n, d));
+        for i in 0..n {
+            for k in 0..d {
+                let u1: f64 = rng.random::<f64>().max(1e-12);
+                let u2: f64 = rng.random::<f64>();
+                let g = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                y[[i, k]] = g * 1e-4;
+            }
+        }
+
+        let mut velocity = Array2::<f64>::zeros((n, d));
+        let mut gains = Array2::from_elem((n, d), 1.0_f64);
+        let mut grad = Array2::zeros((n, d));
+        let mut q_num = Array2::zeros((n, n));
+
+        let exag_stop = (self.n_iter / 4).min(250);
+        let min_gain = 0.01_f64;
+
+        for iter in 0..self.n_iter {
+            let exag = if iter < exag_stop {
+                self.early_exaggeration
+            } else {
+                1.0
+            };
+            let momentum = if iter < exag_stop { 0.5 } else { 0.8 };
+
+            // Student-t affinities: q_num[i, j] = 1 / (1 + ||y_i - y_j||^2)
+            let mut sum_q = 0.0;
+            for i in 0..n {
+                q_num[[i, i]] = 0.0;
+                for j in (i + 1)..n {
+                    let mut dist_sq = 0.0;
+                    for k in 0..d {
+                        let diff = y[[i, k]] - y[[j, k]];
+                        dist_sq += diff * diff;
+                    }
+                    let inv = 1.0 / (1.0 + dist_sq);
+                    q_num[[i, j]] = inv;
+                    q_num[[j, i]] = inv;
+                    sum_q += 2.0 * inv;
+                }
+            }
+            let inv_sum_q = if sum_q > 0.0 { 1.0 / sum_q } else { 0.0 };
+
+            // Gradient: dC/dy_i = 4 * sum_j (exag * P_ij - Q_ij) * (y_i - y_j) * q_num[i, j]
+            grad.fill(0.0);
+            for i in 0..n {
+                for j in 0..n {
+                    if i == j {
+                        continue;
+                    }
+                    let q_ij = (q_num[[i, j]] * inv_sum_q).max(1e-12);
+                    let mult = 4.0 * (exag * p[[i, j]] - q_ij) * q_num[[i, j]];
+                    for k in 0..d {
+                        grad[[i, k]] += mult * (y[[i, k]] - y[[j, k]]);
+                    }
+                }
+            }
+
+            // Adaptive gains + momentum update
+            for i in 0..n {
+                for k in 0..d {
+                    let g = grad[[i, k]];
+                    let v = velocity[[i, k]];
+                    let same_sign = (g > 0.0) == (v > 0.0);
+                    let next_gain = if same_sign {
+                        (gains[[i, k]] * 0.8).max(min_gain)
+                    } else {
+                        gains[[i, k]] + 0.2
+                    };
+                    gains[[i, k]] = next_gain;
+                    let next_v = momentum * v - self.learning_rate * next_gain * g;
+                    velocity[[i, k]] = next_v;
+                    y[[i, k]] += next_v;
+                }
+            }
+
+            // Re-center embedding around zero mean
+            for k in 0..d {
+                let mean = (0..n).map(|i| y[[i, k]]).sum::<f64>() / n as f64;
+                if !mean.is_finite() {
+                    return Err(TsneError::NumericalOverflow);
+                }
+                for i in 0..n {
+                    y[[i, k]] -= mean;
+                    if !y[[i, k]].is_finite() {
+                        return Err(TsneError::NumericalOverflow);
+                    }
+                }
+            }
+        }
+
+        // Compute final KL(P || Q)
+        let mut sum_q = 0.0;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let mut dist_sq = 0.0;
+                for k in 0..d {
+                    let diff = y[[i, k]] - y[[j, k]];
+                    dist_sq += diff * diff;
+                }
+                let inv = 1.0 / (1.0 + dist_sq);
+                q_num[[i, j]] = inv;
+                q_num[[j, i]] = inv;
+                sum_q += 2.0 * inv;
+            }
+        }
+        if !sum_q.is_finite() {
+            return Err(TsneError::NumericalOverflow);
+        }
+        let inv_sum_q = if sum_q > 0.0 { 1.0 / sum_q } else { 0.0 };
+        let mut kl = 0.0;
+        for i in 0..n {
+            for j in 0..n {
+                if i != j && p[[i, j]] > 1e-12 {
+                    let q_ij = (q_num[[i, j]] * inv_sum_q).max(1e-12);
+                    kl += p[[i, j]] * (p[[i, j]] / q_ij).ln();
+                }
+            }
+        }
+        if !kl.is_finite() {
+            return Err(TsneError::NumericalOverflow);
+        }
+
+        self.kl_divergence = Some(kl.max(0.0));
+        self.embedding = Some(y.clone());
+        Ok(y)
+    }
+}
