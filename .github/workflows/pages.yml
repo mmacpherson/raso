@@ -48,6 +48,10 @@ jobs:
         working-directory: web
         run: bun install --frozen-lockfile
 
+      - name: Check projection UI and WASM contracts
+        working-directory: web
+        run: bun run check && bun test tests
+
       - name: Build Pages app
         working-directory: web
         env:

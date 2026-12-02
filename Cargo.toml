@@ -25,3 +25,5 @@ thiserror = "2"
 raso-hdbscan = { path = "crates/raso-hdbscan", version = "0.1.0", default-features = false }
 raso-tsne = { path = "crates/raso-tsne", version = "0.1.0", default-features = false }
 raso-umap = { path = "crates/raso-umap", version = "0.1.0", default-features = false }
+raso-pca = { path = "crates/raso-pca", version = "0.1.0", default-features = false }
+raso-mds = { path = "crates/raso-mds", version = "0.1.0", default-features = false }

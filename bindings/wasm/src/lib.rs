@@ -121,3 +121,61 @@ pub fn hdbscan_fit(
     };
     serde_wasm_bindgen::to_value(&output).map_err(|e| JsValue::from_str(&e.to_string()))
 }
+
+/// Exact centered PCA. Returns row-major scores with sample-variance axes.
+#[wasm_bindgen]
+pub fn pca_fit_transform(
+    data: &[f64],
+    n_samples: usize,
+    n_features: usize,
+    n_components: usize,
+) -> Result<Vec<f64>, JsValue> {
+    let view = ArrayView2::from_shape((n_samples, n_features), data)
+        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
+    raso::pca::Pca::new()
+        .n_components(n_components)
+        .fit_transform(view)
+        .map(|x| x.into_raw_vec_and_offset().0)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Probabilistic PCA EM; returns posterior latent means, not PCA scores.
+/// Requires 0 < n_components < n_features and n_components < n_samples.
+#[wasm_bindgen]
+pub fn ppca_fit_transform(
+    data: &[f64],
+    n_samples: usize,
+    n_features: usize,
+    n_components: usize,
+    max_iter: usize,
+    tol: f64,
+    seed: u64,
+) -> Result<Vec<f64>, JsValue> {
+    let view = ArrayView2::from_shape((n_samples, n_features), data)
+        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
+    raso::pca::Ppca::new()
+        .n_components(n_components)
+        .max_iter(max_iter)
+        .tol(tol)
+        .random_state(seed)
+        .fit_transform(view)
+        .map(|x| x.into_raw_vec_and_offset().0)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Classical MDS of Euclidean distances between input rows.
+#[wasm_bindgen]
+pub fn mds_fit_transform(
+    data: &[f64],
+    n_samples: usize,
+    n_features: usize,
+    n_components: usize,
+) -> Result<Vec<f64>, JsValue> {
+    let view = ArrayView2::from_shape((n_samples, n_features), data)
+        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
+    raso::mds::Mds::new()
+        .n_components(n_components)
+        .fit_transform(view)
+        .map(|x| x.into_raw_vec_and_offset().0)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}

@@ -42,7 +42,7 @@ jobs:
       - name: Check wasm32-unknown-unknown build
         run: |
           cargo check --workspace --no-default-features --target wasm32-unknown-unknown
-          cargo check -p raso --no-default-features --features umap,hdbscan --target wasm32-unknown-unknown
+          cargo check -p raso --no-default-features --features umap,hdbscan,pca,mds --target wasm32-unknown-unknown
 
   msrv:
     name: MSRV (1.85)
