@@ -2,7 +2,7 @@
 name = "raso-umap"
 description = "UMAP (Uniform Manifold Approximation and Projection) in pure Rust"
 categories = ["science", "algorithms"]
-keywords = ["umap", "dimensionality-reduction", "machine-learning", "manifold"]
+keywords = ["umap", "embedding", "machine-learning", "manifold"]
 authors.workspace = true
 edition.workspace = true
 homepage.workspace = true
