@@ -13,11 +13,13 @@ rust-version.workspace = true
 version.workspace = true
 
 [features]
-default = ["umap", "hdbscan", "parallel"]
+default = ["umap", "hdbscan", "tsne", "parallel"]
 umap = ["dep:raso-umap"]
 hdbscan = ["dep:raso-hdbscan"]
-parallel = ["raso-umap?/parallel", "raso-hdbscan?/parallel"]
+tsne = ["dep:raso-tsne"]
+parallel = ["raso-umap?/parallel", "raso-hdbscan?/parallel", "raso-tsne?/parallel"]
 
 [dependencies]
 raso-hdbscan = { workspace = true, optional = true }
+raso-tsne = { workspace = true, optional = true }
 raso-umap = { workspace = true, optional = true }
