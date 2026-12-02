@@ -10,8 +10,8 @@ pub enum ClusterSelectionMethod {
     Leaf,
 }
 
-/// Returns (labels, persistence, cluster_birth_lambdas).
-/// cluster_birth_lambdas[label] = birth lambda of the cluster assigned to that label.
+/// Returns (labels, persistence, cluster_death_lambdas).
+/// cluster_death_lambdas[label] = max lambda directly in the selected cluster.
 pub fn extract_clusters(
     condensed_tree: &[CondensedNode],
     n_samples: usize,
@@ -69,6 +69,8 @@ pub fn extract_clusters(
         stability.insert(cluster, stab);
     }
 
+    let raw_stability = stability.clone();
+
     let leaf_clusters: HashSet<usize> = all_clusters
         .iter()
         .filter(|c| !children_of.contains_key(c))
@@ -95,6 +97,8 @@ pub fn extract_clusters(
     if cluster_selection_epsilon > 0.0 {
         epsilon_merge(
             &mut selected,
+            root,
+            allow_single_cluster,
             &lambda_birth,
             &children_of,
             &parent_of,
@@ -107,7 +111,7 @@ pub fn extract_clusters(
         n_samples,
         &selected,
         &parent_of,
-        &lambda_birth,
+        &raw_stability,
     )
 }
 
@@ -136,6 +140,11 @@ fn eom_select(
 
     for &cluster in &order {
         if leaf_clusters.contains(&cluster) {
+            continue;
+        }
+        // When single-cluster selection is disallowed, the root cannot override
+        // its selected descendants.
+        if cluster == root && !allow_single_cluster {
             continue;
         }
         if let Some(kids) = children_of.get(&cluster) {
@@ -174,6 +183,8 @@ fn deselect_descendants(
 
 fn epsilon_merge(
     selected: &mut HashSet<usize>,
+    root: usize,
+    allow_single_cluster: bool,
     lambda_birth: &HashMap<usize, f64>,
     children_of: &HashMap<usize, Vec<usize>>,
     parent_of: &HashMap<usize, usize>,
@@ -188,6 +199,9 @@ fn epsilon_merge(
             let birth = *lambda_birth.get(&cluster).unwrap_or(&0.0);
             if birth > lambda_threshold {
                 if let Some(&parent) = parent_of.get(&cluster) {
+                    if parent == root && !allow_single_cluster {
+                        continue;
+                    }
                     if let Some(siblings) = children_of.get(&parent) {
                         if siblings.iter().all(|s| selected.contains(s)) {
                             for &s in siblings {
@@ -208,7 +222,7 @@ fn assign_labels(
     n_samples: usize,
     selected: &HashSet<usize>,
     parent_of: &HashMap<usize, usize>,
-    lambda_birth: &HashMap<usize, f64>,
+    raw_stability: &HashMap<usize, f64>,
 ) -> (Vec<i32>, Vec<f64>, Vec<f64>) {
     if selected.is_empty() {
         return (vec![-1; n_samples], vec![], vec![]);
@@ -251,32 +265,53 @@ fn assign_labels(
     }
 
     let mut labels = vec![-1i32; n_samples];
+    let mut cluster_sizes = vec![0usize; selected_sorted.len()];
     for node in condensed_tree {
         if node.child_id < n_samples {
             if let Some(&sel) = cluster_to_selected.get(&node.cluster_id) {
-                labels[node.child_id] = label_map[&sel];
+                let lbl = label_map[&sel];
+                labels[node.child_id] = lbl;
+                cluster_sizes[lbl as usize] += 1;
             }
         }
     }
 
-    let births: Vec<f64> = selected_sorted
+    // Selected-cluster death lambda = max lambda directly in that cluster node.
+    let deaths: Vec<f64> = selected_sorted
         .iter()
-        .map(|&c| *lambda_birth.get(&c).unwrap_or(&0.0))
+        .map(|&c| {
+            condensed_tree
+                .iter()
+                .filter(|n| n.cluster_id == c)
+                .map(|n| n.lambda_val)
+                .fold(0.0f64, |a, b| a.max(b))
+        })
         .collect();
 
+    let global_max_lambda = condensed_tree
+        .iter()
+        .map(|n| n.lambda_val)
+        .fold(0.0f64, |a, b| a.max(b));
+
+    // Normalized accumulated stability matching upstream HDBSCAN:
+    // stability[c] / (cluster_size[c] * global_max_lambda), clamped to [0, 1].
     let persistence: Vec<f64> = selected_sorted
         .iter()
         .enumerate()
         .map(|(i, &c)| {
-            let birth = births[i];
-            let death = condensed_tree
-                .iter()
-                .filter(|n| n.cluster_id == c)
-                .map(|n| n.lambda_val)
-                .fold(0.0f64, |a, b| a.max(b));
-            (death - birth).max(0.0)
+            let stab = *raw_stability.get(&c).unwrap_or(&0.0);
+            let size = cluster_sizes[i] as f64;
+            if size == 0.0 || global_max_lambda == 0.0 {
+                0.0
+            } else if global_max_lambda.is_infinite() {
+                // Upstream HDBSCAN convention: when any infinite density exists
+                // in the tree, every selected cluster reports persistence 1.0.
+                1.0
+            } else {
+                (stab / (size * global_max_lambda)).clamp(0.0, 1.0)
+            }
         })
         .collect();
 
-    (labels, persistence, births)
+    (labels, persistence, deaths)
 }

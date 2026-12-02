@@ -99,11 +99,11 @@ impl Hdbscan {
             return Err(HdbscanError::InvalidEpsilon(self.cluster_selection_epsilon));
         }
 
-        // Single point → noise
-        if n == 1 {
+        // Fewer points than min_cluster_size cannot form any valid cluster.
+        if n < self.min_cluster_size {
             return Ok(HdbscanResult {
-                labels: vec![-1],
-                probabilities: vec![0.0],
+                labels: vec![-1; n],
+                probabilities: vec![0.0; n],
                 cluster_persistence: vec![],
             });
         }
@@ -119,7 +119,7 @@ impl Hdbscan {
         let condensed = build_condensed_tree(&mst, n, self.min_cluster_size);
 
         // Stage 4: extract clusters
-        let (labels, persistence, cluster_births) = extract_clusters(
+        let (labels, persistence, cluster_deaths) = extract_clusters(
             &condensed,
             n,
             self.cluster_selection_method,
@@ -128,7 +128,7 @@ impl Hdbscan {
         );
 
         // Stage 5: membership probabilities
-        let probabilities = membership_probabilities(&condensed, &labels, n, &cluster_births);
+        let probabilities = membership_probabilities(&condensed, &labels, n, &cluster_deaths);
 
         Ok(HdbscanResult {
             labels,
