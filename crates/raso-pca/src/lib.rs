@@ -1,3 +1,9 @@
-//! PCA and probabilistic PCA: test-first API scaffold.
+//! Pure-Rust centered PCA and probabilistic PCA.
 //!
-//! Implementation intentionally absent until the numerical contract is committed.
+//! Exact PCA uses a scale-normalized covariance Jacobi solver; probabilistic PCA
+//! fits a low-rank latent Gaussian model with expectation maximization.
+mod pca;
+pub use pca::{Pca, PcaError};
+
+mod ppca;
+pub use ppca::{Ppca, PpcaError};

@@ -1,6 +1,6 @@
 [package]
 name = "raso"
-description = "Pure-Rust manifold projection and density clustering (UMAP, HDBSCAN)"
+description = "Pure-Rust manifold projection and density clustering (PCA, PPCA, MDS, UMAP, HDBSCAN)"
 categories = ["science", "algorithms"]
 keywords = ["umap", "hdbscan", "clustering", "embedding", "manifold"]
 authors.workspace = true
@@ -13,11 +13,15 @@ rust-version.workspace = true
 version.workspace = true
 
 [features]
-default = ["umap", "hdbscan", "parallel"]
+default = ["umap", "hdbscan", "pca", "mds", "parallel"]
 umap = ["dep:raso-umap"]
 hdbscan = ["dep:raso-hdbscan"]
-parallel = ["raso-umap?/parallel", "raso-hdbscan?/parallel"]
+pca = ["dep:raso-pca"]
+mds = ["dep:raso-mds"]
+parallel = ["raso-umap?/parallel", "raso-hdbscan?/parallel", "raso-pca?/parallel", "raso-mds?/parallel"]
 
 [dependencies]
 raso-hdbscan = { workspace = true, optional = true }
 raso-umap = { workspace = true, optional = true }
+raso-pca = { workspace = true, optional = true }
+raso-mds = { workspace = true, optional = true }

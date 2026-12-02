@@ -212,6 +212,8 @@ name = "raso"
 version = "0.1.0"
 dependencies = [
  "raso-hdbscan",
+ "raso-mds",
+ "raso-pca",
  "raso-umap",
 ]
 
@@ -220,6 +222,24 @@ name = "raso-hdbscan"
 version = "0.1.0"
 dependencies = [
  "ndarray",
+ "thiserror",
+]
+
+[[package]]
+name = "raso-mds"
+version = "0.1.0"
+dependencies = [
+ "ndarray",
+ "thiserror",
+]
+
+[[package]]
+name = "raso-pca"
+version = "0.1.0"
+dependencies = [
+ "ndarray",
+ "rand",
+ "rand_chacha",
  "thiserror",
 ]
 

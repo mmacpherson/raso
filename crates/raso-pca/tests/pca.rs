@@ -366,3 +366,46 @@ fn eigensolver_is_relative_to_data_scale() {
         matrix_close(&projector(&model), &projector(&reference), 1e-8);
     }
 }
+
+#[test]
+fn constant_feature_offsets_do_not_destroy_other_features_variance() {
+    for offset in [1e200, -1e200, 1e-200, -1e-200] {
+        let x = array![[offset, 0.], [offset, 1.], [offset, 2.]];
+        let mut model = Pca::new().n_components(1);
+        let scores = model.fit_transform(x.view()).unwrap();
+        close(model.explained_variance().unwrap()[0], 1., 1e-12);
+        close(model.explained_variance_ratio().unwrap()[0], 1., 1e-12);
+        close(model.components().unwrap()[[0, 0]], 0., 1e-12);
+        close(model.components().unwrap()[[0, 1]].abs(), 1., 1e-12);
+        close(scores[[0, 0]].abs(), 1., 1e-12);
+        close(scores[[1, 0]], 0., 1e-12);
+        close(scores[[2, 0]].abs(), 1., 1e-12);
+        assert_eq!(model.mean().unwrap()[0], offset);
+        matrix_close(&model.inverse_transform(scores.view()).unwrap(), &x, 1e-12);
+    }
+}
+
+#[test]
+fn unrepresentable_variance_is_an_error_even_with_finite_opposing_inputs() {
+    let x = array![[f64::MAX], [-f64::MAX]];
+    assert!(Pca::new().n_components(1).fit(x.view()).is_err());
+}
+
+#[test]
+fn large_representable_translation_preserves_mean_and_covariance() {
+    let x = array![[0., -1.], [2., 0.], [4., 1.]];
+    let mut translated = x.clone();
+    translated.column_mut(0).mapv_inplace(|v| v + 1e16);
+    let mut reference = Pca::new().n_components(1);
+    let scores = reference.fit_transform(x.view()).unwrap();
+    let mut model = Pca::new().n_components(1);
+    let translated_scores = model.fit_transform(translated.view()).unwrap();
+    assert_eq!(model.mean().unwrap()[0], 1e16 + 2.);
+    close(model.explained_variance().unwrap()[0], 5., 1e-12);
+    matrix_close(&projector(&model), &projector(&reference), 1e-12);
+    matrix_close(
+        &translated_scores.dot(&translated_scores.t()),
+        &scores.dot(&scores.t()),
+        1e-12,
+    );
+}

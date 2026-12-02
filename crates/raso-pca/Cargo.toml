@@ -14,11 +14,10 @@ version.workspace = true
 
 [features]
 default = ["parallel"]
-parallel = ["dep:rayon"]
+parallel = []
 
 [dependencies]
 ndarray.workspace = true
-rayon = { workspace = true, optional = true }
 thiserror.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true

@@ -276,6 +276,60 @@ fn transform_requires_fit_and_correct_finite_dimensions() {
     );
 }
 
+#[test]
+fn large_constant_feature_offset_does_not_create_spurious_variance() {
+    let base = array![
+        [-3.0, -0.2, 0.3, 0.0],
+        [-2.0, 0.2, -0.1, 0.0],
+        [-1.0, -0.2, -0.2, 0.0],
+        [0.0, 0.2, 0.3, 0.0],
+        [1.0, -0.2, -0.1, 0.0],
+        [2.0, 0.2, -0.2, 0.0],
+        [3.0, -0.2, 0.0, 0.0],
+    ];
+    let mut shifted = base.clone();
+    shifted.column_mut(3).fill(1e200);
+    let mut reference = model(1);
+    let reference_scores = reference.fit_transform(base.view()).unwrap();
+    let mut translated = model(1);
+    let translated_scores = translated.fit_transform(shifted.view()).unwrap();
+    assert_eq!(translated.mean().unwrap()[3], 1e200);
+    close(&reference_scores, &translated_scores, 1e-10);
+    close(
+        &marginal_covariance(&reference),
+        &marginal_covariance(&translated),
+        1e-10,
+    );
+    assert!(
+        (reference.noise_variance().unwrap() - translated.noise_variance().unwrap()).abs() < 1e-12
+    );
+    let reconstructed = translated
+        .inverse_transform(translated_scores.view())
+        .unwrap();
+    assert!(reconstructed.column(3).iter().all(|v| *v == 1e200));
+}
+
+#[test]
+fn representable_variation_survives_large_nonconstant_offset() {
+    let base = array![[0.0, -1.0], [2.0, 0.0], [4.0, 1.0]];
+    let mut shifted = base.clone();
+    shifted.column_mut(0).mapv_inplace(|x| x + 1e16);
+    let mut reference = model(1);
+    let mut translated = model(1);
+    let reference_scores = reference.fit_transform(base.view()).unwrap();
+    let translated_scores = translated.fit_transform(shifted.view()).unwrap();
+    assert_eq!(translated.mean().unwrap()[0], 1e16 + 2.0);
+    close(&reference_scores, &translated_scores, 1e-8);
+    close(
+        &marginal_covariance(&reference),
+        &marginal_covariance(&translated),
+        1e-8,
+    );
+    assert!(
+        (reference.noise_variance().unwrap() - translated.noise_variance().unwrap()).abs() < 1e-12
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
     #[test]

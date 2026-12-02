@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Comparison from "./lib/components/Comparison.svelte";
   import {
     BookOpen,
     Code2,
@@ -33,6 +34,7 @@
     "#a5d6ff",
   ];
 
+  let comparisonMode = $state(false);
   let wasmReady = $state(false);
   let errorMsg = $state<string | null>(null);
 
@@ -83,11 +85,11 @@
     minDist = ds.defaults.minDist;
     minClusterSize = ds.defaults.minClusterSize;
     clusterOnUmap = ds.defaults.clusterOnUmap;
-    runPipeline();
+    if (!comparisonMode) runPipeline();
   }
 
   function runPipeline() {
-    if (!wasmReady) return;
+    if (!wasmReady || comparisonMode) return;
     errorMsg = null;
     try {
       const ds = dataset;
@@ -286,13 +288,17 @@
       </nav>
     </div>
     <p class="subtitle">
-      Pure-Rust <strong>UMAP</strong> and <strong>HDBSCAN</strong> compiled to
+      Pure-Rust <strong>PCA, PPCA, MDS, UMAP</strong> and <strong>HDBSCAN</strong> compiled to
       WebAssembly — running 100% locally in your browser with no server and no
       <code>SharedArrayBuffer</code> headers.
     </p>
   </header>
 
-  <section class="playground">
+  <div class="mode-switch" aria-label="Demo mode">
+    <button aria-pressed={!comparisonMode} class:active={!comparisonMode} onclick={() => { comparisonMode = false; setTimeout(runPipeline, 0); }}>Explore UMAP + HDBSCAN</button>
+    <button aria-pressed={comparisonMode} class:active={comparisonMode} onclick={() => { comparisonMode = true; }}>Who wore it better? A vs. B</button>
+  </div>
+  <section class="playground" class:comparing={comparisonMode}>
     <aside class="controls">
       <div class="group">
         <h2><Sparkles size={15} /> Dataset</h2>
@@ -389,6 +395,7 @@
         </div>
       </div>
 
+      {#if !comparisonMode}
       <div class="group">
         <h2><Cpu size={15} /> HDBSCAN (Clustering)</h2>
         <label>
@@ -473,8 +480,12 @@
           allow_single_cluster
         </label>
       </div>
+      {/if}
     </aside>
 
+    {#if comparisonMode}
+      <Comparison {dataset} ready={wasmReady} initializationError={errorMsg} options={{ nNeighbors, minDist, nEpochs, metric: umapMetric, seed, ppcaMaxIter: 300, ppcaTol: 1e-6 }} />
+    {:else}
     <div class="stage">
       <div class="metrics">
         <span>Points: <b>{dataset.nSamples}</b> ({dataset.nFeatures}D → 2D)</span>
@@ -512,10 +523,12 @@
         are classified as noise (<code>-1</code>). Hover any point to inspect.
       </p>
     </div>
+    {/if}
   </section>
 
   <section class="explainer">
     <h2><BookOpen size={18} /> How it works</h2>
+    <p class="projection-guide">Start with PCA for a deterministic view of variance and global linear structure. PPCA adds a linear latent-variable model with isotropic noise, fitted by EM without a full feature covariance matrix. Classical MDS starts from distances; with Euclidean feature distances it matches PCA up to rotation/reflection. Use UMAP to inspect nonlinear neighborhoods, but do not read its cluster gaps as original distances. A visually cleaner separation alone does not establish better preservation.</p>
     <div class="cards">
       <article>
         <h3>1. UMAP — Flattening high-D structure</h3>
@@ -585,6 +598,12 @@
 </main>
 
 <style>
+  .mode-switch { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+  .mode-switch button { color: var(--muted); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 8px; padding: .65rem 1rem; cursor: pointer; }
+  .mode-switch button.active { color: var(--accent); border-color: var(--accent); }
+  .projection-guide { color: var(--muted); line-height: 1.7; }
+  .comparing { grid-template-columns: 230px minmax(0, 1fr); }
+
   .shell {
     max-width: 1120px;
     margin: 0 auto;

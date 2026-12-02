@@ -450,6 +450,8 @@ name = "raso"
 version = "0.1.0"
 dependencies = [
  "raso-hdbscan",
+ "raso-mds",
+ "raso-pca",
  "raso-umap",
 ]
 
@@ -485,7 +487,6 @@ dependencies = [
  "proptest",
  "rand 0.9.5",
  "rand_chacha",
- "rayon",
  "thiserror",
 ]
 
