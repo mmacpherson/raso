@@ -1,4 +1,9 @@
 /target
+/bindings/wasm/target
+/bindings/wasm/pkg
+/web/node_modules
+/web/dist
+/web/src/wasm
 **/*.rs.bk
 *.pdb
 .DS_Store
