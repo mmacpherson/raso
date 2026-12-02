@@ -33,14 +33,15 @@ pub fn minimum_spanning_tree(
     }
 
     for _ in 0..(n - 1) {
-        let mut best = 0;
+        let mut best: Option<usize> = None;
         let mut best_dist = f64::INFINITY;
         for j in 0..n {
-            if !in_tree[j] && min_dist[j] < best_dist {
+            if !in_tree[j] && (best.is_none() || min_dist[j] < best_dist) {
                 best_dist = min_dist[j];
-                best = j;
+                best = Some(j);
             }
         }
+        let best = best.expect("unvisited vertex must exist during MST construction");
 
         in_tree[best] = true;
         edges.push(MstEdge {

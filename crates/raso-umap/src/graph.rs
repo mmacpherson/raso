@@ -65,15 +65,21 @@ pub fn fuzzy_simplicial_set(nn: &NnIndex, n_neighbors: usize) -> FuzzyGraph {
 }
 
 fn find_sigma(nn: &NnIndex, i: usize, rho: f64, target: f64) -> f64 {
-    let mut lo = 1e-10_f64;
-    let mut hi = 1000.0_f64;
-    let mut mid = 1.0;
+    let dists: Vec<f64> = (0..nn.indices.ncols())
+        .map(|j| nn.distances[[i, j]])
+        .collect();
+    find_sigma_from_dists(&dists, rho, target)
+}
+
+pub(crate) fn find_sigma_from_dists(dists: &[f64], rho: f64, target: f64) -> f64 {
+    let mut lo = 0.0_f64;
+    let mut hi = f64::INFINITY;
+    let mut mid = 1.0_f64;
 
     for _ in 0..64 {
-        mid = (lo + hi) / 2.0;
-        let val: f64 = (0..nn.indices.ncols())
-            .map(|j| {
-                let d = nn.distances[[i, j]];
+        let val: f64 = dists
+            .iter()
+            .map(|&d| {
                 if d <= rho {
                     1.0
                 } else {
@@ -87,9 +93,15 @@ fn find_sigma(nn: &NnIndex, i: usize, rho: f64, target: f64) -> f64 {
         }
         if val > target {
             hi = mid;
+            mid = (lo + hi) / 2.0;
         } else {
             lo = mid;
+            if hi.is_infinite() {
+                mid *= 2.0;
+            } else {
+                mid = (lo + hi) / 2.0;
+            }
         }
     }
-    mid
+    mid.max(1e-10)
 }

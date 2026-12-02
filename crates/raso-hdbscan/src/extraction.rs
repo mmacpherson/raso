@@ -57,14 +57,22 @@ pub fn extract_clusters(
         }
     }
 
-    // Stability = sum of (lambda - birth) * child_size for ALL entries in cluster
+    // Stability = sum of (lambda - birth) * child_size for ALL entries in cluster.
+    // Guard against INF - INF = NaN when both birth and fallout occur at distance 0
+    // (e.g. >= 2 * min_cluster_size identical points).
     let mut stability: HashMap<usize, f64> = HashMap::new();
     for &cluster in &all_clusters {
         let birth = *lambda_birth.get(&cluster).unwrap_or(&0.0);
         let stab: f64 = condensed_tree
             .iter()
             .filter(|n| n.cluster_id == cluster)
-            .map(|n| (n.lambda_val - birth) * n.child_size as f64)
+            .map(|n| {
+                if n.lambda_val == birth {
+                    0.0
+                } else {
+                    (n.lambda_val - birth) * n.child_size as f64
+                }
+            })
             .sum();
         stability.insert(cluster, stab);
     }

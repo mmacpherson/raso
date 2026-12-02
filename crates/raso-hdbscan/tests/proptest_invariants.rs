@@ -84,10 +84,36 @@ proptest! {
         for id in 0..unique.len() as i32 {
             prop_assert!(unique.contains(&id));
         }
+        // When single-cluster selection is disallowed, never return 1 cluster
+        if !allow_single {
+            prop_assert_ne!(unique.len(), 1);
+        }
         // Every non-noise cluster has at least min_cluster_size points
         for &count in counts.values() {
             prop_assert!(count >= min_cluster_size);
         }
+    }
+
+    #[test]
+    fn epsilon_merge_is_monotone(
+        data in point_cloud_strategy(6, 20),
+        eps1 in 0.0f64..3.0,
+        delta in 0.0f64..5.0,
+    ) {
+        let eps2 = eps1 + delta;
+        let r1 = Hdbscan::new()
+            .min_cluster_size(3)
+            .cluster_selection_epsilon(eps1)
+            .fit(data.view())
+            .unwrap();
+        let r2 = Hdbscan::new()
+            .min_cluster_size(3)
+            .cluster_selection_epsilon(eps2)
+            .fit(data.view())
+            .unwrap();
+        let n1: HashSet<i32> = r1.labels.iter().copied().filter(|&l| l >= 0).collect();
+        let n2: HashSet<i32> = r2.labels.iter().copied().filter(|&l| l >= 0).collect();
+        prop_assert!(n2.len() <= n1.len());
     }
 
     #[test]

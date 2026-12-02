@@ -4,7 +4,7 @@ use rand_chacha::ChaCha8Rng;
 
 use crate::distance::DistanceMetric;
 use crate::error::UmapError;
-use crate::graph::{FuzzyGraph, fuzzy_simplicial_set};
+use crate::graph::{FuzzyGraph, find_sigma_from_dists, fuzzy_simplicial_set};
 use crate::layout::{find_ab_params, optimize_layout};
 use crate::nn::knn_search;
 
@@ -112,11 +112,14 @@ impl Umap {
         if self.n_components == 0 {
             return Err(UmapError::InvalidComponents(0));
         }
-        if self.min_dist < 0.0 {
+        if !self.min_dist.is_finite() || self.min_dist < 0.0 {
             return Err(UmapError::InvalidMinDist(self.min_dist));
         }
-        if self.spread <= 0.0 {
+        if !self.spread.is_finite() || self.spread <= 0.0 {
             return Err(UmapError::InvalidSpread(self.spread));
+        }
+        if !data.iter().all(|v| v.is_finite()) {
+            return Err(UmapError::NonFiniteInput);
         }
         if self.n_neighbors == 0 {
             return Err(UmapError::InvalidNeighbors(0));
@@ -187,6 +190,10 @@ impl Umap {
             });
         }
 
+        if !data.iter().all(|v| v.is_finite()) {
+            return Err(UmapError::NonFiniteInput);
+        }
+
         let n_train = state.training_data.nrows();
         let k = self.n_neighbors.min(n_train);
         let seed = self.random_state.unwrap_or(0);
@@ -207,34 +214,9 @@ impl Umap {
 
             // Compute weights (same smooth kNN kernel as graph construction)
             let rho = dists[0].1;
-            let sigma = {
-                let target = (k as f64).ln() / std::f64::consts::LN_2;
-                let mut lo = 1e-10_f64;
-                let mut hi = 1000.0_f64;
-                let mut mid = 1.0;
-                for _ in 0..64 {
-                    mid = (lo + hi) / 2.0;
-                    let val: f64 = dists
-                        .iter()
-                        .map(|&(_, d)| {
-                            if d <= rho {
-                                1.0
-                            } else {
-                                (-(d - rho) / mid).exp()
-                            }
-                        })
-                        .sum();
-                    if (val - target).abs() < 1e-5 {
-                        break;
-                    }
-                    if val > target {
-                        hi = mid;
-                    } else {
-                        lo = mid;
-                    }
-                }
-                mid
-            };
+            let target = (k as f64).ln() / std::f64::consts::LN_2;
+            let raw_dists: Vec<f64> = dists.iter().map(|&(_, d)| d).collect();
+            let sigma = find_sigma_from_dists(&raw_dists, rho, target);
 
             let weights: Vec<f64> = dists
                 .iter()

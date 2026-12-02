@@ -95,8 +95,11 @@ impl Hdbscan {
         if ms < 1 {
             return Err(HdbscanError::InvalidMinSamples(ms));
         }
-        if self.cluster_selection_epsilon < 0.0 {
+        if !self.cluster_selection_epsilon.is_finite() || self.cluster_selection_epsilon < 0.0 {
             return Err(HdbscanError::InvalidEpsilon(self.cluster_selection_epsilon));
+        }
+        if !data.iter().all(|v| v.is_finite()) {
+            return Err(HdbscanError::DegenerateDistances);
         }
 
         // Fewer points than min_cluster_size cannot form any valid cluster.
