@@ -1,3 +1,5 @@
+mod dr_suite;
+pub use dr_suite::*;
 use ndarray::ArrayView2;
 use raso::hdbscan::{ClusterSelectionMethod, DistanceMetric as HdbscanMetric, Hdbscan};
 use raso::umap::{DistanceMetric as UmapMetric, Umap};

@@ -12,7 +12,7 @@ test:
 
 test-wasm:
 	cargo check --workspace --no-default-features --target wasm32-unknown-unknown
-	cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds --target wasm32-unknown-unknown
+	cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds,svd,kernel-pca,spectral,isomap,pacmap --target wasm32-unknown-unknown
 
 test-python:
 	cd bindings/python && uvx maturin build --release --locked --out wheels
@@ -22,6 +22,7 @@ check-dist:
 	rm -rf bindings/python/dist
 	cd bindings/python && uvx maturin sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
+	uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest pytest bindings/python/tests/
 
 # Pre-release check: run the full CI matrix (including macOS and all wheels)
 # on main (or REF=<branch>) and wait for it to pass before tagging.

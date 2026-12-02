@@ -1,4 +1,4 @@
-"""Pure-Rust PCA, PPCA, MDS, UMAP, t-SNE, and HDBSCAN for Python (abi3 wheels)."""
+"""Pure-Rust dimensionality reduction and clustering for Python (abi3 wheels)."""
 
 from __future__ import annotations
 
@@ -289,3 +289,6 @@ class HDBSCAN:
 
 
 __all__ = ["HDBSCAN", "MDS", "PCA", "PPCA", "TSNE", "UMAP"]
+
+from ._dr import TruncatedSVD, KernelPCA, SpectralEmbedding, Isomap, PaCMAP
+__all__ += ["TruncatedSVD", "KernelPCA", "SpectralEmbedding", "Isomap", "PaCMAP"]

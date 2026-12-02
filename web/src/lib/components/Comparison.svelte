@@ -12,7 +12,16 @@
   let busy = $state(false);
   let highlighted = $state<number | null>(null);
   let iterations = $state(300);
+  let neighbors = $state(30);
+  let kernel = $state<"rbf" | "poly" | "cosine">("rbf");
+  let gamma = $state(0.1);
+  let pacmapIterations = $state(450);
   const descriptions: Record<ProjectionMethod, string> = {
+    svd: "Uncentered linear axes preserve the strongest directions, including the mean. Useful for latent semantic analysis of dense matrices.",
+    kernel_pca: "PCA in a nonlinear feature space defined by the selected kernel. Gamma changes the scale of RBF and polynomial similarities.",
+    spectral: "Laplacian eigenvectors preserve a connected neighborhood graph. Global gaps are not original distances.",
+    isomap: "Shortest paths approximate manifold distances, then classical MDS lays them out. Disconnected graphs need more neighbors.",
+    pacmap: "Neighbor, mid-near and further pairs balance local and global structure through three optimization phases. Seeded random initialization.",
     pca: "Orthonormal axes maximize retained variance. Distances along the axes stay in input units.",
     ppca: "EM fits a linear latent-variable model with isotropic noise. Plotted coordinates are posterior latent means.",
     mds: "Classical MDS preserves Euclidean distances. On these feature datasets it agrees with PCA up to rotation/reflection.",
@@ -21,7 +30,7 @@
   };
   $effect(() => {
     const ds = dataset, a = methodA, b = methodB;
-    const settings = { ...options, ppcaMaxIter: iterations };
+    const settings = { ...options, ppcaMaxIter: iterations, graphNeighbors: neighbors, kernel, kernelGamma: gamma, pacmapIter: pacmapIterations };
     if (!ready) return;
     busy = true; error = null; highlighted = null;
     // Let the status paint before running the small, synchronous WASM examples.
@@ -51,6 +60,16 @@
         {#each METHODS as method}<option value={method.id}>{method.label}</option>{/each}
       </select>
     </label>
+    <label>Graph neighbors
+      <input aria-label="Graph neighbors" type="number" min="1" max={dataset.nSamples - 1} bind:value={neighbors} />
+    </label>
+    {#if methodA === "kernel_pca" || methodB === "kernel_pca"}
+      <label>Kernel<select aria-label="Kernel" bind:value={kernel}><option value="rbf">RBF</option><option value="poly">Polynomial (degree 3)</option><option value="cosine">Cosine</option></select></label>
+      {#if kernel !== "cosine"}<label>Gamma<input aria-label="Kernel gamma" type="number" min="0.000001" step="0.1" bind:value={gamma} /></label>{/if}
+    {/if}
+    {#if methodA === "pacmap" || methodB === "pacmap"}
+      <label>PaCMAP iterations<select aria-label="PaCMAP iterations" bind:value={pacmapIterations}><option value={90}>90</option><option value={450}>450</option><option value={900}>900</option></select></label>
+    {/if}
     {#if methodA === "ppca" || methodB === "ppca"}
       <label>PPCA iteration cap
         <select aria-label="PPCA iteration cap" value={iterations} onchange={(e) => { iterations = Number(e.currentTarget.value); }}>
@@ -68,12 +87,12 @@
           <header><strong>{panel.side} · {METHODS.find(m => m.id === panel.projection.method)?.label}</strong><span class="timing">{panel.projection.elapsedMs.toFixed(1)} ms</span></header>
           <Scatter coords={panel.projection.coords} {labels} {highlighted} onhighlight={(i) => { highlighted = i; }} title={`${panel.side}: ${panel.projection.method} projection of ${dataset.label}`} />
           <p>{descriptions[panel.projection.method]}</p>
-          {#if panel.projection.dimensions === 1}<p class="note">1 latent dimension; the vertical coordinate is zero. PPCA requires fewer latent dimensions than input features.</p>{/if}
+          {#if panel.projection.dimensions === 1}<p class="note">1 output dimension; the vertical coordinate is zero.{#if panel.projection.method === "ppca"} PPCA requires fewer latent dimensions than input features.{/if}</p>{/if}
         </article>
       {/each}
     </div>
   {/if}
-  <p class="footnote">Colors are shared HDBSCAN labels from the original features using this dataset’s defaults; gray means noise. Timing measures projection calls, including their JS/WASM boundary, on this device. PCA/MDS are exact; PPCA uses EM (relative likelihood tolerance {options.ppcaTol}) and may reach its iteration cap; UMAP uses the shared UMAP controls.</p>
+  <p class="footnote">Colors are shared HDBSCAN labels from the original features using this dataset’s defaults; gray means noise. Timing measures projection calls, including their JS/WASM boundary, on this device. Dense eigensolvers are exact to numerical tolerance; PPCA uses EM (relative likelihood tolerance {options.ppcaTol}) and may reach its iteration cap; Graph neighbors applies to spectral embedding, Isomap and PaCMAP; UMAP uses its sidebar controls. Spectral embedding and Isomap require a connected graph: increase neighbors if a disconnected-graph error appears. Kernel PCA, spectral embedding and Isomap use dense matrices and are intended here for small datasets.</p>
 </section>
 <style>
   .comparison { min-width: 0; padding: 1.2rem; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--panel); }
@@ -81,6 +100,7 @@
   p { color: var(--muted); font-size: .85rem; line-height: 1.55; }
   .selectors { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0; }
   label { display: flex; align-items: center; gap: .5rem; font-weight: 600; font-size: .85rem; }
+  input { width: 5rem; color: var(--text); background: #161b22; border: 1px solid var(--panel-border); padding: .5rem; border-radius: 6px; }
   select { color: var(--text); background: #161b22; border: 1px solid var(--panel-border); padding: .5rem; border-radius: 6px; }
   .status { min-height: 1.5rem; }
   .panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .8rem; }

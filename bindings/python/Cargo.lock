@@ -305,7 +305,9 @@ name = "raso"
 version = "0.2.0"
 dependencies = [
  "raso-hdbscan",
+ "raso-manifold",
  "raso-mds",
+ "raso-pacmap",
  "raso-pca",
  "raso-tsne",
  "raso-umap",
@@ -321,10 +323,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "raso-manifold"
+version = "0.2.0"
+dependencies = [
+ "ndarray",
+ "raso-mds",
+ "thiserror",
+]
+
+[[package]]
 name = "raso-mds"
 version = "0.2.0"
 dependencies = [
  "ndarray",
+ "thiserror",
+]
+
+[[package]]
+name = "raso-pacmap"
+version = "0.2.0"
+dependencies = [
+ "ndarray",
+ "rand",
+ "rand_chacha",
  "thiserror",
 ]
 

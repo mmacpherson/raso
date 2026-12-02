@@ -51,7 +51,7 @@ jobs:
         run: |
           tier=full
           if [ "$EVENT" = pull_request ]; then
-            builds='^(Cargo\.(toml|lock)|Makefile|scripts/|bindings/python/(pyproject\.toml|Cargo\.(toml|lock)|README\.md)|\.github/)'
+            builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/))'
             code='^(crates/|bindings/|web/)'
             if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
               echo "::warning::could not list changed files; running full tier"
@@ -131,7 +131,7 @@ jobs:
       - name: Check wasm32-unknown-unknown build
         run: |
           cargo check --workspace --no-default-features --target wasm32-unknown-unknown
-          cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds --target wasm32-unknown-unknown
+          cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds,svd,kernel-pca,spectral,isomap,pacmap --target wasm32-unknown-unknown
 
   msrv:
     name: Rust MSRV (1.85)
@@ -145,6 +145,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.85.0
       - name: Check workspace against MSRV
         run: cargo check --workspace --locked
+
+  web:
+    name: WASM bindings and web demo
+    needs: scope
+    if: needs.scope.outputs.tier != 'docs'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: "v0.13.1"
+      - uses: oven-sh/setup-bun@v2
+      - name: Check WASM crate fmt and clippy
+        run: |
+          cargo fmt --manifest-path bindings/wasm/Cargo.toml -- --check
+          cargo clippy --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
+      - name: Build WASM bindings
+        run: wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
+      - name: Check, test, and build web app
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+          bun test tests
+          bun run build
 
   python-test:
     name: Python (${{ matrix.os }}, ${{ matrix.python }})
@@ -269,7 +300,7 @@ jobs:
   ci-passed:
     name: ${{ github.event_name == 'workflow_dispatch' && 'Manual full CI passed' || 'CI passed' }}
     if: always()
-    needs: [scope, rust-check, msrv, python-test, macos, sdist, wheels]
+    needs: [scope, rust-check, msrv, web, python-test, macos, sdist, wheels]
     runs-on: ubuntu-latest
     steps:
       - name: Every enabled job succeeded, and every other was skipped
@@ -287,6 +318,7 @@ jobs:
                 scope: true,
                 "rust-check": $code,
                 msrv: $code,
+                web: $code,
                 "python-test": $code,
                 macos: ($macos == "true"),
                 sdist: $full,

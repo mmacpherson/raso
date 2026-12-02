@@ -1,6 +1,6 @@
 [package]
 name = "raso"
-description = "Pure-Rust manifold projection and density clustering (PCA, PPCA, MDS, UMAP, t-SNE, HDBSCAN)"
+description = "Pure-Rust dimensionality reduction and density clustering"
 categories = ["science", "algorithms"]
 keywords = ["umap", "hdbscan", "clustering", "embedding", "manifold"]
 authors.workspace = true
@@ -13,18 +13,25 @@ rust-version.workspace = true
 version.workspace = true
 
 [features]
-default = ["umap", "hdbscan", "tsne", "pca", "mds", "parallel"]
+default = ["umap", "hdbscan", "tsne", "pca", "mds", "svd", "kernel-pca", "spectral", "isomap", "pacmap", "parallel"]
 umap = ["dep:raso-umap"]
 hdbscan = ["dep:raso-hdbscan"]
 tsne = ["dep:raso-tsne"]
 pca = ["dep:raso-pca"]
 mds = ["dep:raso-mds"]
+svd = ["dep:raso-pca"]
+kernel-pca = ["dep:raso-pca"]
+spectral = ["dep:raso-manifold"]
+isomap = ["dep:raso-manifold"]
+pacmap = ["dep:raso-pacmap"]
 parallel = [
     "raso-umap?/parallel",
     "raso-hdbscan?/parallel",
     "raso-tsne?/parallel",
     "raso-pca?/parallel",
     "raso-mds?/parallel",
+    "raso-manifold?/parallel",
+    "raso-pacmap?/parallel",
 ]
 
 [dependencies]
@@ -33,3 +40,5 @@ raso-mds = { workspace = true, optional = true }
 raso-pca = { workspace = true, optional = true }
 raso-tsne = { workspace = true, optional = true }
 raso-umap = { workspace = true, optional = true }
+raso-manifold = { workspace = true, optional = true }
+raso-pacmap = { workspace = true, optional = true }

@@ -1,6 +1,6 @@
 [package]
 name = "raso-pca"
-description = "Principal component analysis and probabilistic PCA in pure Rust"
+description = "PCA, probabilistic PCA, truncated SVD and kernel PCA in pure Rust"
 categories = ["science", "algorithms"]
 keywords = ["pca", "probabilistic-pca", "machine-learning", "dim-reduction"]
 authors.workspace = true

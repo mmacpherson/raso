@@ -228,7 +228,9 @@ fn check_result(result: Array2<f64>) -> Result<Array2<f64>, PcaError> {
 }
 
 /// Cyclic Jacobi sweeps; stop relative to the covariance scale, not input units.
-fn symmetric_eigen(mut matrix: Array2<f64>) -> Result<(Array1<f64>, Array2<f64>), PcaError> {
+pub(crate) fn symmetric_eigen(
+    mut matrix: Array2<f64>,
+) -> Result<(Array1<f64>, Array2<f64>), PcaError> {
     let n = matrix.nrows();
     let mut vectors = Array2::eye(n);
     let norm = matrix.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
