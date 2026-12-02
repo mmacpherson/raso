@@ -24,7 +24,14 @@
       minY = Math.min(minY, coords[i + 1]); maxY = Math.max(maxY, coords[i + 1]);
     }
     const spanX = maxX - minX, spanY = maxY - minY;
-    const scale = Math.min((width - 48) / (spanX || 1), (height - 48) / (spanY || 1));
+    const scale =
+      spanX === 0 && spanY === 0
+        ? 1
+        : spanY === 0
+          ? (width - 48) / spanX
+          : spanX === 0
+            ? (height - 48) / spanY
+            : Math.min((width - 48) / spanX, (height - 48) / spanY);
     const midX = (minX + maxX) / 2, midY = (minY + maxY) / 2;
     points = [];
     for (let i = 0; i < coords.length / 2; i++) {
