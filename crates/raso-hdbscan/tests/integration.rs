@@ -311,12 +311,17 @@ fn allow_single_cluster_flag() {
         .fit(data.view())
         .unwrap();
 
-    // Without allow_single_cluster, a single blob may be all noise
+    // With allow_single_cluster=false, a single blob cannot be returned as 1
+    // cluster (it yields either noise or sub-clusters); with true, it yields 1.
     let n_no = unique_clusters(&no_single.labels);
     let n_yes = unique_clusters(&yes_single.labels);
-    assert!(
-        n_yes >= n_no,
-        "allow_single_cluster should permit finding 1 cluster: no={n_no}, yes={n_yes}"
+    assert_ne!(
+        n_no, 1,
+        "allow_single_cluster=false should not return a single cluster"
+    );
+    assert_eq!(
+        n_yes, 1,
+        "allow_single_cluster=true should find 1 cluster on a single blob, got {n_yes}"
     );
 }
 
@@ -363,6 +368,150 @@ fn higher_dimensional_blobs() {
     assert_eq!(
         n_clusters, 2,
         "10D blobs should produce 2 clusters, got {n_clusters}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Regressions: root handling, duplicates, and normalized persistence
+// ---------------------------------------------------------------------------
+
+#[test]
+fn eom_does_not_drop_clusters_when_root_disallowed() {
+    let data = array![[0.0], [1.0], [2.1], [3.1]];
+    let result = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .allow_single_cluster(false)
+        .cluster_selection_method(ClusterSelectionMethod::Eom)
+        .fit(data.view())
+        .unwrap();
+
+    assert_eq!(unique_clusters(&result.labels), 2);
+    assert_eq!(result.labels[0], result.labels[1]);
+    assert_eq!(result.labels[2], result.labels[3]);
+    assert_ne!(result.labels[0], result.labels[2]);
+}
+
+#[test]
+fn epsilon_merge_respects_allow_single_cluster_false() {
+    let data = array![[0.0], [0.1], [10.0], [10.1]];
+
+    for method in [ClusterSelectionMethod::Eom, ClusterSelectionMethod::Leaf] {
+        let disallowed = Hdbscan::new()
+            .min_cluster_size(2)
+            .min_samples(1)
+            .cluster_selection_epsilon(100.0)
+            .allow_single_cluster(false)
+            .cluster_selection_method(method)
+            .fit(data.view())
+            .unwrap();
+        assert_eq!(
+            unique_clusters(&disallowed.labels),
+            2,
+            "method {method:?} should keep 2 clusters when allow_single_cluster=false"
+        );
+
+        let allowed = Hdbscan::new()
+            .min_cluster_size(2)
+            .min_samples(1)
+            .cluster_selection_epsilon(100.0)
+            .allow_single_cluster(true)
+            .cluster_selection_method(method)
+            .fit(data.view())
+            .unwrap();
+        assert_eq!(
+            unique_clusters(&allowed.labels),
+            1,
+            "method {method:?} should merge to 1 cluster when allow_single_cluster=true"
+        );
+    }
+}
+
+#[test]
+fn duplicate_points_have_finite_unit_probabilities_and_persistence() {
+    let data = array![[0.0], [0.0], [10.0], [10.0]];
+    let result = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .fit(data.view())
+        .unwrap();
+
+    assert_eq!(unique_clusters(&result.labels), 2);
+    for (i, &p) in result.probabilities.iter().enumerate() {
+        assert!(p.is_finite(), "probability[{i}] is not finite: {p}");
+        assert!(
+            (p - 1.0).abs() < 1e-12,
+            "duplicate core point {i} should have probability 1.0, got {p}"
+        );
+    }
+    for (i, &pers) in result.cluster_persistence.iter().enumerate() {
+        assert!(pers.is_finite(), "persistence[{i}] is not finite: {pers}");
+        assert!(
+            (0.0..=1.0).contains(&pers),
+            "persistence[{i}] out of [0, 1]: {pers}"
+        );
+    }
+
+    // Mixed duplicate / non-duplicate clusters: upstream convention reports
+    // persistence 1.0 for every selected cluster when global max lambda is inf.
+    let mixed = array![[0.0], [0.0], [10.0], [10.1]];
+    let mixed_res = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .fit(mixed.view())
+        .unwrap();
+    assert_eq!(unique_clusters(&mixed_res.labels), 2);
+    assert_eq!(mixed_res.cluster_persistence, vec![1.0, 1.0]);
+    assert!(
+        mixed_res
+            .probabilities
+            .iter()
+            .all(|&p| (p - 1.0).abs() < 1e-12)
+    );
+}
+
+#[test]
+fn cluster_persistence_and_probabilities_match_reference() {
+    // Unequal-density pairs: global_max_lambda = 10.0, birth = 1/9.9
+    let unequal = array![[0.0], [0.1], [10.0], [10.2]];
+    let res = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .fit(unequal.view())
+        .unwrap();
+    assert_eq!(res.cluster_persistence.len(), 2);
+    let mut pers = res.cluster_persistence.clone();
+    pers.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert!((pers[0] - 0.489899).abs() < 1e-5, "got {pers:?}");
+    assert!((pers[1] - 0.989899).abs() < 1e-5, "got {pers:?}");
+
+    // 6-point fixture checking both persistence and membership probabilities
+    let six = array![[0.0], [0.1], [0.4], [10.0], [10.2], [10.6]];
+    let res6 = Hdbscan::new()
+        .min_cluster_size(2)
+        .min_samples(1)
+        .fit(six.view())
+        .unwrap();
+    assert_eq!(res6.cluster_persistence.len(), 2);
+    let mut pers6 = res6.cluster_persistence.clone();
+    pers6.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert!((pers6[0] - 0.40625).abs() < 1e-5, "got {pers6:?}");
+    assert!((pers6[1] - 0.767361).abs() < 1e-5, "got {pers6:?}");
+
+    // Reference probabilities: [1.0, 1.0, 1/3, 1.0, 1.0, 1/2]
+    assert!((res6.probabilities[0] - 1.0).abs() < 1e-6);
+    assert!((res6.probabilities[1] - 1.0).abs() < 1e-6);
+    assert!(
+        (res6.probabilities[2] - (1.0 / 3.0)).abs() < 1e-6,
+        "got {}",
+        res6.probabilities[2]
+    );
+    assert!((res6.probabilities[3] - 1.0).abs() < 1e-6);
+    assert!((res6.probabilities[4] - 1.0).abs() < 1e-6);
+    assert!(
+        (res6.probabilities[5] - 0.5).abs() < 1e-6,
+        "got {}",
+        res6.probabilities[5]
     );
 }
 

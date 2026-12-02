@@ -8,6 +8,9 @@ pub enum UmapError {
     #[error("input has zero features")]
     ZeroFeatures,
 
+    #[error("n_neighbors must be at least 1, got {0}")]
+    InvalidNeighbors(usize),
+
     #[error("n_neighbors ({n_neighbors}) must be less than n_samples ({n_samples})")]
     TooManyNeighbors {
         n_neighbors: usize,

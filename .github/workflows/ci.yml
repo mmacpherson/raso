@@ -43,3 +43,17 @@ jobs:
         run: |
           cargo check --workspace --no-default-features --target wasm32-unknown-unknown
           cargo check -p raso --no-default-features --features umap,hdbscan --target wasm32-unknown-unknown
+
+  msrv:
+    name: MSRV (1.85)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust 1.85
+        uses: dtolnay/rust-toolchain@1.85.0
+
+      - name: Check workspace against MSRV
+        run: cargo check --workspace --locked

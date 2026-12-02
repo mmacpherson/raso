@@ -5,6 +5,7 @@ resolver = "2"
 [workspace.package]
 authors = ["Mike Macpherson"]
 edition = "2024"
+homepage = "https://github.com/mmacpherson/raso"
 license = "MIT"
 repository = "https://github.com/mmacpherson/raso"
 rust-version = "1.85"
@@ -14,7 +15,7 @@ version = "0.1.0"
 approx = "0.5"
 ndarray = "0.16"
 num-traits = "0.2"
-ordered-float = "5"
+proptest = "1"
 rand = { version = "0.9", default-features = false }
 rand_chacha = "0.9"
 rand_distr = "0.5"

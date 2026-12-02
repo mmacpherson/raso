@@ -21,6 +21,19 @@ fn zero_features_returns_error() {
 }
 
 #[test]
+fn zero_neighbors_returns_error() {
+    let data = array![[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]];
+    assert!(matches!(
+        Umap::new().n_neighbors(0).fit(data.view()),
+        Err(UmapError::InvalidNeighbors(0))
+    ));
+    assert!(matches!(
+        Umap::new().n_neighbors(0).fit_transform(data.view()),
+        Err(UmapError::InvalidNeighbors(0))
+    ));
+}
+
+#[test]
 fn too_many_neighbors_returns_error() {
     let data = Array2::<f64>::zeros((5, 2));
     let result = Umap::new().n_neighbors(10).fit_transform(data.view());

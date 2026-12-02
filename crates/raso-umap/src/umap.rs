@@ -118,6 +118,9 @@ impl Umap {
         if self.spread <= 0.0 {
             return Err(UmapError::InvalidSpread(self.spread));
         }
+        if self.n_neighbors == 0 {
+            return Err(UmapError::InvalidNeighbors(0));
+        }
         if self.n_neighbors >= n_samples {
             return Err(UmapError::TooManyNeighbors {
                 n_neighbors: self.n_neighbors,
