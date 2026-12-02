@@ -23,23 +23,23 @@ pub fn joint_probabilities(
     let target_entropy = perplexity.ln();
 
     let compute_cond_row = |i: usize| -> Vec<f64> {
-        let mut sq_dists: Vec<f64> = Vec::with_capacity(n);
-        for j in 0..n {
-            let d = dists[[i, j]];
-            sq_dists.push(d * d);
-        }
-
-        // If all other points are at distance 0, return uniform conditional distribution
-        let max_sq = sq_dists
-            .iter()
-            .enumerate()
-            .filter(|&(j, _)| j != i)
-            .map(|(_, &v)| v)
+        // Normalize row distances by max non-self distance before squaring:
+        // keeps squared distances in [0, 1] (no overflow on 1e155 inputs) and
+        // makes the beta binary search completely invariant to input units.
+        let max_d = (0..n)
+            .filter(|&j| j != i)
+            .map(|j| dists[[i, j]])
             .fold(0.0f64, f64::max);
-        if max_sq == 0.0 {
+        if max_d == 0.0 || !max_d.is_finite() {
             let mut row = vec![1.0 / (n - 1) as f64; n];
             row[i] = 0.0;
             return row;
+        }
+
+        let mut sq_dists: Vec<f64> = Vec::with_capacity(n);
+        for j in 0..n {
+            let d = dists[[i, j]] / max_d;
+            sq_dists.push(d * d);
         }
 
         let mut beta = 1.0_f64;

@@ -21,11 +21,11 @@ impl DistanceMetric {
 }
 
 pub fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
+    // Use hypot accumulation to avoid intermediate squaring overflow/underflow
+    // on extreme finite coordinates (e.g. 1e155 or 1e-155).
     a.iter()
         .zip(b.iter())
-        .map(|(&x, &y)| (x - y).powi(2))
-        .sum::<f64>()
-        .sqrt()
+        .fold(0.0_f64, |acc, (&x, &y)| acc.hypot(x - y))
 }
 
 pub fn manhattan(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
@@ -33,13 +33,20 @@ pub fn manhattan(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
 }
 
 pub fn cosine(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
+    let scale_a = a.iter().fold(0.0_f64, |m, &x| m.max(x.abs()));
+    let scale_b = b.iter().fold(0.0_f64, |m, &x| m.max(x.abs()));
+    if scale_a == 0.0 || scale_b == 0.0 {
+        return 0.0;
+    }
     let mut dot = 0.0;
     let mut na = 0.0;
     let mut nb = 0.0;
     for (&x, &y) in a.iter().zip(b.iter()) {
-        dot += x * y;
-        na += x * x;
-        nb += y * y;
+        let sx = x / scale_a;
+        let sy = y / scale_b;
+        dot += sx * sy;
+        na += sx * sx;
+        nb += sy * sy;
     }
     let denom = na.sqrt() * nb.sqrt();
     if denom == 0.0 {

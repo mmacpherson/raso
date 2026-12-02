@@ -103,6 +103,9 @@ impl Tsne {
         if !self.learning_rate.is_finite() || self.learning_rate <= 0.0 {
             return Err(TsneError::InvalidLearningRate(self.learning_rate));
         }
+        if !self.early_exaggeration.is_finite() || self.early_exaggeration < 1.0 {
+            return Err(TsneError::InvalidEarlyExaggeration(self.early_exaggeration));
+        }
         if self.perplexity >= n_samples as f64 {
             return Err(TsneError::PerplexityTooLarge {
                 perplexity: self.perplexity,
@@ -204,8 +207,14 @@ impl Tsne {
             // Re-center embedding around zero mean
             for k in 0..d {
                 let mean = (0..n).map(|i| y[[i, k]]).sum::<f64>() / n as f64;
+                if !mean.is_finite() {
+                    return Err(TsneError::NumericalOverflow);
+                }
                 for i in 0..n {
                     y[[i, k]] -= mean;
+                    if !y[[i, k]].is_finite() {
+                        return Err(TsneError::NumericalOverflow);
+                    }
                 }
             }
         }
@@ -225,6 +234,9 @@ impl Tsne {
                 sum_q += 2.0 * inv;
             }
         }
+        if !sum_q.is_finite() {
+            return Err(TsneError::NumericalOverflow);
+        }
         let inv_sum_q = if sum_q > 0.0 { 1.0 / sum_q } else { 0.0 };
         let mut kl = 0.0;
         for i in 0..n {
@@ -234,6 +246,9 @@ impl Tsne {
                     kl += p[[i, j]] * (p[[i, j]] / q_ij).ln();
                 }
             }
+        }
+        if !kl.is_finite() {
+            return Err(TsneError::NumericalOverflow);
         }
 
         self.kl_divergence = Some(kl.max(0.0));

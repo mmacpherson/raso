@@ -125,6 +125,15 @@ fn validation_errors() {
         Tsne::new().learning_rate(0.0).fit_transform(small.view()),
         Err(TsneError::InvalidLearningRate(_))
     ));
+    for bad_exag in [f64::NAN, f64::INFINITY, 0.5, -1.0] {
+        assert!(matches!(
+            Tsne::new()
+                .perplexity(1.5)
+                .early_exaggeration(bad_exag)
+                .fit_transform(small.view()),
+            Err(TsneError::InvalidEarlyExaggeration(_))
+        ));
+    }
 
     let nan_data = array![[0.0, f64::NAN], [1.0, 1.0], [2.0, 2.0]];
     assert!(matches!(
@@ -267,4 +276,45 @@ fn all_identical_points_remain_finite() {
         .unwrap();
     assert_eq!(emb.shape(), &[12, 2]);
     assert!(emb.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn joint_probabilities_are_scale_invariant_including_extreme_scales() {
+    let base = array![[0.0], [1.0], [3.0], [7.0], [12.0]];
+    let p_base = joint_probabilities(base.view(), 2.0, DistanceMetric::Euclidean);
+
+    // Must not collapse to uniform (0.05 everywhere)
+    assert!(
+        (p_base[[0, 1]] - 0.05).abs() > 0.05,
+        "base P should preserve geometry, got P01={}",
+        p_base[[0, 1]]
+    );
+
+    for scale in [1e-12, 1e12, 1e155] {
+        let scaled = &base * scale;
+        let p_scaled = joint_probabilities(scaled.view(), 2.0, DistanceMetric::Euclidean);
+        let max_diff = p_base
+            .iter()
+            .zip(p_scaled.iter())
+            .map(|(&a, &b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_diff < 1e-4,
+            "joint_probabilities diverged at scale {scale:e}: max_diff={max_diff}"
+        );
+    }
+}
+
+#[test]
+fn diverging_optimizer_returns_numerical_overflow_without_storing_state() {
+    let x = array![[0.0], [1.0], [3.0], [7.0], [12.0]];
+    let mut model = Tsne::new()
+        .perplexity(2.0)
+        .n_iter(10)
+        .learning_rate(f64::MAX)
+        .random_state(42);
+    let res = model.fit_transform(x.view());
+    assert!(matches!(res, Err(TsneError::NumericalOverflow)));
+    assert!(model.embedding().is_none());
+    assert!(model.kl_divergence().is_none());
 }

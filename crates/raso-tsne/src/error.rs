@@ -20,6 +20,12 @@ pub enum TsneError {
     #[error("learning_rate must be positive and finite, got {0}")]
     InvalidLearningRate(f64),
 
+    #[error("early_exaggeration must be finite and at least 1.0, got {0}")]
+    InvalidEarlyExaggeration(f64),
+
     #[error("input contains non-finite values (NaN or Inf)")]
     NonFiniteInput,
+
+    #[error("numerical overflow during optimization")]
+    NumericalOverflow,
 }
