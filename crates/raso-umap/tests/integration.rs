@@ -246,7 +246,8 @@ fn high_dimensional_blobs_separable() {
 
 #[test]
 fn cosine_metric_separates_blobs() {
-    let centers = [[0.0, 0.0], [10.0, 10.0], [20.0, 0.0]];
+    // Use angularly distinct non-origin centers so cosine angles are well-defined.
+    let centers = [[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0]];
     let (data, labels) = make_blobs(40, &centers, 0.5, 42);
 
     let embedding = Umap::new()
@@ -258,8 +259,8 @@ fn cosine_metric_separates_blobs() {
 
     let ratio = cluster_separation_ratio(embedding.view(), &labels);
     assert!(
-        ratio > 1.0,
-        "cosine metric should produce separable embedding"
+        ratio > 1.5,
+        "cosine metric should produce separable embedding, got ratio {ratio}"
     );
 }
 
@@ -315,7 +316,7 @@ fn larger_min_dist_spreads_clusters() {
 
 #[test]
 fn more_neighbors_smoother_embedding() {
-    let (data, _) = make_moons(100, 0.05, 42);
+    let (data, labels) = make_moons(100, 0.05, 42);
 
     let few = Umap::new()
         .n_neighbors(5)
@@ -331,6 +332,11 @@ fn more_neighbors_smoother_embedding() {
 
     assert_eq!(few.shape(), &[200, 2]);
     assert_eq!(many.shape(), &[200, 2]);
+    assert!(few.iter().all(|v| v.is_finite()));
+    assert!(many.iter().all(|v| v.is_finite()));
+    assert_ne!(few, many);
+    assert!(cluster_separation_ratio(few.view(), &labels) > 1.2);
+    assert!(cluster_separation_ratio(many.view(), &labels) > 1.2);
 }
 
 // ── Fit then transform ───────────────────────────────────────────────
@@ -361,10 +367,39 @@ fn transform_new_points_near_training() {
 
     let mut model = Umap::new().n_neighbors(10).random_state(42);
     model.fit(train.view()).unwrap();
+    let train_emb = model.embedding().unwrap();
 
-    let (test, _) = make_blobs(10, &centers, 0.5, 99);
+    let (test, test_labels) = make_blobs(10, &centers, 0.5, 99);
     let test_emb = model.transform(test.view()).unwrap();
     assert_eq!(test_emb.shape(), &[20, 2]);
+    assert!(test_emb.iter().all(|v| v.is_finite()));
+
+    // Verify each transformed point lands closer to its own training cluster centroid
+    let c0 = [
+        (0..50).map(|i| train_emb[[i, 0]]).sum::<f64>() / 50.0,
+        (0..50).map(|i| train_emb[[i, 1]]).sum::<f64>() / 50.0,
+    ];
+    let c1 = [
+        (50..100).map(|i| train_emb[[i, 0]]).sum::<f64>() / 50.0,
+        (50..100).map(|i| train_emb[[i, 1]]).sum::<f64>() / 50.0,
+    ];
+    for i in 0..20 {
+        let p = [test_emb[[i, 0]], test_emb[[i, 1]]];
+        let d0 = (p[0] - c0[0]).hypot(p[1] - c0[1]);
+        let d1 = (p[0] - c1[0]).hypot(p[1] - c1[1]);
+        if test_labels[i] == 0 {
+            assert!(
+                d0 < d1,
+                "test point {i} (cluster 0) closer to c1: d0={d0}, d1={d1}"
+            );
+        } else {
+            assert!(
+                d1 < d0,
+                "test point {i} (cluster 1) closer to c0: d0={d0}, d1={d1}"
+            );
+        }
+    }
+    assert!(cluster_separation_ratio(test_emb.view(), &test_labels) > 1.5);
 }
 
 // ── Edge cases ───────────────────────────────────────────────────────
@@ -402,4 +437,62 @@ fn all_values_finite() {
         embedding.iter().all(|v| v.is_finite()),
         "all embedding coordinates must be finite"
     );
+}
+
+#[test]
+fn invalid_spread_and_non_finite_inputs_return_errors() {
+    let data = array![[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]];
+    assert!(matches!(
+        Umap::new().n_neighbors(2).spread(0.0).fit(data.view()),
+        Err(UmapError::InvalidSpread(_))
+    ));
+    assert!(matches!(
+        Umap::new().n_neighbors(2).spread(-1.0).fit(data.view()),
+        Err(UmapError::InvalidSpread(_))
+    ));
+    assert!(matches!(
+        Umap::new()
+            .n_neighbors(2)
+            .min_dist(f64::NAN)
+            .fit(data.view()),
+        Err(UmapError::InvalidMinDist(_))
+    ));
+
+    let nan_data = array![[0.0, f64::NAN], [1.0, 1.0], [2.0, 2.0]];
+    assert!(matches!(
+        Umap::new().n_neighbors(2).fit(nan_data.view()),
+        Err(UmapError::NonFiniteInput)
+    ));
+
+    let mut model = Umap::new().n_neighbors(2).random_state(42);
+    model.fit(data.view()).unwrap();
+    let inf_query = array![[f64::INFINITY, 0.0]];
+    assert!(matches!(
+        model.transform(inf_query.view()),
+        Err(UmapError::NonFiniteInput)
+    ));
+}
+
+#[test]
+fn all_identical_and_large_scale_inputs_remain_finite_and_separable() {
+    let zeros = Array2::<f64>::zeros((10, 3));
+    let emb_zeros = Umap::new()
+        .n_neighbors(4)
+        .random_state(42)
+        .fit_transform(zeros.view())
+        .unwrap();
+    assert_eq!(emb_zeros.shape(), &[10, 2]);
+    assert!(emb_zeros.iter().all(|v| v.is_finite()));
+
+    // Scale by 1e5 to exercise dynamic sigma doubling (previously saturated at hi=1000.0)
+    let centers = [[0.0, 0.0], [10.0, 10.0], [20.0, 0.0]];
+    let (data, labels) = make_blobs(30, &centers, 0.5, 42);
+    let large = &data * 1e5;
+    let emb_large = Umap::new()
+        .n_neighbors(10)
+        .random_state(42)
+        .fit_transform(large.view())
+        .unwrap();
+    assert!(emb_large.iter().all(|v| v.is_finite()));
+    assert!(cluster_separation_ratio(emb_large.view(), &labels) > 1.5);
 }
