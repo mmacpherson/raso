@@ -467,6 +467,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "raso-mds"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
+name = "raso-pca"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rand 0.9.5",
+ "rand_chacha",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
 name = "raso-umap"
 version = "0.1.0"
 dependencies = [
