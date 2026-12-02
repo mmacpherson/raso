@@ -12,7 +12,7 @@ test:
 
 test-wasm:
 	cargo check --workspace --no-default-features --target wasm32-unknown-unknown
-	cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds --target wasm32-unknown-unknown
+	cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds,svd,kernel-pca,spectral,isomap,pacmap --target wasm32-unknown-unknown
 
 test-python:
 	cd bindings/python && uvx maturin build --release --locked --out wheels
