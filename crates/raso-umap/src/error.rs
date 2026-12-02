@@ -1,0 +1,31 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum UmapError {
+    #[error("input has zero samples")]
+    EmptyInput,
+
+    #[error("input has zero features")]
+    ZeroFeatures,
+
+    #[error("n_neighbors ({n_neighbors}) must be less than n_samples ({n_samples})")]
+    TooManyNeighbors {
+        n_neighbors: usize,
+        n_samples: usize,
+    },
+
+    #[error("n_components must be at least 1, got {0}")]
+    InvalidComponents(usize),
+
+    #[error("min_dist must be non-negative, got {0}")]
+    InvalidMinDist(f64),
+
+    #[error("spread must be positive, got {0}")]
+    InvalidSpread(f64),
+
+    #[error("model has not been fit — call fit() before transform()")]
+    NotFit,
+
+    #[error("transform input has {got} features, expected {expected}")]
+    DimensionMismatch { expected: usize, got: usize },
+}

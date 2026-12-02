@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Format, clippy, and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run tests (default features)
+        run: cargo test --workspace
+
+      - name: Run tests (single-threaded / no rayon)
+        run: cargo test --workspace --no-default-features
+
+      - name: Check wasm32-unknown-unknown build
+        run: |
+          cargo check --workspace --no-default-features --target wasm32-unknown-unknown
+          cargo check -p raso --no-default-features --features umap,hdbscan --target wasm32-unknown-unknown

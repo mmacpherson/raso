@@ -1,0 +1,21 @@
+[package]
+name = "raso"
+description = "Pure-Rust manifold projection and density clustering (UMAP, HDBSCAN)"
+categories = ["science", "algorithms"]
+keywords = ["umap", "hdbscan", "clustering", "dimensionality-reduction", "manifold"]
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[features]
+default = ["umap", "hdbscan", "parallel"]
+umap = ["dep:raso-umap"]
+hdbscan = ["dep:raso-hdbscan"]
+parallel = ["raso-umap?/parallel", "raso-hdbscan?/parallel"]
+
+[dependencies]
+raso-hdbscan = { workspace = true, optional = true }
+raso-umap = { workspace = true, optional = true }

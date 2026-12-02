@@ -1,0 +1,19 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum HdbscanError {
+    #[error("input must have at least one sample")]
+    EmptyInput,
+
+    #[error("min_cluster_size must be >= 2, got {0}")]
+    InvalidMinClusterSize(usize),
+
+    #[error("min_samples must be >= 1, got {0}")]
+    InvalidMinSamples(usize),
+
+    #[error("cluster_selection_epsilon must be >= 0.0, got {0}")]
+    InvalidEpsilon(f64),
+
+    #[error("all pairwise distances are zero — cannot cluster")]
+    DegenerateDistances,
+}
