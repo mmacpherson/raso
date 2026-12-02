@@ -1,0 +1,140 @@
+use ndarray::{Array2, ArrayView2};
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
+
+use crate::distance::{DistanceMetric, pairwise_distances};
+
+/// Compute the symmetrized joint probability matrix `P` for t-SNE.
+///
+/// For each sample `i`, finds Gaussian precision `beta_i = 1 / (2 * sigma_i^2)`
+/// via binary search so the conditional distribution `p_{j|i}` has Shannon
+/// entropy `ln(perplexity)`, then symmetrizes `P_{ij} = (p_{j|i} + p_{i|j}) / (2n)`.
+pub fn joint_probabilities(
+    data: ArrayView2<'_, f64>,
+    perplexity: f64,
+    metric: DistanceMetric,
+) -> Array2<f64> {
+    let n = data.nrows();
+    if n <= 1 {
+        return Array2::zeros((n, n));
+    }
+
+    let dists = pairwise_distances(data, metric);
+    let target_entropy = perplexity.ln();
+
+    let compute_cond_row = |i: usize| -> Vec<f64> {
+        let mut sq_dists: Vec<f64> = Vec::with_capacity(n);
+        for j in 0..n {
+            let d = dists[[i, j]];
+            sq_dists.push(d * d);
+        }
+
+        // If all other points are at distance 0, return uniform conditional distribution
+        let max_sq = sq_dists
+            .iter()
+            .enumerate()
+            .filter(|&(j, _)| j != i)
+            .map(|(_, &v)| v)
+            .fold(0.0f64, f64::max);
+        if max_sq == 0.0 {
+            let mut row = vec![1.0 / (n - 1) as f64; n];
+            row[i] = 0.0;
+            return row;
+        }
+
+        let mut beta = 1.0_f64;
+        let mut beta_min = 0.0_f64;
+        let mut beta_max = f64::INFINITY;
+        let mut probs = vec![0.0; n];
+
+        for _ in 0..64 {
+            // Shift by min non-self squared distance for numerical stability
+            let min_sq = sq_dists
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .map(|(_, &v)| v)
+                .fold(f64::INFINITY, f64::min);
+
+            let mut sum_p = 0.0;
+            for j in 0..n {
+                if j == i {
+                    probs[j] = 0.0;
+                } else {
+                    let v = (-beta * (sq_dists[j] - min_sq)).exp();
+                    probs[j] = v;
+                    sum_p += v;
+                }
+            }
+
+            if sum_p == 0.0 || !sum_p.is_finite() {
+                // Beta too large; back off
+                beta_max = beta;
+                beta = 0.5 * (beta_min + beta_max);
+                continue;
+            }
+
+            let mut entropy = 0.0;
+            for (j, slot) in probs.iter_mut().enumerate() {
+                if j != i {
+                    *slot /= sum_p;
+                    if *slot > 1e-30 {
+                        entropy -= *slot * slot.ln();
+                    }
+                }
+            }
+
+            let diff = entropy - target_entropy;
+            if diff.abs() < 1e-5 {
+                break;
+            }
+            if diff > 0.0 {
+                // Entropy too high -> distribution too flat -> increase beta
+                beta_min = beta;
+                if beta_max.is_infinite() {
+                    beta *= 2.0;
+                } else {
+                    beta = 0.5 * (beta_min + beta_max);
+                }
+            } else {
+                // Entropy too low -> distribution too peaked -> decrease beta
+                beta_max = beta;
+                beta = 0.5 * (beta_min + beta_max);
+            }
+        }
+
+        // Normalize row once more in case loop exited early
+        let sum: f64 = probs.iter().sum();
+        if sum > 0.0 {
+            for p in &mut probs {
+                *p /= sum;
+            }
+        } else {
+            for (j, p) in probs.iter_mut().enumerate() {
+                *p = if j == i { 0.0 } else { 1.0 / (n - 1) as f64 };
+            }
+        }
+        probs
+    };
+
+    #[cfg(feature = "parallel")]
+    let cond_rows: Vec<Vec<f64>> = (0..n).into_par_iter().map(compute_cond_row).collect();
+    #[cfg(not(feature = "parallel"))]
+    let cond_rows: Vec<Vec<f64>> = (0..n).map(compute_cond_row).collect();
+
+    let mut p = Array2::zeros((n, n));
+    let denom = 2.0 * n as f64;
+    let mut total = 0.0;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let val = ((cond_rows[i][j] + cond_rows[j][i]) / denom).max(1e-12);
+            p[[i, j]] = val;
+            p[[j, i]] = val;
+            total += 2.0 * val;
+        }
+    }
+    if total > 0.0 {
+        p /= total;
+    }
+    p
+}

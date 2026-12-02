@@ -1,0 +1,25 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum TsneError {
+    #[error("input has zero samples")]
+    EmptyInput,
+
+    #[error("input has zero features")]
+    ZeroFeatures,
+
+    #[error("n_components must be at least 1, got {0}")]
+    InvalidComponents(usize),
+
+    #[error("perplexity must be positive and finite, got {0}")]
+    InvalidPerplexity(f64),
+
+    #[error("perplexity ({perplexity}) must be less than n_samples ({n_samples})")]
+    PerplexityTooLarge { perplexity: f64, n_samples: usize },
+
+    #[error("learning_rate must be positive and finite, got {0}")]
+    InvalidLearningRate(f64),
+
+    #[error("input contains non-finite values (NaN or Inf)")]
+    NonFiniteInput,
+}

@@ -10,3 +10,6 @@ pub use raso_umap as umap;
 
 #[cfg(feature = "hdbscan")]
 pub use raso_hdbscan as hdbscan;
+
+#[cfg(feature = "tsne")]
+pub use raso_tsne as tsne;
