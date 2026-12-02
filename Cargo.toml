@@ -10,7 +10,7 @@ homepage = "https://github.com/mmacpherson/raso"
 license = "MIT"
 repository = "https://github.com/mmacpherson/raso"
 rust-version = "1.85"
-version = "0.1.0"
+version = "0.2.0"
 
 [workspace.dependencies]
 approx = "0.5"
@@ -22,8 +22,8 @@ rand_chacha = "0.9"
 rand_distr = "0.5"
 rayon = "1.10"
 thiserror = "2"
-raso-hdbscan = { path = "crates/raso-hdbscan", version = "0.1.0", default-features = false }
-raso-tsne = { path = "crates/raso-tsne", version = "0.1.0", default-features = false }
-raso-umap = { path = "crates/raso-umap", version = "0.1.0", default-features = false }
-raso-pca = { path = "crates/raso-pca", version = "0.1.0", default-features = false }
-raso-mds = { path = "crates/raso-mds", version = "0.1.0", default-features = false }
+raso-hdbscan = { path = "crates/raso-hdbscan", version = "0.2.0", default-features = false }
+raso-tsne = { path = "crates/raso-tsne", version = "0.2.0", default-features = false }
+raso-umap = { path = "crates/raso-umap", version = "0.2.0", default-features = false }
+raso-pca = { path = "crates/raso-pca", version = "0.2.0", default-features = false }
+raso-mds = { path = "crates/raso-mds", version = "0.2.0", default-features = false }

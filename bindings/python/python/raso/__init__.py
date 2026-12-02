@@ -1,4 +1,4 @@
-"""Pure-Rust UMAP and HDBSCAN for Python (abi3 wheels)."""
+"""Pure-Rust PCA, PPCA, MDS, UMAP, t-SNE, and HDBSCAN for Python (abi3 wheels)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,14 @@ from typing import Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from ._raso import _hdbscan_fit, _UmapModel
+from ._raso import (
+    _hdbscan_fit,
+    _mds_fit_transform,
+    _PcaModel,
+    _PpcaModel,
+    _tsne_fit_transform,
+    _UmapModel,
+)
 
 Metric = Literal["euclidean", "cosine", "manhattan"]
 SelectionMethod = Literal["eom", "leaf"]
@@ -18,6 +25,161 @@ def _as_2d_f64(X: ArrayLike) -> NDArray[np.float64]:
     if arr.ndim != 2:
         raise ValueError(f"Expected a 2D array, got shape {arr.shape}")
     return arr
+
+
+class PCA:
+    """Exact centered PCA (scikit-learn compatible API)."""
+
+    def __init__(self, *, n_components: int = 2) -> None:
+        self.n_components = n_components
+        self._model = _PcaModel(n_components=n_components)
+        self.components_: NDArray[np.float64] | None = None
+        self.mean_: NDArray[np.float64] | None = None
+        self.explained_variance_: NDArray[np.float64] | None = None
+        self.explained_variance_ratio_: NDArray[np.float64] | None = None
+
+    def _sync(self) -> None:
+        self.components_ = self._model.components()
+        self.mean_ = self._model.mean()
+        self.explained_variance_ = self._model.explained_variance()
+        self.explained_variance_ratio_ = self._model.explained_variance_ratio()
+
+    def fit(self, X: ArrayLike) -> PCA:
+        self._model.fit(_as_2d_f64(X))
+        self._sync()
+        return self
+
+    def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        scores: NDArray[np.float64] = self._model.fit_transform(_as_2d_f64(X))
+        self._sync()
+        return scores
+
+    def transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        result: NDArray[np.float64] = self._model.transform(_as_2d_f64(X))
+        return result
+
+    def inverse_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        result: NDArray[np.float64] = self._model.inverse_transform(_as_2d_f64(X))
+        return result
+
+
+class PPCA:
+    """Probabilistic PCA via Tipping-Bishop EM (scikit-learn compatible API)."""
+
+    def __init__(
+        self,
+        *,
+        n_components: int = 2,
+        max_iter: int = 500,
+        tol: float = 1e-6,
+        random_state: int = 0,
+    ) -> None:
+        self.n_components = n_components
+        self.max_iter = max_iter
+        self.tol = tol
+        self.random_state = random_state
+        self._model = _PpcaModel(
+            n_components=n_components,
+            max_iter=max_iter,
+            tol=tol,
+            random_state=random_state,
+        )
+        self.components_: NDArray[np.float64] | None = None
+        self.mean_: NDArray[np.float64] | None = None
+        self.noise_variance_: float | None = None
+
+    def _sync(self) -> None:
+        self.components_ = self._model.components()
+        self.mean_ = self._model.mean()
+        self.noise_variance_ = self._model.noise_variance()
+
+    def fit(self, X: ArrayLike) -> PPCA:
+        self._model.fit(_as_2d_f64(X))
+        self._sync()
+        return self
+
+    def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        latent: NDArray[np.float64] = self._model.fit_transform(_as_2d_f64(X))
+        self._sync()
+        return latent
+
+    def transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        result: NDArray[np.float64] = self._model.transform(_as_2d_f64(X))
+        return result
+
+    def inverse_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        result: NDArray[np.float64] = self._model.inverse_transform(_as_2d_f64(X))
+        return result
+
+
+class MDS:
+    """Classical multidimensional scaling."""
+
+    def __init__(
+        self,
+        *,
+        n_components: int = 2,
+        dissimilarity: Literal["euclidean", "precomputed"] = "euclidean",
+    ) -> None:
+        self.n_components = n_components
+        self.dissimilarity = dissimilarity
+        self.embedding_: NDArray[np.float64] | None = None
+        self.eigenvalues_: NDArray[np.float64] | None = None
+
+    def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        if self.dissimilarity not in ("euclidean", "precomputed"):
+            raise ValueError(
+                f"unknown dissimilarity {self.dissimilarity!r} "
+                "(expected 'euclidean' or 'precomputed')"
+            )
+        emb, evals = _mds_fit_transform(
+            _as_2d_f64(X),
+            n_components=self.n_components,
+            precomputed=self.dissimilarity == "precomputed",
+        )
+        self.embedding_ = emb
+        self.eigenvalues_ = evals
+        return emb
+
+
+class TSNE:
+    """Exact t-SNE (van der Maaten & Hinton, 2008)."""
+
+    def __init__(
+        self,
+        *,
+        n_components: int = 2,
+        perplexity: float = 30.0,
+        learning_rate: float = 200.0,
+        n_iter: int = 1000,
+        early_exaggeration: float = 12.0,
+        metric: Metric = "euclidean",
+        random_state: int | None = None,
+    ) -> None:
+        self.n_components = n_components
+        self.perplexity = perplexity
+        self.learning_rate = learning_rate
+        self.n_iter = n_iter
+        self.early_exaggeration = early_exaggeration
+        self.metric = metric
+        self.random_state = random_state
+        self.embedding_: NDArray[np.float64] | None = None
+        self.kl_divergence_: float | None = None
+
+    def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        emb, kl = _tsne_fit_transform(
+            _as_2d_f64(X),
+            n_components=self.n_components,
+            perplexity=self.perplexity,
+            learning_rate=self.learning_rate,
+            n_iter=self.n_iter,
+            early_exaggeration=self.early_exaggeration,
+            metric=self.metric,
+            random_state=self.random_state,
+        )
+        self.embedding_ = emb
+        self.kl_divergence_ = kl
+        return emb
 
 
 class UMAP:
@@ -126,4 +288,4 @@ class HDBSCAN:
         return self.labels_
 
 
-__all__ = ["HDBSCAN", "UMAP"]
+__all__ = ["HDBSCAN", "MDS", "PCA", "PPCA", "TSNE", "UMAP"]

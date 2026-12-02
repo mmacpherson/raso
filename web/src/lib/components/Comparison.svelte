@@ -17,6 +17,7 @@
     ppca: "EM fits a linear latent-variable model with isotropic noise. Plotted coordinates are posterior latent means.",
     mds: "Classical MDS preserves Euclidean distances. On these feature datasets it agrees with PCA up to rotation/reflection.",
     umap: "A neighborhood graph becomes a nonlinear layout. Cluster gaps and global distances need cautious interpretation.",
+    tsne: "Matches Gaussian high-D affinities to a heavy-tailed Student-t 2D layout; strong local clusters, non-metric global gaps.",
   };
   $effect(() => {
     const ds = dataset, a = methodA, b = methodB;
