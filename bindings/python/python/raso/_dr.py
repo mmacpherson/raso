@@ -108,7 +108,9 @@ class KernelPCA(_Estimator):
 class SpectralEmbedding(_Estimator):
     """Laplacian Eigenmaps of a symmetrized kNN connectivity graph.
 
-    n_neighbors counts nonself neighbors. Disconnected graphs raise ValueError;
+    n_neighbors counts nonself neighbors: scikit-learn's SpectralEmbedding
+    counts the point itself, so its value is raso's plus one. Disconnected
+    graphs raise ValueError;
     increase n_neighbors or embed connected components separately. No out-of-sample
     transform is defined, matching sklearn's SpectralEmbedding interface.
     """
@@ -126,6 +128,9 @@ class SpectralEmbedding(_Estimator):
 
 class Isomap(_Estimator):
     """Exact kNN geodesic distances followed by classical MDS.
+
+    n_neighbors excludes the point itself, with the same meaning as
+    scikit-learn's Isomap (the same value gives the same graph).
 
     Disconnected graphs raise ValueError rather than adding artificial bridges.
     Dense all-pairs shortest paths and eigendecomposition require O(n²) memory.

@@ -31,10 +31,16 @@ impl Dbscan {
         self.eps = eps;
         self
     }
+    /// Minimum number of points within `eps` for a core point, **including
+    /// the point itself**, as in scikit-learn's `DBSCAN` (same value, same
+    /// meaning). Note that HDBSCAN's `min_samples` excludes the point.
     pub fn min_samples(mut self, min_samples: usize) -> Self {
         self.min_samples = min_samples;
         self
     }
+    /// Distance metric (default Euclidean). Under cosine distance a zero
+    /// vector is at distance 1 from any nonzero vector and 0 from another
+    /// zero vector; see [`DistanceMetric`].
     pub fn metric(mut self, metric: DistanceMetric) -> Self {
         self.metric = metric;
         self

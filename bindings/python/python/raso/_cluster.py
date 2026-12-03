@@ -106,7 +106,13 @@ class KMeans(_ClusterEstimator):
 
 
 class DBSCAN(_ClusterEstimator):
-    """Fixed-radius density clustering. The closed neighborhood includes self."""
+    """Fixed-radius density clustering. The closed neighborhood includes self.
+
+    min_samples includes the point itself, as in scikit-learn's DBSCAN (unlike
+    HDBSCAN's min_samples, which excludes it). Under metric="cosine" a zero
+    vector is at distance 1 from any nonzero vector and 0 from another zero
+    vector.
+    """
     def __init__(self, eps=0.5, *, min_samples=5, metric="euclidean"):
         self.eps = eps
         self.min_samples = min_samples
@@ -125,7 +131,11 @@ class DBSCAN(_ClusterEstimator):
 
 
 class AgglomerativeClustering(_ClusterEstimator):
-    """Exact full hierarchy; distances_ contains all n_samples-1 merge heights."""
+    """Exact full hierarchy; distances_ contains all n_samples-1 merge heights.
+
+    Under metric="cosine" a zero vector is at distance 1 from any nonzero vector
+    and 0 from another zero vector (scikit-learn rejects zero vectors).
+    """
     def __init__(self, n_clusters=2, *, linkage="ward", metric="euclidean"):
         self.n_clusters = n_clusters
         self.linkage = linkage

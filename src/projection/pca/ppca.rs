@@ -76,7 +76,11 @@ struct FittedState {
 ///
 /// By default the maximum-likelihood parameters are computed in closed form
 /// from the eigendecomposition of the sample covariance with divisor `n`
-/// ([`PpcaSolver::ClosedForm`]). [`PpcaSolver::Em`] fits the same model by
+/// ([`PpcaSolver::ClosedForm`]). The divisor is `n` because these are
+/// maximum-likelihood estimates; [`Pca`](super::Pca) reports variances with
+/// the unbiased divisor `n - 1`, as do scikit-learn's `PCA` and
+/// `MultivariateStats.jl`'s `PPCA`, so their PPCA covariance and noise are
+/// `n / (n - 1)` times raso's. [`PpcaSolver::Em`] fits the same model by
 /// expectation maximization without forming any feature-by-feature or
 /// sample-by-sample matrix, for inputs where both dimensions are large;
 /// its initialization is reproducible and does not require operating-system

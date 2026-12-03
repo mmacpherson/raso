@@ -64,7 +64,12 @@ class PCA:
 
 
 class PPCA:
-    """Probabilistic PCA via Tipping-Bishop EM (scikit-learn compatible API)."""
+    """Probabilistic PCA (Tipping & Bishop, 1999; scikit-learn compatible API).
+
+    Fitted by the closed-form maximum-likelihood solution. Covariance and noise
+    use divisor ``n`` (maximum likelihood), whereas ``PCA`` uses ``n - 1``, as do
+    scikit-learn's PCA and MultivariateStats.jl's PPCA.
+    """
 
     def __init__(
         self,
@@ -153,6 +158,9 @@ class TSNE:
     1e-4, seeded by ``random_state``) or an array of shape
     ``(n_samples, n_components)`` used as given; with an array,
     ``random_state`` has no effect.
+
+    Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
+    vector and 0 from another zero vector.
     """
 
     def __init__(
@@ -205,7 +213,11 @@ class TSNE:
 
 
 class UMAP:
-    """UMAP dimensionality reduction (scikit-learn compatible API)."""
+    """UMAP dimensionality reduction (scikit-learn compatible API).
+
+    Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
+    vector and 0 from another zero vector.
+    """
 
     def __init__(
         self,
@@ -264,7 +276,24 @@ class UMAP:
 
 
 class HDBSCAN:
-    """HDBSCAN density-based clustering (scikit-learn compatible API)."""
+    """HDBSCAN density-based clustering (scikit-learn compatible API).
+
+    ``min_samples`` excludes the point itself, as in the ``hdbscan`` package;
+    scikit-learn's ``HDBSCAN`` counts the point, so its value is raso's plus one.
+    Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
+    vector and 0 from another zero vector.
+
+    On exactly tied mutual-reachability distances the spanning tree follows
+    raso's deterministic insertion order, which can differ from ``hdbscan``'s.
+    Like ``hdbscan`` 0.8.44, raso removes tied edges one at a time rather than
+    together as the HDBSCAN* definition does, so results on tied data depend
+    on input row order and may place in a cluster a few points the definition
+    leaves as noise (never the reverse).
+
+    ``cluster_persistence_`` for a cluster promoted by
+    ``cluster_selection_epsilon`` is that cluster's own stability; under EOM,
+    ``hdbscan`` 0.8.44 reports its children's propagated stability instead.
+    """
 
     def __init__(
         self,

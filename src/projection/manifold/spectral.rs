@@ -39,6 +39,9 @@ impl SpectralEmbedding {
             laplacian: None,
         }
     }
+    /// Number of nearest neighbours of each point, **excluding the point
+    /// itself** (default 5). scikit-learn's `SpectralEmbedding` counts the
+    /// point as one of its `n_neighbors`, so its value equals raso's plus one.
     pub fn n_neighbors(mut self, k: usize) -> Self {
         self.n_neighbors = k;
         self

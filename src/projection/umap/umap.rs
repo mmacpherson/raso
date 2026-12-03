@@ -84,6 +84,9 @@ impl Umap {
         self
     }
 
+    /// Distance metric (default Euclidean). Under cosine distance a zero
+    /// vector is at distance 1 from any nonzero vector and 0 from another
+    /// zero vector; see [`DistanceMetric`].
     pub fn metric(mut self, m: DistanceMetric) -> Self {
         self.metric = m;
         self

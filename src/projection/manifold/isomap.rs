@@ -49,6 +49,9 @@ impl Isomap {
             scale: 1.0,
         }
     }
+    /// Number of nearest neighbours of each point, excluding the point
+    /// itself. This has the same meaning as scikit-learn's `Isomap`
+    /// `n_neighbors`: the same value gives the same neighbourhood graph.
     pub fn n_neighbors(mut self, k: usize) -> Self {
         self.n_neighbors = k;
         self
