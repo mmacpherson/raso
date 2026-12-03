@@ -4,9 +4,12 @@
 //! mid-near sampling, nonneighbor further pairs, and the original three-phase
 //! rational losses with Adam. Unlike the authors' approximate-neighbor Python
 //! implementation this implementation uses f64 and seeded ChaCha8 sampling.
-//! Random Gaussian initialization is used. Exact pair search costs O(n² d)
-//! time and O(n²) storage; optimization costs O(n k q) per iteration.
+//! Preprocessing and the default PCA start follow pacmap 0.9.1 (see
+//! [`Pacmap`]). Exact pair search costs O(n² d) time and O(n²) storage;
+//! optimization costs O(n k q) per iteration.
+use crate::linalg::symmetric_eigen;
 use crate::pairwise::{euclidean_hypot, nearest_first, symmetric_matrix};
+use crate::projection::pca::{Pca, PcaError, SvdError, TruncatedSvd};
 use ndarray::{Array2, ArrayView2};
 use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
@@ -29,7 +32,31 @@ pub enum PacmapError {
     InvalidIterations,
     #[error("distance or optimizer state cannot be represented reliably in f64")]
     NumericalOverflow,
+    #[error("eigensolver for the SVD reduction or PCA start did not converge")]
+    NoConvergence,
 }
+
+/// How the layout is initialised before optimisation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PacmapInit {
+    /// pacmap 0.9.1's default (`init="pca"`): 0.01 times the first
+    /// `n_components` principal-component scores of the preprocessed data.
+    /// When the input was reduced by SVD these are its first score columns.
+    /// Falls back to [`PacmapInit::Random`] when the preprocessed data have
+    /// fewer than `n_components` dimensions or samples, or a start column is
+    /// constant (the reference raises an error or starts degenerate there).
+    #[default]
+    Pca,
+    /// Standard normal times 1e-4 per coordinate, drawn from the seeded
+    /// ChaCha8 stream after pair sampling (`init="random"`; not NumPy's draws).
+    Random,
+}
+
+/// Columns kept by the SVD reduction above [`SVD_THRESHOLD`] features.
+const SVD_COMPONENTS: usize = 100;
+/// Feature count above which (strictly) the input is reduced by SVD.
+const SVD_THRESHOLD: usize = 100;
 
 /// Directed sample pairs; the same unordered pair may occur in both directions.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +115,24 @@ pub fn pair_objective_gradient(squared_distance: f64, kind: PairKind, weight: f6
 /// For fewer than six candidates a mid-near draw uses all available candidates
 /// and takes the second closest (the only candidate if just one remains).
 ///
+/// Preprocessing follows pacmap 0.9.1's `preprocess_X` (pacmap.py:367-391):
+///
+/// - With [`apply_pca`](Pacmap::apply_pca) (the default) and more than 100
+///   features (strictly), the columns are centred and reduced to
+///   `min(100, n)` dimensions by an exact truncated SVD; pairs are sampled on
+///   the SVD scores. The reference uses scikit-learn's randomized
+///   `TruncatedSVD` in float32, so its reduction is approximate and its pairs
+///   vary slightly with its seed.
+/// - Otherwise the reference subtracts the global minimum, divides by the
+///   global maximum and centres the columns. That only scales all distances
+///   by one factor, which the distance normalization below removes, so pairs
+///   are sampled on the input itself (keeping its dynamic-range checks); the
+///   scaled data are used for the PCA start only.
+///
+/// The default start is [`PacmapInit::Pca`]. raso 0.3.0 always used the
+/// random start and never reduced: `apply_pca(false)` with
+/// `init(PacmapInit::Random)` reproduces those results.
+///
 /// Input distances are normalized globally before local density scaling, so
 /// changing input units does not change the effective sigma floor. Distances
 /// whose dynamic range cannot be represented after normalization return an
@@ -102,6 +147,8 @@ pub struct Pacmap {
     learning_rate: f64,
     num_iters: [usize; 3],
     seed: u64,
+    apply_pca: bool,
+    init: PacmapInit,
     embedding: Option<Array2<f64>>,
     pairs: Option<PairSet>,
 }
@@ -120,6 +167,8 @@ impl Pacmap {
             learning_rate: 1.0,
             num_iters: [100, 100, 250],
             seed: 0,
+            apply_pca: true,
+            init: PacmapInit::Pca,
             embedding: None,
             pairs: None,
         }
@@ -150,6 +199,18 @@ impl Pacmap {
     }
     pub fn random_state(mut self, seed: u64) -> Self {
         self.seed = seed;
+        self
+    }
+    /// Reduce inputs with more than 100 features to 100 dimensions by
+    /// centred truncated SVD before pair sampling (default `true`, as
+    /// pacmap's `apply_pca`). Inputs with at most 100 features are unaffected.
+    pub fn apply_pca(mut self, apply: bool) -> Self {
+        self.apply_pca = apply;
+        self
+    }
+    /// Initialisation of the layout (default [`PacmapInit::Pca`]).
+    pub fn init(mut self, init: PacmapInit) -> Self {
+        self.init = init;
         self
     }
     pub fn embedding(&self) -> Option<&Array2<f64>> {
@@ -184,17 +245,32 @@ impl Pacmap {
         if !data.iter().all(|v| v.is_finite()) {
             return Err(PacmapError::NonFiniteInput);
         }
+        let reduced = if self.apply_pca && d > SVD_THRESHOLD {
+            Some(svd_reduce(data)?)
+        } else {
+            None
+        };
+        let search = match &reduced {
+            Some(r) => r.view(),
+            None => data.view(),
+        };
         let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
         let pairs = sample_pairs(
-            data,
+            search,
             self.n_neighbors,
             self.mn_ratio,
             self.fp_ratio,
             &mut rng,
         )?;
-        let mut y = Array2::from_shape_fn((n, self.n_components), |_| {
-            let u = rng.random::<f64>().max(f64::MIN_POSITIVE);
-            (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * rng.random::<f64>()).cos() * 1e-4
+        let start = match self.init {
+            PacmapInit::Pca => pca_start(data, reduced.as_ref(), self.n_components)?,
+            PacmapInit::Random => None,
+        };
+        let mut y = start.unwrap_or_else(|| {
+            Array2::from_shape_fn((n, self.n_components), |_| {
+                let u = rng.random::<f64>().max(f64::MIN_POSITIVE);
+                (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * rng.random::<f64>()).cos() * 1e-4
+            })
         });
         let mut adam = Adam::new(y.dim());
         let mut grad = Array2::<f64>::zeros(y.dim());
@@ -288,6 +364,125 @@ impl Adam {
         }
         Ok(())
     }
+}
+
+/// Centred truncated SVD scores, `min(100, n)` columns, as the reference's
+/// `TruncatedSVD(100).fit_transform(X - mean)` but exact. Uses raso's
+/// [`TruncatedSvd`] (`XᵀX`, d×d) when `d <= n` and the n×n Gram matrix
+/// otherwise, with the same sign rule: each axis's largest-magnitude feature
+/// loading is positive.
+fn svd_reduce(data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
+    let (n, d) = data.dim();
+    let centred = centre_columns(data)?;
+    let k = SVD_COMPONENTS.min(n).min(d);
+    if d <= n {
+        return TruncatedSvd::new()
+            .n_components(k)
+            .fit_transform(centred.view())
+            .map_err(|e| match e {
+                SvdError::NoConvergence => PacmapError::NoConvergence,
+                _ => PacmapError::NumericalOverflow,
+            });
+    }
+    gram_scores(centred, k)
+}
+
+/// Columns minus their means; the mean of scaled values keeps sums finite.
+fn centre_columns(data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
+    let mut centred = data.to_owned();
+    let n = data.nrows() as f64;
+    for mut column in centred.columns_mut() {
+        let scale = column.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
+        if scale == 0.0 {
+            continue;
+        }
+        let mean = column.iter().map(|v| v / scale).sum::<f64>() / n * scale;
+        column.mapv_inplace(|v| v - mean);
+    }
+    if centred.iter().any(|v| !v.is_finite()) {
+        return Err(PacmapError::NumericalOverflow);
+    }
+    Ok(centred)
+}
+
+/// Leading `k` SVD scores `U Σ` from the eigenvectors of `X Xᵀ`, for wide input.
+fn gram_scores(centred: Array2<f64>, k: usize) -> Result<Array2<f64>, PacmapError> {
+    let (n, d) = centred.dim();
+    let scale = centred.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
+    let scale = if scale == 0.0 { 1.0 } else { scale };
+    let x = centred.mapv(|v| v / scale);
+    let (values, vectors) =
+        symmetric_eigen(x.dot(&x.t())).map_err(|_| PacmapError::NoConvergence)?;
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| values[b].total_cmp(&values[a]));
+    let mut scores = Array2::zeros((n, k));
+    for (column, &idx) in order.iter().take(k).enumerate() {
+        let u = vectors.column(idx);
+        // Feature loadings v ∝ Xᵀu fix the sign as TruncatedSvd does.
+        let loadings = x.t().dot(&u);
+        let pivot = (0..d)
+            .max_by(|&a, &b| loadings[a].abs().total_cmp(&loadings[b].abs()))
+            .expect("d > 0");
+        let sign = if loadings[pivot] < 0.0 { -1.0 } else { 1.0 };
+        let singular = values[idx].max(0.0).sqrt() * scale;
+        scores
+            .column_mut(column)
+            .assign(&u.mapv(|v| sign * v * singular));
+    }
+    if scores.iter().any(|v| !v.is_finite()) {
+        return Err(PacmapError::NumericalOverflow);
+    }
+    Ok(scores)
+}
+
+/// The reference's PCA start (pacmap.py:793-797), or `None` to start randomly.
+///
+/// After the SVD reduction: 0.01 times its first `n_components` columns.
+/// Otherwise: 0.01 times PCA scores of `(x - min) / (max - min)`, the global
+/// min-max scaling of `preprocess_X` (its column centring is PCA's own).
+fn pca_start(
+    data: ArrayView2<'_, f64>,
+    reduced: Option<&Array2<f64>>,
+    n_components: usize,
+) -> Result<Option<Array2<f64>>, PacmapError> {
+    let scores = if let Some(reduced) = reduced {
+        if n_components > reduced.ncols() {
+            return Ok(None);
+        }
+        reduced.slice(ndarray::s![.., ..n_components]).to_owned()
+    } else {
+        if n_components > data.nrows().min(data.ncols()) {
+            return Ok(None);
+        }
+        let (min, max) = data
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(v), hi.max(v))
+            });
+        // Halving first keeps max - min finite; the quotient is unchanged.
+        let range = max * 0.5 - min * 0.5;
+        if range == 0.0 {
+            return Ok(None);
+        }
+        let scaled = data.mapv(|v| (v * 0.5 - min * 0.5) / range);
+        match Pca::new()
+            .n_components(n_components)
+            .fit_transform(scaled.view())
+        {
+            Ok(scores) => scores,
+            Err(PcaError::NoConvergence) => return Err(PacmapError::NoConvergence),
+            Err(_) => return Err(PacmapError::NumericalOverflow),
+        }
+    };
+    let start = scores.mapv(|v| 0.01 * v);
+    let degenerate = start.columns().into_iter().any(|column| {
+        let first = column[0];
+        column.iter().all(|&v| v == first)
+    });
+    if degenerate || start.iter().any(|v| !v.is_finite()) {
+        return Ok(None);
+    }
+    Ok(Some(start))
 }
 
 /// Per-sample pair counts for `n` samples, as pacmap 0.9.1 decides them.
@@ -429,6 +624,125 @@ fn sample_pairs(
 mod tests {
     use super::*;
     use ndarray::array;
+    use serde_json::Value;
+
+    const HIGHDIM: [&str; 4] = [
+        include_str!("../../tests/fixtures/pacmap_highdim/below_99.json"),
+        include_str!("../../tests/fixtures/pacmap_highdim/at_100.json"),
+        include_str!("../../tests/fixtures/pacmap_highdim/above_101.json"),
+        include_str!("../../tests/fixtures/pacmap_highdim/far_above_300.json"),
+    ];
+
+    fn splitmix64(x: u64) -> u64 {
+        let mut x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^ (x >> 31)
+    }
+
+    /// The fixture generator's integer recipe (tests/fixtures/generate/pacmap_highdim.py).
+    fn highdim(fixture: &str) -> (Value, Array2<f64>) {
+        let f: Value = serde_json::from_str(fixture).unwrap();
+        let r = &f["recipe"];
+        let get = |k: &str| r[k].as_u64().unwrap() as usize;
+        let (n, d, clusters, latent) = (get("n"), get("d"), get("clusters"), get("latent"));
+        let amplitude = r["amplitude"].as_f64().unwrap();
+        let seed = r["seed"].as_u64().unwrap();
+        let draw = |tag: u64, i: usize, j: usize, m: u64| {
+            (splitmix64(seed + (tag << 40) + ((i as u64) << 20) + j as u64) % m) as i64
+        };
+        let loadings = Array2::from_shape_fn((latent, d), |(k, j)| draw(3, k, j, 7) - 3);
+        let scores = Array2::from_shape_fn((n, latent), |(i, k)| {
+            (draw(1, i % clusters, k, 9) - 4) * 2 + (draw(2, i, k, 3) - 1)
+        });
+        let signal = scores.dot(&loadings);
+        let x = Array2::from_shape_fn((n, d), |(i, j)| {
+            signal[[i, j]] as f64 + amplitude * (draw(4, i, j, 2001) - 1000) as f64 / 1000.0
+        });
+        assert!((x.sum() - f["checksum"].as_f64().unwrap()).abs() < 1e-6);
+        (f, x)
+    }
+
+    fn table(v: &Value) -> Vec<Vec<f64>> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                row.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// `exact_default_start` holds the reference's PCA start computed with an
+    /// exact decomposition on float32-rounded input; columns are up to sign.
+    #[test]
+    fn pca_start_matches_the_reference_start() {
+        for fixture in HIGHDIM {
+            let (f, x) = highdim(fixture);
+            let reduced = (x.ncols() > SVD_THRESHOLD).then(|| svd_reduce(x.view()).unwrap());
+            let start = pca_start(x.view(), reduced.as_ref(), 2).unwrap().unwrap();
+            let expected = table(&f["exact_default_start"]);
+            for c in 0..2 {
+                let sign = if start[[0, c]] * expected[0][c] < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let scale = expected.iter().map(|r| r[c].abs()).fold(0.0, f64::max);
+                let worst = (0..x.nrows())
+                    .map(|i| (sign * start[[i, c]] - expected[i][c]).abs())
+                    .fold(0.0, f64::max);
+                assert!(
+                    worst <= 1e-5 * scale,
+                    "{} column {c}: {worst} of {scale}",
+                    x.ncols()
+                );
+            }
+        }
+    }
+
+    /// With the reduction switched off, pairs are those of the unreduced reference.
+    #[test]
+    fn apply_pca_false_keeps_unreduced_pairs() {
+        for fixture in &HIGHDIM[2..] {
+            let (f, x) = highdim(fixture);
+            let mut model = Pacmap::new().apply_pca(false).num_iters([1, 0, 0]);
+            model.fit(x.view()).unwrap();
+            let ours: Vec<Vec<f64>> = model
+                .pairs()
+                .unwrap()
+                .neighbors
+                .chunks(10)
+                .map(|c| c.iter().map(|p| p[1] as f64).collect())
+                .collect();
+            assert_eq!(ours, table(&f["no_pca_neighbors"]));
+        }
+    }
+
+    /// The wide (n < d) Gram path gives the same scores as TruncatedSvd.
+    #[test]
+    fn wide_reduction_matches_truncated_svd() {
+        let mut rng = ChaCha8Rng::seed_from_u64(5);
+        let x = Array2::from_shape_fn((12, 130), |_| rng.random::<f64>());
+        let centred = centre_columns(x.view()).unwrap();
+        let wide = svd_reduce(x.view()).unwrap();
+        let exact = TruncatedSvd::new()
+            .n_components(12)
+            .fit_transform(centred.view())
+            .unwrap();
+        assert_eq!(wide.dim(), (12, 12));
+        // The last axis has a zero singular value after centring.
+        for c in 0..11 {
+            for i in 0..12 {
+                let (a, b) = (wide[[i, c]], exact[[i, c]]);
+                assert!((a - b).abs() < 1e-9, "{i} {c}: {a} {b}");
+            }
+        }
+    }
 
     #[test]
     fn adam_matches_independent_bias_corrected_scalar_fixture() {
