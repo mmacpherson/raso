@@ -1,20 +1,18 @@
+use crate::metric::{is_zero_vector, zero_vector_cosine};
 use ndarray::ArrayView1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DistanceMetric {
-    #[default]
-    Euclidean,
-    Cosine,
-    Manhattan,
-}
+pub use crate::metric::DistanceMetric;
 
-impl DistanceMetric {
-    pub fn distance(&self, a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
-        match self {
-            Self::Euclidean => euclidean(a, b),
-            Self::Cosine => cosine(a, b),
-            Self::Manhattan => manhattan(a, b),
-        }
+/// This algorithm's own evaluation of `metric`, using the free functions below.
+pub(crate) fn metric_distance(
+    metric: DistanceMetric,
+    a: ArrayView1<'_, f64>,
+    b: ArrayView1<'_, f64>,
+) -> f64 {
+    match metric {
+        DistanceMetric::Euclidean => euclidean(a, b),
+        DistanceMetric::Cosine => cosine(a, b),
+        DistanceMetric::Manhattan => manhattan(a, b),
     }
 }
 
@@ -27,6 +25,10 @@ pub fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
 }
 
 pub fn cosine(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
+    let (a_zero, b_zero) = (is_zero_vector(a), is_zero_vector(b));
+    if a_zero || b_zero {
+        return zero_vector_cosine(a_zero, b_zero);
+    }
     let dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let norm_a: f64 = a.iter().map(|x| x.powi(2)).sum::<f64>().sqrt();
     let norm_b: f64 = b.iter().map(|x| x.powi(2)).sum::<f64>().sqrt();
@@ -82,10 +84,12 @@ mod tests {
     }
 
     #[test]
-    fn cosine_zero_vector_returns_zero() {
+    fn cosine_zero_vector_convention() {
         let a = array![0.0, 0.0];
         let b = array![1.0, 2.0];
-        assert_abs_diff_eq!(cosine(a.view(), b.view()), 0.0);
+        assert_abs_diff_eq!(cosine(a.view(), b.view()), 1.0);
+        assert_abs_diff_eq!(cosine(b.view(), a.view()), 1.0);
+        assert_abs_diff_eq!(cosine(a.view(), a.view()), 0.0);
     }
 
     #[test]
@@ -99,8 +103,14 @@ mod tests {
     fn metric_enum_dispatches_correctly() {
         let a = array![0.0, 0.0];
         let b = array![3.0, 4.0];
-        assert_abs_diff_eq!(DistanceMetric::Euclidean.distance(a.view(), b.view()), 5.0);
-        assert_abs_diff_eq!(DistanceMetric::Manhattan.distance(a.view(), b.view()), 7.0);
+        assert_abs_diff_eq!(
+            metric_distance(DistanceMetric::Euclidean, a.view(), b.view()),
+            5.0
+        );
+        assert_abs_diff_eq!(
+            metric_distance(DistanceMetric::Manhattan, a.view(), b.view()),
+            7.0
+        );
     }
 
     #[test]
@@ -113,8 +123,8 @@ mod tests {
             DistanceMetric::Manhattan,
         ] {
             assert_abs_diff_eq!(
-                metric.distance(a.view(), b.view()),
-                metric.distance(b.view(), a.view()),
+                metric_distance(metric, a.view(), b.view()),
+                metric_distance(metric, b.view(), a.view()),
                 epsilon = 1e-10,
             );
         }

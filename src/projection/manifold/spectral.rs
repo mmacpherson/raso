@@ -1,4 +1,5 @@
-use super::{KnnGraph, ManifoldError, eigen, graph::connected};
+use super::{KnnGraph, ManifoldError, graph::connected};
+use crate::linalg::symmetric_eigen_descending;
 use ndarray::{Array1, Array2, ArrayView2};
 
 /// Normalized-Laplacian Eigenmaps with a deterministic dense eigensolver.
@@ -106,7 +107,8 @@ impl SpectralEmbedding {
                 -a[[i, j]] / degrees[i].sqrt() / degrees[j].sqrt()
             }
         });
-        let (values, vectors) = eigen::symmetric(laplacian.clone())?;
+        let (values, vectors) = symmetric_eigen_descending(laplacian.clone())
+            .map_err(|_| ManifoldError::NoConvergence)?;
         // Solver sorts descending, whereas Laplacian eigenmaps need ascending.
         let eigenvalues = Array1::from_shape_fn(self.n_components, |k| values[n - 2 - k]);
         let embedding = Array2::from_shape_fn((n, self.n_components), |(i, k)| {

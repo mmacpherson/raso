@@ -1,4 +1,4 @@
-use super::pca::symmetric_eigen;
+use crate::linalg::symmetric_eigen;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use thiserror::Error;
 
@@ -22,7 +22,8 @@ impl Default for Kernel {
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum KernelPcaError {
     #[error("kernel PCA needs at least one sample and one feature")]
     InvalidShape,

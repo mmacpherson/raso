@@ -5,8 +5,6 @@
 //! and medium datasets. No BLAS, native runtime or threads are required.
 //! Disconnected neighborhood graphs are rejected, never silently repaired.
 
-#[cfg(feature = "spectral")]
-mod eigen;
 mod graph;
 #[cfg(feature = "isomap")]
 mod isomap;
@@ -22,7 +20,8 @@ pub use spectral::SpectralEmbedding;
 use ndarray::ArrayView2;
 use thiserror::Error;
 
-#[derive(Debug, Error, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum ManifoldError {
     #[error("input must have at least two samples and one feature")]
     InvalidShape,

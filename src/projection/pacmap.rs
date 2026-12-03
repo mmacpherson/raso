@@ -6,12 +6,14 @@
 //! implementation this implementation uses f64 and seeded ChaCha8 sampling.
 //! Random Gaussian initialization is used. Exact pair search costs O(n² d)
 //! time and O(n²) storage; optimization costs O(n k q) per iteration.
+use crate::pairwise::{euclidean_hypot, nearest_first, symmetric_matrix};
 use ndarray::{Array2, ArrayView2};
 use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use thiserror::Error;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum PacmapError {
     #[error("PaCMAP requires at least two samples and one feature")]
     InvalidShape,
@@ -297,23 +299,11 @@ fn sample_pairs(
     // Compute differences per pair before scaling. A shared origin can erase
     // local geometry if that origin is a very distant outlier; scaling raw
     // coordinates can also erase variation beside a huge constant column.
-    let mut distance = Array2::<f64>::zeros((n, n));
-    let mut max_distance = 0.0_f64;
-    for i in 0..n {
-        for j in i + 1..n {
-            let dist = data
-                .row(i)
-                .iter()
-                .zip(data.row(j))
-                .fold(0.0_f64, |sum, (&a, &b)| sum.hypot(a - b));
-            if !dist.is_finite() {
-                return Err(PacmapError::NumericalOverflow);
-            }
-            distance[[i, j]] = dist;
-            distance[[j, i]] = dist;
-            max_distance = max_distance.max(dist);
-        }
+    let mut distance = symmetric_matrix(n, |i, j| euclidean_hypot(data.row(i), data.row(j)));
+    if distance.iter().any(|d| !d.is_finite()) {
+        return Err(PacmapError::NumericalOverflow);
     }
+    let max_distance = distance.iter().copied().fold(0.0_f64, f64::max);
     if max_distance > 0.0 {
         for value in &mut distance {
             let normalized = *value / max_distance;
@@ -326,11 +316,7 @@ fn sample_pairs(
     let sorted: Vec<Vec<usize>> = (0..n)
         .map(|i| {
             let mut row: Vec<_> = (0..n).filter(|&j| j != i).collect();
-            row.sort_by(|&a, &b| {
-                distance[[i, a]]
-                    .total_cmp(&distance[[i, b]])
-                    .then(a.cmp(&b))
-            });
+            row.sort_by(|&a, &b| nearest_first((distance[[i, a]], a), (distance[[i, b]], b)));
             row
         })
         .collect();
@@ -358,7 +344,7 @@ fn sample_pairs(
         let mut candidates = sorted[i][..k.saturating_add(50).min(n - 1)].to_vec();
         candidates.sort_by(|&a, &b| {
             let score = |j| distance[[i, j]] / sigma[i].sqrt() / sigma[j].sqrt();
-            score(a).total_cmp(&score(b)).then(a.cmp(&b))
+            nearest_first((score(a), a), (score(b), b))
         });
         let neighbors = &candidates[..k];
         pairs.neighbors.extend(neighbors.iter().map(|&j| [i, j]));
@@ -367,11 +353,7 @@ fn sample_pairs(
             remaining.shuffle(rng);
             let count = remaining.len().min(6);
             let mut drawn = remaining[..count].to_vec();
-            drawn.sort_by(|&a, &b| {
-                distance[[i, a]]
-                    .total_cmp(&distance[[i, b]])
-                    .then(a.cmp(&b))
-            });
+            drawn.sort_by(|&a, &b| nearest_first((distance[[i, a]], a), (distance[[i, b]], b)));
             let picked = drawn[1.min(count - 1)];
             pairs.mid_near.push([i, picked]);
             remaining.retain(|&j| j != picked);

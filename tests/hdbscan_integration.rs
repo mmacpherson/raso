@@ -674,3 +674,68 @@ fn assert_label_agreement(predicted: &[i32], expected: &[i32], min_frac: f64) {
         "label agreement {frac:.2} < required {min_frac:.2}"
     );
 }
+
+/// When the root is the only selected cluster, points that leave it before its
+/// death lambda (or before lambda = 1/epsilon) are noise, as in upstream
+/// `do_labelling`. Expected labels generated with python hdbscan 0.8.44:
+/// `uv run --with hdbscan==0.8.44 --with numpy python`, data =
+/// `np.round(np.random.RandomState(0).rand(24, 2), 2)`,
+/// `HDBSCAN(min_cluster_size=4, min_samples=3, allow_single_cluster=True,
+/// cluster_selection_epsilon=eps).fit(data).labels_` for eps in {0.0, 0.25}.
+#[test]
+fn allow_single_cluster_root_labels_match_upstream() {
+    let data = ndarray::array![
+        [0.55, 0.72],
+        [0.6, 0.54],
+        [0.42, 0.65],
+        [0.44, 0.89],
+        [0.96, 0.38],
+        [0.79, 0.53],
+        [0.57, 0.93],
+        [0.07, 0.09],
+        [0.02, 0.83],
+        [0.78, 0.87],
+        [0.98, 0.8],
+        [0.46, 0.78],
+        [0.12, 0.64],
+        [0.14, 0.94],
+        [0.52, 0.41],
+        [0.26, 0.77],
+        [0.46, 0.57],
+        [0.02, 0.62],
+        [0.61, 0.62],
+        [0.94, 0.68],
+        [0.36, 0.44],
+        [0.7, 0.06],
+        [0.67, 0.67],
+        [0.21, 0.13],
+    ];
+    let expected: [(f64, [i32; 24]); 2] = [
+        (
+            0.0,
+            [
+                0, 0, 0, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1,
+                0, -1,
+            ],
+        ),
+        (
+            0.25,
+            [
+                0, 0, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 0, -1, 0, 0, 0, -1, 0, -1,
+            ],
+        ),
+    ];
+    for (eps, labels) in expected {
+        let result = Hdbscan::new()
+            .min_cluster_size(4)
+            .min_samples(3)
+            .allow_single_cluster(true)
+            .cluster_selection_epsilon(eps)
+            .fit(data.view())
+            .unwrap();
+        assert_eq!(result.labels, labels.to_vec(), "epsilon = {eps}");
+        for (label, p) in result.labels.iter().zip(&result.probabilities) {
+            assert_eq!(*label == -1, *p == 0.0, "noise iff zero probability");
+        }
+    }
+}

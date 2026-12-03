@@ -1,10 +1,11 @@
 use ndarray::{Array1, Array2, ArrayView2};
 use thiserror::Error;
 
-use super::pca::symmetric_eigen;
+use crate::linalg::symmetric_eigen;
 
 /// Errors from dense uncentered truncated SVD.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum SvdError {
     #[error("SVD needs at least one sample and one feature")]
     InvalidShape,
