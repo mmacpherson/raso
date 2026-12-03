@@ -623,6 +623,60 @@ mod reference {
         assert_columns_match_up_to_sign(&ours, &matrix(&case["layout"]), 1e-6);
     }
 
+    /// The retained eigenvalues (2nd and 3rd smallest) are separated from each
+    /// other and from the next one, so each eigenvector is unique up to sign
+    /// and a dense and a sparse solver must agree up to sign.
+    fn assert_distinct_leading_eigenvalues(case: &Value) {
+        let ev: Vec<f64> = case["eigenvalues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        for w in ev[1..].windows(2) {
+            assert!(w[1] - w[0] > 0.1 * w[1], "eigenvalues too close: {ev:?}");
+        }
+    }
+
+    /// Initial embedding after legacy noise and [0, 10] min-max, against
+    /// umap-learn's (different noise draws; flipping a column's sign maps it
+    /// to `10 - column` after min-max).
+    fn rescaled_init_matches(name: &str) {
+        let (case, x, g) = load(name);
+        assert_distinct_leading_eigenvalues(&case);
+        let mut rng = ChaCha8Rng::seed_from_u64(0);
+        let mut ours =
+            spectral_layout(Some((x.view(), DistanceMetric::Euclidean)), &g, 2, &mut rng);
+        super::super::init::noisy_scale_coords(&mut ours, &mut rng, 10.0, 0.0001);
+        super::super::init::rescale_to_box(&mut ours);
+        let expected = matrix(&case["init_rescaled"]);
+        for c in 0..2 {
+            let (a, b) = (ours.column(c), expected.column(c));
+            let lo =
+                |col: ndarray::ArrayView1<f64>| col.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = |col: ndarray::ArrayView1<f64>| col.iter().copied().fold(0.0_f64, f64::max);
+            assert_eq!((lo(a), hi(a)), (0.0, 10.0), "column {c} spans [0, 10]");
+            let err = |flip: bool| {
+                a.iter()
+                    .zip(b.iter())
+                    .map(|(&p, &q)| (if flip { 10.0 - p } else { p } - q).abs())
+                    .fold(0.0_f64, f64::max)
+            };
+            let best = err(false).min(err(true));
+            assert!(best < 1e-3, "column {c}: max abs difference {best}");
+        }
+    }
+
+    #[test]
+    fn rescaled_init_dense_path_matches_umap_learn() {
+        rescaled_init_matches("connected_dense_path");
+    }
+
+    #[test]
+    fn rescaled_init_lanczos_path_matches_umap_learn() {
+        rescaled_init_matches("connected_lanczos_path");
+    }
+
     #[test]
     fn connected_graph_dense_path_matches_umap_learn() {
         let (_, x, _) = load("connected_dense_path");

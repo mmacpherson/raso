@@ -7,7 +7,9 @@ For each case: the input X, umap-learn's fuzzy graph pruned as
 simplicial_set_embedding does for the legacy pipeline with 500 epochs
 (umap_.py:1853-1858), and spectral.spectral_layout on that graph
 (compatibility_layout=True). Signs/rotations of eigenvectors are arbitrary, so
-the Rust tests compare up to those. For the disconnected case the per-component
+the Rust tests compare up to those. Connected cases also store the smallest
+Laplacian eigenvalues and the initial embedding after legacy noise and [0, 10]
+min-max rescaling. For the disconnected case the per-component
 meta layout (component_layout / the +-unit vectors) is also stored.
 """
 
@@ -19,7 +21,7 @@ import numpy as np
 import scipy.sparse.csgraph
 import umap
 from umap.spectral import component_layout, spectral_layout
-from umap.umap_ import fuzzy_simplicial_set
+from umap.umap_ import fuzzy_simplicial_set, noisy_scale_coords
 
 OUT = Path(__file__).resolve().parent / "spectral_layout.json"
 
@@ -54,6 +56,19 @@ def case(name, x, n_neighbors, dim=2):
         "labels": labels.tolist(),
         "layout": np.asarray(layout, dtype=float).tolist(),
     }
+    if n_comp == 1:
+        # Smallest eigenvalues of the normalized Laplacian (spectral.py:634-640),
+        # so tests can check the retained eigenvectors are not in a repeated
+        # eigenspace (where sign-only comparison would be meaningless).
+        a = graph.toarray()
+        d = 1.0 / np.sqrt(a.sum(axis=0))
+        lap = np.eye(a.shape[0]) - d[:, None] * a * d[None, :]
+        out["eigenvalues"] = np.linalg.eigvalsh(lap)[: dim + 2].tolist()
+        # Legacy init after noise and the final min-max (umap_.py:1890-1893,
+        # 1994-1999), with RandomState(42) for the noise.
+        noisy = noisy_scale_coords(layout, np.random.RandomState(42), max_coord=10, noise=0.0001)
+        rescaled = 10.0 * (noisy - noisy.min(0)) / (noisy.max(0) - noisy.min(0))
+        out["init_rescaled"] = np.asarray(rescaled, dtype=float).tolist()
     if n_comp > 2 * dim:
         out["meta"] = component_layout(
             x, n_comp, labels, dim, np.random.RandomState(0)

@@ -34,7 +34,12 @@ fn standard_normal(rng: &mut ChaCha8Rng) -> f64 {
 }
 
 /// `noisy_scale_coords` (umap_.py:1429-1434).
-fn noisy_scale_coords(coords: &mut Array2<f64>, rng: &mut ChaCha8Rng, max_coord: f64, noise: f64) {
+pub(super) fn noisy_scale_coords(
+    coords: &mut Array2<f64>,
+    rng: &mut ChaCha8Rng,
+    max_coord: f64,
+    noise: f64,
+) {
     let max_abs = coords.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
     let expansion = if max_abs > 0.0 {
         max_coord / max_abs
@@ -48,7 +53,7 @@ fn noisy_scale_coords(coords: &mut Array2<f64>, rng: &mut ChaCha8Rng, max_coord:
 
 /// Per-column min-max to `[0, 10]` (umap_.py:1994-1999). A constant column
 /// (where umap-learn would divide by zero) is set to 0.
-fn rescale_to_box(embedding: &mut Array2<f64>) {
+pub(super) fn rescale_to_box(embedding: &mut Array2<f64>) {
     for mut col in embedding.columns_mut() {
         let min = col.iter().copied().fold(f64::INFINITY, f64::min);
         let max = col.iter().copied().fold(f64::NEG_INFINITY, f64::max);
