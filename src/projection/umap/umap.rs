@@ -65,6 +65,10 @@ impl Umap {
         }
     }
 
+    /// Number of nearest neighbours in the fuzzy graph (default 15). Must be
+    /// less than the number of samples: [`fit`](Self::fit) returns
+    /// [`UmapError::TooManyNeighbors`] otherwise, where umap-learn warns and
+    /// truncates it to `n_samples - 1`.
     pub fn n_neighbors(mut self, n: usize) -> Self {
         self.n_neighbors = n;
         self
@@ -343,10 +347,15 @@ impl Umap {
         Ok(result)
     }
 
-    /// The initialisation the last fit actually used: the requested one,
-    /// except that [`UmapInit::Spectral`] reports [`UmapInit::Random`] when
-    /// the spectral layout fell back to random coordinates for all or part of
-    /// the graph (see [`UmapInit::Spectral`]). `None` before fitting.
+    /// The initialisation the last fit actually used. `None` before fitting.
+    ///
+    /// [`UmapInit::Spectral`] reports [`UmapInit::Random`] only when an
+    /// eigensolver failed or did not converge (for the whole graph, for a
+    /// component large enough to need one, or for the embedding of component
+    /// centroids), or the whole graph has fewer than `n_components + 1`
+    /// vertices. Components too small for a spectral layout are always placed
+    /// at random within their region, as in umap-learn; that is part of the
+    /// spectral layout and does not change this value.
     pub fn init_used(&self) -> Option<UmapInit> {
         self.state.as_ref().map(|s| s.init_used)
     }

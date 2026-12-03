@@ -22,11 +22,20 @@ pub enum UmapInit {
     /// get umap-learn's multi-component layout. umap-learn's default.
     ///
     /// Falls back to uniform random coordinates, as umap-learn does (with a
-    /// warning), where an eigensolver fails or does not converge or a graph has
-    /// too few vertices for the requested dimensions; for a disconnected graph
-    /// the fallback can apply to one component's part of the layout.
-    /// [`Umap::init_used`](super::Umap::init_used) reports `Random` when any
-    /// fallback happened.
+    /// warning), where an eigensolver fails or does not converge: for the
+    /// whole graph, for one component of a disconnected graph that is large
+    /// enough to need one (only that component's part of the layout), or for
+    /// the embedding of component centroids. It also does so when the whole
+    /// graph has fewer than `n_components + 1` vertices.
+    /// [`Umap::init_used`](super::Umap::init_used) reports `Random` in exactly
+    /// these cases.
+    ///
+    /// Separately, a disconnected graph's components smaller than
+    /// `2 * n_components` vertices (or at most `n_components + 1`) are always
+    /// placed uniformly at random within their region around the component's
+    /// centre, as umap-learn's multi-component layout does. That is the
+    /// designed layout for such components, not a fallback, and leaves
+    /// `init_used` at `Spectral`.
     #[default]
     Spectral,
     /// Uniform on `[-10, 10]` per coordinate.

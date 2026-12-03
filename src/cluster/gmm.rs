@@ -79,8 +79,22 @@ struct State {
 /// observations. Each restart uses a deterministic seed derived from
 /// `random_state`; the highest final mean log likelihood wins.
 ///
-/// `lower_bound()` is the mean log likelihood of the returned fitted model.
-/// Exhausting `max_iter` returns the latest model with `converged() == false`.
+/// # Stopping rule
+///
+/// EM stops where scikit-learn 1.9.1 does from the same start, with the same
+/// parameters and `n_iter`: each iteration evaluates the mean log likelihood
+/// of the current parameters (E step), updates them (M step), and then stops
+/// if that likelihood changed by less than `tol` since the previous
+/// iteration. The returned parameters are therefore one M step past the
+/// first likelihood change below `tol`. Exhausting `max_iter` returns the
+/// parameters after `max_iter` M steps with `converged() == false`, also as
+/// scikit-learn does (which warns).
+///
+/// `lower_bound()` is the mean log likelihood of the returned parameters.
+/// scikit-learn's `lower_bound_` is that of the parameters one M step
+/// earlier (the value its convergence test last used), so the two differ by
+/// the final step's improvement, at most about `tol` after convergence.
+/// Restarts are compared on raso's value.
 /// Unrepresentable model parameters or mixture likelihoods return a numerical
 /// error; individual vanishing component densities are allowed. Failed fits
 /// retain any previous fitted model. Prediction always uses the fitted state,
@@ -320,26 +334,36 @@ impl GaussianMixture {
             }
             state
         };
-        let (mut responsibilities, initial) = expectation(data, &state)?;
-        let mut previous = mean_score(&initial)?;
+        // scikit-learn 1.9.1 `BaseMixture.fit_predict`: each iteration takes
+        // the E step of the current parameters (their mean log likelihood),
+        // then the M step, then tests the change in that likelihood. So it
+        // stops one M step after the likelihood first changes by less than
+        // `tol`, and that M step's parameters are returned.
+        let mut previous = f64::NEG_INFINITY;
+        let mut converged = false;
+        let mut iterations = 0;
         for iteration in 1..=self.max_iter {
+            let (responsibilities, scores) = expectation(data, &state)?;
+            let lower = mean_score(&scores)?;
             state = maximize(
                 data,
                 &responsibilities,
                 self.covariance_type,
                 self.reg_covar,
             )?;
-            let (next, scores) = expectation(data, &state)?;
-            let lower = mean_score(&scores)?;
-            state.n_iter = iteration;
-            state.lower_bound = lower;
+            iterations = iteration;
             if (lower - previous).abs() < self.tol {
-                state.converged = true;
+                converged = true;
                 break;
             }
             previous = lower;
-            responsibilities = next;
         }
+        // The bound of the returned parameters, one E step past the one
+        // scikit-learn reports as `lower_bound_`.
+        let (_, scores) = expectation(data, &state)?;
+        state.lower_bound = mean_score(&scores)?;
+        state.n_iter = iterations;
+        state.converged = converged;
         Ok(state)
     }
     /// Component weights, summing to one.
