@@ -7,6 +7,7 @@ mod reference_support;
 
 use ndarray::{Array2, array, s};
 use raso::projection::Mds;
+use raso::projection::mds::MdsError;
 use reference_support::*;
 
 fn fit(distances: &Array2<f64>, k: usize) -> (Array2<f64>, Vec<f64>) {
@@ -178,36 +179,52 @@ fn multivariatestats_dimensions_up_to_point_count() {
     );
 }
 
-/// The `maxoutdim=3` half of the same case: more dimensions than points.
+/// From the `maxoutdim=3` half of the same case: MultivariateStats 0.10.5 pads
+/// dimensions beyond the point count with zeros
+/// (<https://github.com/JuliaStats/MultivariateStats.jl/blob/v0.10.5/src/cmds.jl>).
+/// raso intentionally rejects them. Conversion: request `n` and append zeros.
 #[test]
-#[ignore = "divergence: raso rejects n_components above n_samples; MultivariateStats pads zeros"]
-fn multivariatestats_more_dimensions_than_points() {
+fn more_dimensions_than_points_are_rejected_and_pad_to_match() {
     let d = array![[0.0, 1.0], [1.0, 0.0]];
-    let (three, _) = fit(&d, 3);
+    let outcome = Mds::new().n_components(3).fit_transform_distances(d.view());
+    assert_eq!(
+        outcome,
+        Err(MdsError::InvalidComponents {
+            n_components: 3,
+            n_samples: 2
+        })
+    );
+    let (two, _) = fit(&d, 2);
+    let mut padded = Array2::zeros((2, 3));
+    padded.slice_mut(s![.., ..2]).assign(&two);
     columns_up_to_sign(
-        "three",
-        &three,
+        "padded",
+        &padded,
         &array![[-0.5, 0.0, 0.0], [0.5, 0.0, 0.0]],
         1e-9,
         Some(1.0),
     );
 }
 
-/// Ported from the `#10` regression (same file): a dissimilarity matrix with
-/// unit diagonal, whose Gram matrix is negative definite and sign-flipped.
+/// From the `#10` regression (same file): MultivariateStats accepts a
+/// similarity-like matrix with unit diagonal and returns the embedding kept in
+/// the fixture. raso intentionally requires a zero diagonal up to round-off; no
+/// conversion reproduces upstream's result.
 #[test]
-#[ignore = "divergence: raso requires a zero diagonal; MultivariateStats accepts similarity-like input"]
-fn multivariatestats_negative_definite_gramian() {
+fn materially_non_zero_diagonal_is_rejected() {
     let input = load(include_str!(
         "fixtures/mds/multivariatestats_issue10_input.json"
     ));
-    let (embedding, _) = fit(&matrix(&input["matrix"]), 2);
-    columns_up_to_sign(
-        "embedding",
-        &embedding,
-        &matrix(&input["expected"]),
-        1.5e-8,
-        Some(1.0),
+    assert_eq!(matrix(&input["expected"]).dim(), (10, 2));
+    let outcome = Mds::new().fit_transform_distances(matrix(&input["matrix"]).view());
+    assert_eq!(outcome, Err(MdsError::InvalidDistances));
+    // Round-off on the diagonal is tolerated.
+    let nearly = array![[1e-15, 1.0], [1.0, 0.0]];
+    assert!(
+        Mds::new()
+            .n_components(1)
+            .fit_transform_distances(nearly.view())
+            .is_ok()
     );
 }
 

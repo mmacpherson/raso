@@ -224,3 +224,139 @@ fn rigid_transform_and_row_permutation_preserve_separated_partition() {
         }
     }
 }
+
+// Fixed-initialisation references from scikit-learn 1.9.1, generated with
+// `uv run --with scikit-learn==1.9.1 --with numpy python -I gen.py` where gen.py runs
+// `KMeans(3, init=C, n_init=1, max_iter=it, tol=1e-4, algorithm="lloyd").fit(X)`
+// for it in (1, 2, 300) on the X and C below.
+fn init_data() -> (Array2<f64>, Array2<f64>) {
+    let x = array![
+        [0., 0.],
+        [1., 0.5],
+        [0.5, 1.2],
+        [5., 5.],
+        [6., 5.5],
+        [5.5, 6.5],
+        [0., 6.],
+        [1., 7.],
+        [-0.5, 6.5],
+        [3., 3.]
+    ];
+    let c = array![[0., 0.], [1., 1.], [6., 6.]];
+    (x, c)
+}
+
+#[test]
+fn init_centers_matches_sklearn_lloyd_trace() {
+    let (x, c) = init_data();
+    // (max_iter, centers, labels, inertia, n_iter)
+    type Case = (usize, Array2<f64>, [i32; 10], f64, usize);
+    let cases: [Case; 3] = [
+        (
+            1,
+            array![[0., 0.], [0.7999999999999998, 3.44], [4.375, 6.]],
+            [0, 0, 0, 2, 2, 2, 1, 2, 1, 1],
+            44.408300000000004,
+            1,
+        ),
+        (
+            2,
+            array![
+                [0.5000000000000002, 0.5666666666666669],
+                [0.8333333333333335, 5.166666666666666],
+                [4.375, 6.]
+            ],
+            [0, 0, 0, 2, 2, 2, 1, 1, 1, 1],
+            24.745763888888888,
+            2,
+        ),
+        (
+            300,
+            array![
+                [0.5000000000000002, 0.5666666666666669],
+                [0.875, 5.625],
+                [5.5, 5.666666666666666]
+            ],
+            [0, 0, 0, 2, 2, 2, 1, 1, 1, 1],
+            19.76833333333333,
+            4,
+        ),
+    ];
+    for (max_iter, centers, labels, inertia, n_iter) in cases {
+        let mut m = KMeans::new()
+            .n_clusters(3)
+            .n_init(1)
+            .max_iter(max_iter)
+            .init_centers(c.clone());
+        m.fit(x.view()).unwrap();
+        let got = m.cluster_centers().unwrap();
+        for (a, b) in got.iter().zip(centers.iter()) {
+            close(*a, *b, 1e-12);
+        }
+        assert_eq!(m.labels().unwrap().to_vec(), labels.to_vec());
+        close(m.inertia().unwrap(), inertia, 1e-10);
+        assert_eq!(m.n_iter(), Some(n_iter));
+        assert_consistent(&m, &x);
+    }
+}
+
+#[test]
+fn init_centers_runs_once_and_ignores_n_init_and_seed() {
+    let (x, c) = init_data();
+    let fit = |n_init, seed| {
+        let mut m = KMeans::new()
+            .n_clusters(3)
+            .n_init(n_init)
+            .random_state(seed)
+            .init_centers(c.clone());
+        m.fit(x.view()).unwrap();
+        (m.cluster_centers().unwrap().clone(), m.n_iter())
+    };
+    let base = fit(1, 0);
+    assert_eq!(fit(10, 0), base);
+    assert_eq!(fit(10, 7), base);
+}
+
+#[test]
+fn init_centers_validation() {
+    let (x, _) = init_data();
+    let bad = [
+        array![[0., 0.], [1., 1.]],
+        array![[0., 0., 0.], [1., 1., 1.], [2., 2., 2.]],
+        array![[0., 0.], [1., f64::NAN], [2., 2.]],
+        array![[0., 0.], [1., f64::INFINITY], [2., 2.]],
+    ];
+    for centers in bad {
+        let mut m = KMeans::new().n_clusters(3).init_centers(centers);
+        assert!(matches!(
+            m.fit(x.view()),
+            Err(raso::cluster::ClusterError::InvalidParameter(_))
+        ));
+    }
+    let mut m = KMeans::new()
+        .n_clusters(3)
+        .n_init(0)
+        .init_centers(init_data().1);
+    assert!(m.fit(x.view()).is_err());
+}
+
+#[test]
+fn init_centers_survive_offset_and_scale_normalization() {
+    let (x, c) = init_data();
+    let (shift, scale) = (1e6, 1e-3);
+    let xt = x.mapv(|v| v * scale + shift);
+    let ct = c.mapv(|v| v * scale + shift);
+    let mut a = KMeans::new().n_clusters(3).init_centers(c);
+    a.fit(x.view()).unwrap();
+    let mut b = KMeans::new().n_clusters(3).init_centers(ct);
+    b.fit(xt.view()).unwrap();
+    assert_eq!(a.labels(), b.labels());
+    for (p, q) in a
+        .cluster_centers()
+        .unwrap()
+        .iter()
+        .zip(b.cluster_centers().unwrap())
+    {
+        close(p * scale + shift, *q, 1e-9);
+    }
+}

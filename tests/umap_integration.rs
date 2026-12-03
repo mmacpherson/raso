@@ -1,7 +1,7 @@
 mod umap_helpers;
 
 use ndarray::{Array2, array};
-use raso::projection::umap::{DistanceMetric, Umap, UmapError};
+use raso::projection::umap::{DistanceMetric, Umap, UmapError, UmapInit};
 use umap_helpers::*;
 
 // ── Validation ───────────────────────────────────────────────────────
@@ -124,6 +124,66 @@ fn different_seeds_give_different_results() {
         .fit_transform(data.view())
         .unwrap();
     assert_ne!(e1, e2);
+}
+
+// ── Initialisation ───────────────────────────────────────────────────
+
+#[test]
+fn spectral_is_default_and_random_is_selectable() {
+    let (data, labels) = make_blobs(40, &[[0.0, 0.0], [8.0, 8.0], [16.0, 0.0]], 0.8, 5);
+    let fit = |model: Umap| {
+        model
+            .n_neighbors(10)
+            .random_state(3)
+            .fit_transform(data.view())
+            .unwrap()
+    };
+    let default = fit(Umap::new());
+    let spectral = fit(Umap::new().init(UmapInit::Spectral));
+    let random = fit(Umap::new().init(UmapInit::Random));
+    assert_eq!(default, spectral);
+    assert_ne!(spectral, random);
+    for e in [&spectral, &random] {
+        assert!(e.iter().all(|v| v.is_finite()));
+        assert!(cluster_separation_ratio(e.view(), &labels) > 1.5);
+    }
+}
+
+#[test]
+fn disconnected_graph_falls_back_to_multi_component_layout() {
+    // Tight, distant blobs with few neighbours give a fuzzy graph with one
+    // component per blob (six > 2 * n_components, so the component
+    // centroids are themselves laid out spectrally), plus a two-point blob
+    // too small for its own spectral layout.
+    let centers: Vec<[f64; 2]> = (0..6)
+        .map(|i| [30.0 * i as f64, 15.0 * (i % 2) as f64])
+        .collect();
+    let (mut data, mut labels) = make_blobs(20, &centers, 0.3, 11);
+    let extra = array![[500.0, 500.0], [500.2, 500.1]];
+    data.append(ndarray::Axis(0), extra.view()).unwrap();
+    labels.extend([6, 6]);
+    for seed in 0..3 {
+        let e = Umap::new()
+            .n_neighbors(4)
+            .random_state(seed)
+            .fit_transform(data.view())
+            .unwrap();
+        assert!(e.iter().all(|v| v.is_finite()));
+        assert!(cluster_separation_ratio(e.view(), &labels) > 1.5);
+    }
+}
+
+#[test]
+fn spectral_init_handles_n_components_at_sample_limit() {
+    // n_samples == n_components + 1 takes umap-learn's dense-eigh branch.
+    let data = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+    let e = Umap::new()
+        .n_neighbors(2)
+        .n_components(2)
+        .random_state(0)
+        .fit_transform(data.view())
+        .unwrap();
+    assert!(e.iter().all(|v| v.is_finite()));
 }
 
 // ── Cluster preservation: blobs ──────────────────────────────────────
@@ -349,7 +409,7 @@ fn transform_wrong_dimensions_returns_error() {
 
     let bad = make_high_dim(5, 20, 99);
     let result = model.transform(bad.view());
-    assert!(matches!(result, Err(UmapError::DimensionMismatch { .. })));
+    assert!(matches!(result, Err(UmapError::FeatureMismatch { .. })));
 }
 
 #[test]
@@ -357,7 +417,7 @@ fn transform_before_fit_returns_error() {
     let model = Umap::new();
     let data = make_high_dim(5, 10, 42);
     let result = model.transform(data.view());
-    assert!(matches!(result, Err(UmapError::NotFit)));
+    assert!(matches!(result, Err(UmapError::NotFitted)));
 }
 
 #[test]
@@ -495,4 +555,97 @@ fn all_identical_and_large_scale_inputs_remain_finite_and_separable() {
         .unwrap();
     assert!(emb_large.iter().all(|v| v.is_finite()));
     assert!(cluster_separation_ratio(emb_large.view(), &labels) > 1.5);
+}
+
+#[test]
+fn min_dist_above_spread_and_negative_learning_rate_are_rejected() {
+    let data = Array2::from_shape_fn((20, 3), |(i, j)| (i * 3 + j) as f64 * 0.1);
+    assert!(matches!(
+        Umap::new()
+            .n_neighbors(5)
+            .min_dist(1.5)
+            .spread(1.0)
+            .fit(data.view()),
+        Err(UmapError::MinDistAboveSpread { .. })
+    ));
+    assert!(
+        Umap::new()
+            .n_neighbors(5)
+            .min_dist(1.0)
+            .spread(1.0)
+            .n_epochs(5)
+            .fit(data.view())
+            .is_ok()
+    );
+    for lr in [-0.5, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            Umap::new()
+                .n_neighbors(5)
+                .learning_rate(lr)
+                .fit(data.view()),
+            Err(UmapError::InvalidLearningRate(_))
+        ));
+    }
+    assert!(
+        Umap::new()
+            .n_neighbors(5)
+            .learning_rate(0.0)
+            .n_epochs(5)
+            .fit(data.view())
+            .is_ok()
+    );
+}
+
+/// Codex's PR #19 boundary case: points on a circle with n_neighbors 2 give a
+/// cycle graph, whose first nontrivial Laplacian eigenvalue is double with the
+/// first sine/cosine pair as eigenspace. With zero epochs the result is the
+/// (rescaled) initialisation, so both columns must lie in that frequency on
+/// both sides of the dense/sparse solver boundary (100 dense, 101 sparse).
+#[test]
+fn spectral_init_on_a_circle_uses_the_first_frequency_on_both_solver_paths() {
+    for n in [100usize, 101] {
+        let x = Array2::from_shape_fn((n, 2), |(i, j)| {
+            let t = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
+            if j == 0 { t.cos() } else { t.sin() }
+        });
+        let mut model = Umap::new().n_neighbors(2).n_epochs(0).random_state(0);
+        let emb = model.fit_transform(x.view()).unwrap();
+        assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+        let (c, s): (Vec<f64>, Vec<f64>) = (0..n)
+            .map(|i| {
+                let t = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
+                (t.cos(), t.sin())
+            })
+            .unzip();
+        let unit = |v: &[f64]| {
+            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+            v.iter().map(|a| a / norm).collect::<Vec<f64>>()
+        };
+        let (c, s) = (unit(&c), unit(&s));
+        for col in 0..2 {
+            let mean = emb.column(col).sum() / n as f64;
+            let centred: Vec<f64> = emb.column(col).iter().map(|v| v - mean).collect();
+            let energy: f64 = centred.iter().map(|v| v * v).sum();
+            let dot = |b: &[f64]| centred.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+            let in_first = (dot(&c).powi(2) + dot(&s).powi(2)) / energy;
+            assert!(in_first > 0.9999, "n={n}, column {col}: {in_first}");
+        }
+    }
+}
+
+#[test]
+fn init_used_reports_the_requested_initialisation() {
+    let x = Array2::from_shape_fn((60, 3), |(i, j)| {
+        ((i * 7 + j * 3) % 11) as f64 + 0.1 * i as f64
+    });
+    let mut model = Umap::new().n_epochs(5).random_state(1);
+    assert_eq!(model.init_used(), None);
+    model.fit(x.view()).unwrap();
+    assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+    let mut model = Umap::new()
+        .n_epochs(5)
+        .random_state(1)
+        .init(UmapInit::Random);
+    model.fit(x.view()).unwrap();
+    assert_eq!(model.init_used(), Some(UmapInit::Random));
 }

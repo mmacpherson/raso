@@ -1,0 +1,8 @@
+{
+ "generator": "tests/fixtures/generate/hdbscan_reference.py",
+ "packages": {"hdbscan":"0.8.44"},
+ "generated": "2026-12-02",
+ "runs": 23,
+ "hdbscan": {"equal":9,"extra_noise":0},
+ "raso": {"equal":10,"extra_noise":0}
+}

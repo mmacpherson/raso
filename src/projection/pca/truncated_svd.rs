@@ -15,8 +15,8 @@ pub enum SvdError {
     NonFiniteInput,
     #[error("model has not been fitted")]
     NotFitted,
-    #[error("input has {got} columns, expected {expected}")]
-    DimensionMismatch { expected: usize, got: usize },
+    #[error("input has {got} features, expected {expected}")]
+    FeatureMismatch { expected: usize, got: usize },
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
     #[error("symmetric eigensolver did not converge")]
@@ -189,7 +189,7 @@ fn columns(data: ArrayView2<'_, f64>, expected: usize) -> Result<(), SvdError> {
     if data.ncols() == expected {
         Ok(())
     } else {
-        Err(SvdError::DimensionMismatch {
+        Err(SvdError::FeatureMismatch {
             expected,
             got: data.ncols(),
         })

@@ -27,22 +27,22 @@ pub enum ManifoldError {
     InvalidShape,
     #[error("n_neighbors must be in 1..n_samples")]
     InvalidNeighbors,
-    #[error("invalid output dimensionality for this sample count")]
-    InvalidComponents,
+    #[error("invalid output dimensionality for this sample count, got {0}")]
+    InvalidComponents(usize),
     #[error("input contains non-finite values")]
     NonFiniteInput,
     #[error("affinity must be square, symmetric, nonnegative and zero-diagonal")]
     InvalidAffinity,
     #[error("neighborhood graph is disconnected; increase n_neighbors")]
     DisconnectedGraph,
-    #[error("numerical range exceeded")]
-    NumericalRange,
+    #[error("numerical result is outside the finite f64 range")]
+    NumericalOverflow,
     #[error("symmetric eigensolver did not converge")]
     NoConvergence,
     #[error("model has not been fitted")]
     NotFitted,
-    #[error("input feature count differs from fitted data")]
-    FeatureMismatch,
+    #[error("input has {got} features, expected {expected}")]
+    FeatureMismatch { expected: usize, got: usize },
     #[cfg(feature = "isomap")]
     #[error("classical MDS failed: {0}")]
     Mds(#[from] crate::projection::mds::MdsError),

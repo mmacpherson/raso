@@ -564,7 +564,7 @@ fn non_finite_inputs_and_invalid_min_samples_return_errors() {
     let nan_data = array![[0.0, f64::NAN], [1.0, 1.0], [2.0, 2.0]];
     assert!(matches!(
         Hdbscan::new().fit(nan_data.view()),
-        Err(HdbscanError::DegenerateDistances)
+        Err(HdbscanError::NonFiniteInput)
     ));
 }
 
@@ -738,4 +738,60 @@ fn allow_single_cluster_root_labels_match_upstream() {
             assert_eq!(*label == -1, *p == 0.0, "noise iff zero probability");
         }
     }
+}
+
+/// An exact EOM stability tie keeps the parent, as in the HDBSCAN* definition
+/// and hdbscan 0.8.44 (which labels case "a" of the selection audit as one
+/// cluster). A near-tie that only float32 rounding makes exact is decided in
+/// f64: hdbscan sums in float32 and keeps the root on case "a'", where raso's
+/// children are more stable by about 3e-9 and are selected.
+#[test]
+fn eom_exact_tie_keeps_the_parent_and_near_tie_is_decided_in_f64() {
+    let fit = |xs: &[f64]| {
+        let data = Array2::from_shape_fn((xs.len(), 2), |(i, j)| if j == 0 { xs[i] } else { 0.0 });
+        Hdbscan::new()
+            .min_cluster_size(2)
+            .min_samples(1)
+            .cluster_selection_method(ClusterSelectionMethod::Eom)
+            .allow_single_cluster(true)
+            .fit(data.view())
+            .unwrap()
+    };
+    assert_eq!(fit(&[0.0, 1.0, 2.0, 4.0, 5.0]).labels.to_vec(), vec![0; 5]);
+    let s = 1.0 - 1e-9;
+    let near = fit(&[0.0, 1.0, 2.0, 4.0, 4.0 + s, 4.0 + 2.0 * s]);
+    assert_eq!(unique_clusters(&near.labels), 2);
+}
+
+/// An explicit min_samples must be below n_samples; the default derived from
+/// min_cluster_size is clamped instead, so tiny data still fits.
+#[test]
+fn explicit_min_samples_above_the_data_is_rejected_and_the_default_is_clamped() {
+    let data = Array2::from_shape_fn((4, 2), |(i, j)| (i * 3 + j) as f64);
+    assert!(
+        Hdbscan::new()
+            .min_cluster_size(2)
+            .min_samples(3)
+            .fit(data.view())
+            .is_ok()
+    );
+    assert_eq!(
+        Hdbscan::new()
+            .min_cluster_size(2)
+            .min_samples(4)
+            .fit(data.view())
+            .unwrap_err(),
+        HdbscanError::MinSamplesTooLarge {
+            min_samples: 4,
+            n_samples: 4
+        }
+    );
+    // Unset min_samples defaults to min_cluster_size (here 4 = n_samples).
+    assert!(Hdbscan::new().min_cluster_size(4).fit(data.view()).is_ok());
+    // Fewer points than min_cluster_size: all noise, no error about min_samples.
+    let result = Hdbscan::new()
+        .min_cluster_size(10)
+        .fit(data.view())
+        .unwrap();
+    assert!(result.labels.iter().all(|&l| l == -1));
 }

@@ -4,8 +4,8 @@
 
 mod reference_support;
 
-use ndarray::{Array2, Axis, array, concatenate};
-use raso::cluster::{CovarianceType, Covariances, GaussianMixture};
+use ndarray::{Array2, Array3, Axis, array, concatenate};
+use raso::cluster::{ClusterError, CovarianceType, Covariances, GaussianMixture, Precisions};
 use reference_support::*;
 use serde_json::Value;
 
@@ -13,6 +13,10 @@ use serde_json::Value;
 /// to about its square root. The likelihood itself is flat at the optimum and is
 /// held to the closed-form default.
 const EM_TOL: f64 = 1e-6;
+
+/// From a fixed start nothing is left to a stopping rule: the references agree
+/// with each other to about 1e-13.
+const TRACE_TOL: f64 = 1e-10;
 
 const TYPES: [CovarianceType; 4] = [
     CovarianceType::Full,
@@ -300,4 +304,259 @@ fn sklearn_degenerate_groups_need_regularisation() {
 #[test]
 fn sklearn_single_component_fits_three_samples() {
     assert!(GaussianMixture::new().fit(normal(3, 2, 97).view()).is_ok());
+}
+
+// ------------------------------------------------- traces from fixed starts
+
+/// scikit-learn's `precisions_init` layout for one covariance type.
+fn precisions(kind: CovarianceType, v: &Value) -> Precisions {
+    let mut values = Vec::new();
+    flat(v, &mut values);
+    let rows = v.as_array().expect("array").len();
+    match kind {
+        CovarianceType::Full => {
+            let d = v[0].as_array().expect("matrix").len();
+            Precisions::Full(Array3::from_shape_vec((rows, d, d), values).unwrap())
+        }
+        CovarianceType::Tied => Precisions::Tied(matrix(v)),
+        CovarianceType::Diag => Precisions::Diag(matrix(v)),
+        CovarianceType::Spherical => Precisions::Spherical(values.into()),
+    }
+}
+
+/// EM started from given weights, means and precisions, without regularisation.
+fn from_start(x: &Array2<f64>, run: &Value, max_iter: usize, tol: f64) -> GaussianMixture {
+    let kind = covariance_type(text(run, "covariance_type"));
+    let means = matrix(&run["means_init"]);
+    let mut model = GaussianMixture::new()
+        .n_components(means.nrows())
+        .covariance_type(kind)
+        .reg_covar(0.0)
+        .weights_init(vector(&run["weights_init"]))
+        .means_init(means)
+        .precisions_init(precisions(kind, &run["precisions_init"]))
+        .max_iter(max_iter)
+        .tol(tol);
+    model.fit(x.view()).expect("fit");
+    model
+}
+
+/// Weights, means and covariances in the references' component order.
+fn state_matches(label: &str, model: &GaussianMixture, expected: &Value) {
+    let order: Vec<usize> = (0..model.weights().unwrap().len()).collect();
+    let mut want = Vec::new();
+    flat(&expected["covariances"], &mut want);
+    for (name, actual, want) in [
+        (
+            "weights",
+            model.weights().unwrap().to_vec(),
+            numbers(&expected["weights"]),
+        ),
+        (
+            "means",
+            model.means().unwrap().iter().copied().collect(),
+            matrix(&expected["means"]).iter().copied().collect(),
+        ),
+        (
+            "covariances",
+            covariances(model.covariances().unwrap(), &order),
+            want,
+        ),
+    ] {
+        let scale = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        values_close(&format!("{label} {name}"), &actual, &want, TRACE_TOL, scale);
+    }
+}
+
+fn mean_score(model: &GaussianMixture, x: &Array2<f64>) -> f64 {
+    model.score_samples(x.view()).unwrap().mean().unwrap()
+}
+
+/// Parameters after 1 and 5 iterations against scikit-learn from the same start
+/// and mclust `me` (`.r.json`, only run) started from the initial
+/// responsibilities; and scikit-learn's state at `tol = 1e-6` against raso's
+/// after the same number of iterations (where each stops is checked below).
+fn trace(input: &str, mclust: &str) {
+    let (input, mclust) = (load(input), load(mclust));
+    let x = matrix(&input["data"]);
+    for (run, theirs) in input["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .zip(mclust["runs"].as_array().expect("runs"))
+    {
+        let kind = text(run, "covariance_type");
+        assert_eq!(kind, text(theirs, "covariance_type"));
+        for (i, state) in run["states"].as_array().expect("states").iter().enumerate() {
+            let iterations = count(state, "n_iter");
+            let label = format!("{kind}, {iterations} iterations");
+            let model = from_start(&x, run, iterations, 0.0);
+            state_matches(&label, &model, state);
+            assert_eq!(model.n_iter(), Some(iterations), "{label}");
+            let score = real(state, "score");
+            close(&label, mean_score(&model, &x), score, TOL * score.abs());
+            if let Some(other) = theirs["states"].as_array().expect("states").get(i) {
+                assert_eq!(count(other, "max_iter"), iterations);
+                state_matches(&format!("mclust {label}"), &model, other);
+            }
+        }
+    }
+}
+
+const TRACES: [(&str, &str); 2] = [
+    (
+        include_str!("fixtures/gmm/trace_overlapping.json"),
+        include_str!("fixtures/gmm/trace_overlapping.r.json"),
+    ),
+    (
+        include_str!("fixtures/gmm/trace_separated.json"),
+        include_str!("fixtures/gmm/trace_separated.r.json"),
+    ),
+];
+
+#[test]
+fn trace_overlapping() {
+    trace(TRACES[0].0, TRACES[0].1);
+}
+
+#[test]
+fn trace_separated() {
+    trace(TRACES[1].0, TRACES[1].1);
+}
+
+/// raso follows scikit-learn 1.9.1's iteration ordering and convergence test
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>).
+/// On these well-conditioned fits from matching initial parameters, `n_iter`, the
+/// convergence flag and the parameters agree numerically at several tolerances,
+/// including where the iteration cap stops EM first. Degenerate fits can differ;
+/// see the two cases below.
+#[test]
+fn convergence_stops_where_sklearn_does() {
+    for (input, _) in TRACES {
+        let input = load(input);
+        let x = matrix(&input["data"]);
+        for run in input["runs"].as_array().expect("runs") {
+            for state in run["states"].as_array().expect("states") {
+                let (max_iter, tol) = (count(state, "max_iter"), real(state, "tol"));
+                let label = format!(
+                    "{}, max_iter {max_iter}, tol {tol:e}",
+                    text(run, "covariance_type")
+                );
+                let model = from_start(&x, run, max_iter, tol);
+                assert_eq!(model.n_iter(), Some(count(state, "n_iter")), "{label}");
+                assert_eq!(
+                    model.converged(),
+                    state["converged"].as_bool().expect("flag"),
+                    "{label}"
+                );
+                state_matches(&label, &model, state);
+            }
+        }
+    }
+}
+
+/// A documented difference: raso re-anchors an empty component on an
+/// observation. Here the second component starts with weight 0 far from the
+/// data; scikit-learn 1.9.1, run on the same input, returns means `[0, 0]`.
+#[test]
+fn an_empty_component_is_re_anchored_on_an_observation() {
+    let mut model = GaussianMixture::new()
+        .n_components(2)
+        .covariance_type(CovarianceType::Diag)
+        .weights_init(array![1.0, 0.0])
+        .means_init(array![[-1.0], [100.0]])
+        .precisions_init(Precisions::Diag(array![[1.0], [1.0]]))
+        .reg_covar(1e-6)
+        .tol(1e6)
+        .max_iter(1);
+    model
+        .fit(array![[-2.0], [-1.0], [1.0], [2.0]].view())
+        .unwrap();
+    let means = model.means().unwrap();
+    close("first mean", means[[0, 0]], 0.0, 1e-12);
+    close("re-anchored mean", means[[1, 0]], 2.0, 1e-12);
+    assert!(model.weights().unwrap()[1] < 1e-12);
+}
+
+/// A documented difference: without regularisation a component that collapses
+/// onto one point is an error. scikit-learn 1.9.1 completes the same two
+/// iterations, with a variance of 4.5e-28 for that component.
+#[test]
+fn a_collapsed_component_without_regularisation_is_an_error() {
+    let outcome = GaussianMixture::new()
+        .n_components(2)
+        .weights_init(array![0.5, 0.5])
+        .means_init(array![[0.0], [10.0]])
+        .precisions_init(Precisions::Full(Array3::from_elem((2, 1, 1), 1.0)))
+        .reg_covar(0.0)
+        .tol(1e6)
+        .max_iter(2)
+        .fit(array![[0.0], [1.0], [10.0]].view())
+        .map(|_| ());
+    assert!(
+        matches!(outcome, Err(ClusterError::NumericalError(_))),
+        "{outcome:?}"
+    );
+}
+
+/// Intended: raso's `lower_bound` is the mean log likelihood of the parameters
+/// it returns. scikit-learn 1.9.1 `BaseMixture.fit_predict`
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>)
+/// reports `lower_bound_` from the E step before the final M step: on these fits
+/// raso's after one iteration fewer. The two need not be within `tol`. Its value
+/// stays in the fixture.
+#[test]
+fn lower_bound_belongs_to_the_returned_parameters() {
+    for (input, _) in TRACES {
+        let input = load(input);
+        let x = matrix(&input["data"]);
+        for run in input["runs"].as_array().expect("runs") {
+            let state = &run["states"][1];
+            assert_eq!(count(state, "n_iter"), 5);
+            let (four, five) = (from_start(&x, run, 4, 0.0), from_start(&x, run, 5, 0.0));
+            let own = mean_score(&five, &x);
+            close("own", five.lower_bound().unwrap(), own, TOL * own.abs());
+            // scikit-learn's score of the same parameters: the bound its next E
+            // step would compute.
+            let next = real(state, "score");
+            close("next", five.lower_bound().unwrap(), next, TOL * next.abs());
+            let theirs = real(state, "lower_bound");
+            close(
+                "stale",
+                four.lower_bound().unwrap(),
+                theirs,
+                TOL * theirs.abs(),
+            );
+        }
+    }
+}
+
+/// `test_gaussian_mixture_predict_predict_proba`, on upstream's `RandomData`
+/// and its true parameters as the start.
+/// <https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/tests/test_gaussian_mixture.py>
+/// (BSD-3-Clause).
+#[test]
+fn sklearn_predict_agrees_with_predict_proba_from_the_true_parameters() {
+    let input = load(include_str!("fixtures/gmm/sklearn_random_data_input.json"));
+    let truth = integers(&input["truth"]);
+    for name in ["full", "diag", "spherical", "tied"] {
+        let kind = covariance_type(name);
+        let data = &input["types"][name];
+        let x = matrix(&data["data"]);
+        let mut model = GaussianMixture::new()
+            .n_components(2)
+            .covariance_type(kind)
+            .weights_init(vector(&input["weights"]))
+            .means_init(matrix(&input["means"]))
+            .precisions_init(precisions(kind, &data["precisions"]));
+        assert!(model.predict(x.view()).is_err());
+        model.fit(x.view()).unwrap();
+        let labels = wide(model.predict(x.view()).unwrap().to_vec());
+        let probabilities = model.predict_proba(x.view()).unwrap();
+        for (row, &label) in probabilities.rows().into_iter().zip(&labels) {
+            assert!(row.iter().all(|&p| p <= row[label as usize]));
+        }
+        let score = adjusted_rand(&labels, &truth);
+        assert!(score > 0.95, "{name}: adjusted Rand index {score}");
+    }
 }

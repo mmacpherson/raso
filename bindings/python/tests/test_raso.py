@@ -31,6 +31,20 @@ def test_pca_and_ppca():
     assert ppca.inverse_transform(latent).shape == X.shape
 
 
+def test_ppca_reconstruction_matches_pca_projection():
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(80, 5)) * np.array([3.0, 2.0, 1.0, 0.3, 0.2])
+    pca = PCA(n_components=2)
+    want = pca.inverse_transform(pca.fit_transform(X))
+    ppca = PPCA(n_components=2)
+    latent = ppca.fit_transform(X)
+    np.testing.assert_allclose(ppca.inverse_transform(latent), want, atol=1e-10)
+    generated = ppca.observation_mean(latent)
+    assert ppca.components_ is not None and ppca.mean_ is not None
+    np.testing.assert_allclose(generated, latent @ ppca.components_ + ppca.mean_, atol=1e-12)
+    assert not np.allclose(generated, want, atol=1e-3)
+
+
 def test_mds_and_tsne():
     X = _make_blobs(15, seed=7)
     mds = MDS(n_components=2)
@@ -65,6 +79,15 @@ def test_umap_fit_transform_and_transform():
     assert np.all(np.isfinite(proj))
 
 
+def test_umap_reports_the_initialisation_used():
+    t = np.linspace(0.0, 2.0 * np.pi, 60, endpoint=False)
+    x = np.column_stack([np.cos(t), np.sin(t), 0.1 * np.cos(3 * t)])
+    model = UMAP(n_neighbors=5, n_epochs=5, random_state=0)
+    assert model.init_used_ is None
+    model.fit(x)
+    assert model.init_used_ == "spectral"
+
+
 def test_umap_validation_errors():
     X = _make_blobs(10)
     with pytest.raises(ValueError, match="n_neighbors"):
@@ -97,3 +120,25 @@ def test_hdbscan_validation_errors():
         HDBSCAN(min_cluster_size=1).fit(X)
     with pytest.raises(ValueError, match="unknown cluster_selection_method"):
         HDBSCAN(cluster_selection_method="bad").fit(X)  # type: ignore[arg-type]
+
+
+def test_tsne_initial_embedding():
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(20, 3))
+    init = rng.normal(size=(20, 2)) * 1e-2
+    a = TSNE(perplexity=5.0, n_iter=50, random_state=1, init=init).fit_transform(X)
+    b = TSNE(perplexity=5.0, n_iter=50, random_state=2, init=init).fit_transform(X)
+    np.testing.assert_array_equal(a, b)
+    with pytest.raises(ValueError):
+        TSNE(perplexity=5.0, init=np.zeros((20, 3))).fit_transform(X)
+    with pytest.raises(ValueError):
+        TSNE(perplexity=5.0, init="pca").fit_transform(X)
+
+
+def test_hdbscan_explicit_min_samples_must_be_below_n_samples():
+    x = np.arange(8, dtype=float).reshape(4, 2)
+    HDBSCAN(min_cluster_size=2, min_samples=3).fit(x)
+    with pytest.raises(ValueError, match="min_samples"):
+        HDBSCAN(min_cluster_size=2, min_samples=4).fit(x)
+    labels = HDBSCAN(min_cluster_size=10).fit(x).labels_
+    assert np.all(labels == -1)

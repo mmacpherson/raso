@@ -198,7 +198,7 @@ fn _spectral_fit_transform<'py>(
     Ok(y.into_pyarray(py))
 }
 #[pyfunction]
-#[pyo3(signature=(data,n_components=2,n_neighbors=10,n_iter=450,learning_rate=1.0,mn_ratio=0.5,fp_ratio=2.0,random_state=0))]
+#[pyo3(signature=(data,n_components=2,n_neighbors=10,n_iter=450,learning_rate=1.0,mn_ratio=0.5,fp_ratio=2.0,random_state=0,apply_pca=true,init="pca"))]
 #[allow(clippy::too_many_arguments)]
 fn _pacmap_fit_transform<'py>(
     py: Python<'py>,
@@ -210,7 +210,14 @@ fn _pacmap_fit_transform<'py>(
     mn_ratio: f64,
     fp_ratio: f64,
     random_state: u64,
+    apply_pca: bool,
+    init: &str,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let init = match init {
+        "pca" => raso::projection::pacmap::PacmapInit::Pca,
+        "random" => raso::projection::pacmap::PacmapInit::Random,
+        _ => return Err(value_error("init must be 'pca' or 'random'")),
+    };
     if n_iter < 3 {
         return Err(value_error("PaCMAP needs at least three iterations"));
     }
@@ -226,6 +233,8 @@ fn _pacmap_fit_transform<'py>(
                 .mn_ratio(mn_ratio)
                 .fp_ratio(fp_ratio)
                 .random_state(random_state)
+                .apply_pca(apply_pca)
+                .init(init)
                 .fit_transform(owned.view())
         })
         .map_err(value_error)?;

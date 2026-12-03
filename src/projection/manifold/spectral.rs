@@ -8,6 +8,11 @@ use ndarray::{Array1, Array2, ArrayView2};
 /// `I-D^-1/2 W D^-1/2`. Columns are D-orthonormal, not Euclidean-normalized.
 /// Self edges are excluded. The connected graph's trivial eigenvector is dropped.
 /// Eigenvector signs and bases within repeated eigenspaces are arbitrary.
+/// Largest accepted asymmetry `|a[i][j] - a[j][i]|` in an affinity matrix,
+/// relative to its largest entry. Matches scikit-learn's absolute `1e-10`
+/// symmetry tolerance for affinities scaled to `[0, 1]`.
+const SYMMETRY_TOLERANCE: f64 = 1e-10;
+
 #[derive(Debug, Clone)]
 pub struct SpectralEmbedding {
     n_neighbors: usize,
@@ -34,6 +39,9 @@ impl SpectralEmbedding {
             laplacian: None,
         }
     }
+    /// Number of nearest neighbours of each point, **excluding the point
+    /// itself** (default 5). scikit-learn's `SpectralEmbedding` counts the
+    /// point as one of its `n_neighbors`, so its value equals raso's plus one.
     pub fn n_neighbors(mut self, k: usize) -> Self {
         self.n_neighbors = k;
         self
@@ -66,7 +74,15 @@ impl SpectralEmbedding {
         let graph = KnnGraph::from_data(data, self.n_neighbors)?;
         self.fit_transform_affinity(graph.affinity().view())
     }
-    /// Embed a nonnegative symmetric zero-diagonal affinity matrix.
+    /// Embed a nonnegative, zero-diagonal, symmetric affinity matrix.
+    ///
+    /// Asymmetry up to rounding is accepted: each pair must satisfy
+    /// `|a[i][j] - a[j][i]| <= 1e-10 * max|a|` (relative to the
+    /// largest entry, so the check is independent of the affinity's units);
+    /// larger asymmetry is rejected with [`ManifoldError::InvalidAffinity`].
+    /// The matrix is then symmetrised as `(a + aᵀ) / 2`, and the stored
+    /// affinity, degrees, Laplacian and eigensystem all use the symmetrised
+    /// matrix. Exactly symmetric input is used unchanged.
     /// Failed fits preserve the previous successful fitted state.
     pub fn fit_transform_affinity(
         &mut self,
@@ -77,28 +93,38 @@ impl SpectralEmbedding {
             return Err(ManifoldError::InvalidAffinity);
         }
         if self.n_components == 0 || self.n_components >= n {
-            return Err(ManifoldError::InvalidComponents);
+            return Err(ManifoldError::InvalidComponents(self.n_components));
         }
         if a.iter().any(|v| !v.is_finite()) {
             return Err(ManifoldError::NonFiniteInput);
         }
+        let scale = a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let tolerance = SYMMETRY_TOLERANCE * scale;
+        let mut affinity = a.to_owned();
         for i in 0..n {
             if a[[i, i]] != 0.0 {
                 return Err(ManifoldError::InvalidAffinity);
             }
             for j in 0..i {
-                if a[[i, j]] < 0.0 || a[[j, i]] < 0.0 || a[[i, j]] != a[[j, i]] {
+                let (upper, lower) = (a[[j, i]], a[[i, j]]);
+                if lower < 0.0 || upper < 0.0 || (lower - upper).abs() > tolerance {
                     return Err(ManifoldError::InvalidAffinity);
+                }
+                if lower != upper {
+                    // Halve before adding so entries near f64::MAX cannot overflow.
+                    let mean = 0.5 * lower + 0.5 * upper;
+                    affinity[[i, j]] = mean;
+                    affinity[[j, i]] = mean;
                 }
             }
         }
-        let affinity = a.to_owned();
+        let a = affinity.view();
         if !connected(&affinity) {
             return Err(ManifoldError::DisconnectedGraph);
         }
         let degrees = Array1::from_iter(a.rows().into_iter().map(|row| row.sum()));
         if degrees.iter().any(|d| !d.is_finite() || *d <= 0.0) {
-            return Err(ManifoldError::NumericalRange);
+            return Err(ManifoldError::NumericalOverflow);
         }
         let laplacian = Array2::from_shape_fn((n, n), |(i, j)| {
             if i == j {
@@ -115,7 +141,7 @@ impl SpectralEmbedding {
             vectors[[i, n - 2 - k]] / degrees[i].sqrt()
         });
         if embedding.iter().any(|v| !v.is_finite()) {
-            return Err(ManifoldError::NumericalRange);
+            return Err(ManifoldError::NumericalOverflow);
         }
         self.embedding = Some(embedding.clone());
         self.eigenvalues = Some(eigenvalues);

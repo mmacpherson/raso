@@ -7,18 +7,30 @@ mod reference_support;
 
 use ndarray::{Array2, Axis, array};
 use raso::projection::Tsne;
-use raso::projection::tsne::{DistanceMetric, joint_probabilities};
+use raso::projection::tsne::{DistanceMetric, TsneError, joint_probabilities};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-/// Both libraries and raso find each bandwidth by bisection on the entropy;
-/// raso and scikit-learn stop within 1e-5 of the target, which moves
-/// probabilities by a relative amount of that order. The absolute floor covers
-/// the libraries' different clamping of vanishing entries.
-const P_RTOL: f64 = 1e-4;
+/// raso bisects each bandwidth to 1e-8 in entropy (200 steps at most), openTSNE
+/// 1.0.4 to 1e-8 as well, scikit-learn 1.9.1 to 1e-5
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/manifold/_utils.pyx>).
+/// The absolute floor covers the different clamping of vanishing entries.
 const P_ATOL: f64 = 1e-10;
+/// Against the fixtures' independent solution, bisected far past any library's
+/// stop. Measured worst: 9.8e-9 of the largest probability, 4.5e-9 entrywise.
+const CONVERGED_TOL: f64 = 1e-7;
+/// Against openTSNE, which stops as raso does. Measured worst: 1.6e-8 of the
+/// largest probability, 6.7e-8 entrywise.
+const OPENTSNE_TOL: f64 = 1e-6;
+/// Against scikit-learn. These bounds describe scikit-learn, not raso's
+/// accuracy: the whole difference is its own distance from the converged
+/// solution under its 1e-5 stop (measured worst 1.1e-3 entrywise, 1.1e-5 of the
+/// largest probability), while raso is held to [`CONVERGED_TOL`] against that
+/// solution on every run.
+const SKLEARN_LARGEST_TOL: f64 = 2e-5;
+const SKLEARN_ENTRY_TOL: f64 = 2e-3;
 
 fn metric(name: &str) -> DistanceMetric {
     match name {
@@ -29,16 +41,25 @@ fn metric(name: &str) -> DistanceMetric {
     }
 }
 
-/// raso's upper triangle and the library's, for every perplexity `keep` selects.
-fn runs(fixture: &str, library: &str, keep: fn(f64) -> bool) -> Vec<(f64, Vec<f64>, Vec<f64>)> {
+/// Runs where the reference library itself is far from the converged solution.
+/// Each is asserted by [`reference_is_off`] in the two tests below instead of
+/// being compared with raso.
+const REFERENCE_FAULTS: [(&str, &str, f64); 4] = [
+    ("duplicates_euclidean", "sklearn", 3.0),
+    ("gaussian_euclidean", "opentsne", 2.0),
+    ("gaussian_manhattan", "opentsne", 2.0),
+    ("gaussian_cosine", "opentsne", 2.0),
+];
+
+/// Every run of a fixture: perplexity, raso's upper triangle and the library's.
+fn runs(fixture: &str, library: &str) -> Vec<(f64, Vec<f64>, Vec<f64>)> {
     let fixture = load(fixture);
     let x = matrix(&fixture["data"]);
     let n = x.nrows();
-    let selected: Vec<_> = fixture["runs"]
+    let all: Vec<_> = fixture["runs"]
         .as_array()
         .expect("runs")
         .iter()
-        .filter(|run| keep(real(run, "perplexity")))
         .map(|run| {
             let perplexity = real(run, "perplexity");
             let p = joint_probabilities(x.view(), perplexity, metric(text(&fixture, "metric")));
@@ -53,36 +74,22 @@ fn runs(fixture: &str, library: &str, keep: fn(f64) -> bool) -> Vec<(f64, Vec<f6
             (perplexity, upper, expected)
         })
         .collect();
-    assert!(!selected.is_empty(), "nothing selected");
-    selected
+    assert!(!all.is_empty(), "no runs");
+    all
 }
 
-/// Entry by entry, to `P_RTOL`.
-fn elementwise(fixture: &str, library: &str, keep: fn(f64) -> bool) {
-    let mut failures = Vec::new();
-    for (perplexity, ours, expected) in runs(fixture, library, keep) {
-        let worst = ours
-            .iter()
-            .zip(&expected)
-            .map(|(a, e)| ((a - e).abs() - P_ATOL).max(0.0) / e.abs().max(P_ATOL))
-            .fold(0.0_f64, f64::max);
-        if worst > P_RTOL {
-            failures.push(format!(
-                "perplexity {perplexity}: worst relative error {worst:e}"
-            ));
+/// Every entry within `of_largest` of the largest probability and within
+/// `entrywise` of itself, for all runs but the library's known faults.
+fn compare(name: &str, fixture: &str, library: &str, of_largest: f64, entrywise: f64) {
+    for (perplexity, ours, expected) in runs(fixture, library) {
+        if REFERENCE_FAULTS.contains(&(name, library, perplexity)) {
+            continue;
         }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Every entry within 2e-5 of the largest probability. Added after the
-/// elementwise comparison failed: a 1e-5 entropy stop moves small entries by a
-/// large relative but negligible absolute amount.
-fn against_largest(fixture: &str, library: &str, keep: fn(f64) -> bool) {
-    for (perplexity, ours, expected) in runs(fixture, library, keep) {
         let largest = expected.iter().copied().fold(0.0, f64::max);
         for (&a, &e) in ours.iter().zip(&expected) {
-            close(&format!("perplexity {perplexity}"), a, e, 2e-5 * largest);
+            let label = format!("{library}, perplexity {perplexity}");
+            close(&label, a, e, of_largest * largest);
+            close(&label, a, e, P_ATOL + entrywise * e.abs().max(P_ATOL));
         }
     }
 }
@@ -92,22 +99,18 @@ macro_rules! affinities {
         mod $name {
             use super::*;
             pub const F: &str = include_str!(concat!("fixtures/tsne/", stringify!($name), ".json"));
+            const NAME: &str = stringify!($name);
             #[test]
-            fn joint_probabilities_are_near_the_converged_solution() {
-                against_largest(F, "converged", |_| true);
+            fn joint_probabilities_match_the_converged_solution() {
+                compare(NAME, F, "converged", CONVERGED_TOL, CONVERGED_TOL);
             }
             #[test]
-            fn joint_probabilities_are_near_sklearn() {
-                // scikit-learn itself is far off for the unattainable perplexity on
-                // duplicated rows.
-                against_largest(F, "sklearn", |p| {
-                    !(stringify!($name) == "duplicates_euclidean" && p == 3.0)
-                });
+            fn joint_probabilities_match_sklearn() {
+                compare(NAME, F, "sklearn", SKLEARN_LARGEST_TOL, SKLEARN_ENTRY_TOL);
             }
             #[test]
-            fn joint_probabilities_are_near_opentsne() {
-                // openTSNE itself is far off at perplexity 2.
-                against_largest(F, "opentsne", |p| p != 2.0);
+            fn joint_probabilities_match_opentsne() {
+                compare(NAME, F, "opentsne", OPENTSNE_TOL, OPENTSNE_TOL);
             }
         }
     };
@@ -119,126 +122,65 @@ affinities!(gaussian_cosine);
 affinities!(large_scale_euclidean);
 affinities!(duplicates_euclidean);
 
-/// One elementwise comparison per (fixture, library, perplexities).
-macro_rules! entries {
-    ($test:ident, $fixture:ident, $library:literal, $keep:expr $(, #[$attr:meta])?) => {
-        #[test]
-        $(#[$attr])?
-        fn $test() {
-            elementwise($fixture::F, $library, $keep);
-        }
+/// raso matches the converged solution at this perplexity, while the reference
+/// is more than 1e-2 of the largest probability away from it.
+fn reference_is_off(fixture: &str, library: &str, perplexity: f64) {
+    let find = |key: &str| {
+        runs(fixture, key)
+            .into_iter()
+            .find(|run| run.0 == perplexity)
+            .expect("perplexity is in the fixture")
     };
+    let (_, ours, truth) = find("converged");
+    let (_, _, theirs) = find(library);
+    let largest = truth.iter().copied().fold(0.0, f64::max);
+    for (&a, &e) in ours.iter().zip(&truth) {
+        close("converged", a, e, CONVERGED_TOL * largest);
+    }
+    let gap = theirs
+        .iter()
+        .zip(&truth)
+        .map(|(a, e)| (a - e).abs())
+        .fold(0.0, f64::max);
+    assert!(gap > 1e-2 * largest, "{library} gap {gap:e}");
 }
 
-entries!(
-    sklearn_entries_euclidean,
-    gaussian_euclidean,
-    "sklearn",
-    |p| p != 2.0
-);
-entries!(
-    sklearn_entries_manhattan,
-    gaussian_manhattan,
-    "sklearn",
-    |p| p != 12.0
-);
-entries!(sklearn_entries_cosine, gaussian_cosine, "sklearn", |p| p
-    == 5.0);
-entries!(
-    opentsne_entries_euclidean,
-    gaussian_euclidean,
-    "opentsne",
-    |p| p != 2.0
-);
-entries!(
-    opentsne_entries_manhattan,
-    gaussian_manhattan,
-    "opentsne",
-    |p| p != 2.0
-);
-entries!(opentsne_entries_cosine, gaussian_cosine, "opentsne", |p| p
-    != 2.0);
-entries!(
-    opentsne_entries_large_scale,
-    large_scale_euclidean,
-    "opentsne",
-    |_| true
-);
-entries!(
-    opentsne_entries_duplicates,
-    duplicates_euclidean,
-    "opentsne",
-    |p| p != 3.0
-);
-entries!(
-    sklearn_entries_duplicates,
-    duplicates_euclidean,
-    "sklearn",
-    |p| p != 3.0
-);
-entries!(
-    sklearn_entries_at_the_stopping_limit,
-    large_scale_euclidean,
-    "sklearn",
-    |_| true,
-    #[ignore = "divergence: small entries differ 1.2e-4 relative; raso and sklearn both stop at 1e-5 entropy"]
-);
-entries!(
-    sklearn_entries_euclidean_perplexity_2,
-    gaussian_euclidean,
-    "sklearn",
-    |p| p == 2.0,
-    #[ignore = "divergence: small entries differ 7e-4 relative; raso and sklearn both stop at 1e-5 entropy"]
-);
-entries!(
-    sklearn_entries_manhattan_perplexity_12,
-    gaussian_manhattan,
-    "sklearn",
-    |p| p == 12.0,
-    #[ignore = "divergence: small entries differ 1.6e-4 relative; raso and sklearn both stop at 1e-5 entropy"]
-);
-entries!(
-    sklearn_entries_cosine_perplexities_2_and_12,
-    gaussian_cosine,
-    "sklearn",
-    |p| p != 5.0,
-    #[ignore = "divergence: small entries differ up to 7e-4 relative; raso and sklearn both stop at 1e-5 entropy"]
-);
-entries!(
-    sklearn_entries_unattainable_perplexity_on_duplicates,
-    duplicates_euclidean,
-    "sklearn",
-    |p| p == 3.0,
-    #[ignore = "divergence: on duplicated rows sklearn is 8% of max P from the converged solution; raso is not"]
-);
-entries!(
-    opentsne_entries_euclidean_perplexity_2,
-    gaussian_euclidean,
-    "opentsne",
-    |p| p == 2.0,
-    #[ignore = "divergence: at perplexity 2 openTSNE is far from the converged solution; raso is not"]
-);
-entries!(
-    opentsne_entries_manhattan_perplexity_2,
-    gaussian_manhattan,
-    "opentsne",
-    |p| p == 2.0,
-    #[ignore = "divergence: at perplexity 2 openTSNE is far from the converged solution; raso is not"]
-);
-entries!(
-    opentsne_entries_cosine_perplexity_2,
-    gaussian_cosine,
-    "opentsne",
-    |p| p == 2.0,
-    #[ignore = "divergence: at perplexity 2 openTSNE is far from the converged solution; raso is not"]
-);
-entries!(
-    opentsne_entries_duplicates_perplexity_3,
-    duplicates_euclidean,
-    "opentsne",
-    |p| p == 3.0,
-    #[ignore = "divergence: small entries differ 2.6e-4 relative; raso stops at 1e-5 entropy, openTSNE at 1e-8"]
-);
+/// The reference is off, not raso: nine of the twenty rows cannot reach
+/// perplexity 3 (eight coincident rows, and one whose nearest neighbours are all
+/// eight of them), and scikit-learn 1.9.1 `_binary_search_perplexity`
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/manifold/_utils.pyx>)
+/// ends 8% of the largest probability from the converged solution. Its values
+/// stay in the fixture; no conversion applies.
+#[test]
+fn sklearn_is_off_for_the_unattainable_perplexity_on_duplicates() {
+    reference_is_off(duplicates_euclidean::F, "sklearn", 3.0);
+}
+
+/// The reference is off, not raso: at perplexity 2 openTSNE 1.0.4
+/// `compute_gaussian_perplexity`
+/// (<https://github.com/pavlin-policar/openTSNE/blob/v1.0.4/openTSNE/_tsne.pyx>)
+/// is 2% to 14% of the largest probability from the converged solution on all
+/// three inputs.
+#[test]
+fn opentsne_is_off_at_perplexity_2() {
+    for f in [
+        gaussian_euclidean::F,
+        gaussian_manhattan::F,
+        gaussian_cosine::F,
+    ] {
+        reference_is_off(f, "opentsne", 2.0);
+    }
+}
+
+/// Intended: the shared cosine convention puts zero vectors at distance 0 from
+/// each other and 1 from any other vector.
+#[test]
+fn cosine_zero_vectors_are_mutual_neighbors() {
+    let x = Array2::from_shape_fn((8, 2), |(i, j)| if i < 4 { 0.0 } else { 1.0 + j as f64 });
+    let p = joint_probabilities(x.view(), 3.0, DistanceMetric::Cosine);
+    assert!(p[[0, 1]] > 100.0 * p[[0, 4]]);
+    assert!(p[[4, 5]] > 100.0 * p[[0, 4]]);
+}
 
 // --------------------------------------------------------- embedding quality
 
@@ -349,12 +291,21 @@ fn sklearn_trustworthiness_is_preserved_approximately() {
     assert!(measure(&x, &y, 1).trustworthiness > 0.85);
 }
 
-/// `test_optimization_minimizes_kl_divergence`, on upstream's blobs.
+/// `test_optimization_minimizes_kl_divergence`, on upstream's blobs. Upstream
+/// compares the KL divergence after 250, 300 and 350 iterations, but at 250
+/// scikit-learn 1.9.1 reports `np.finfo(float).max` (1.797e308), the value
+/// `_gradient_descent` starts `error` with (the fixture keeps all three values),
+/// so "300 is no worse than 250" cannot fail there. Only "350 is no worse than
+/// 300" is effectively asserted, and only that is asserted here. (Upstream runs
+/// its default Barnes-Hut method; raso is exact.) With raso's 250-iteration
+/// exaggeration it holds, though raso's value does rise from 250 to 300. It fails
+/// under the `n_iter / 4` schedule of raso 0.3.
 #[test]
-#[ignore = "divergence: KL after 250/300/350 iterations is 0.60/0.37/0.53; raso's exaggeration lasts n_iter/4, not 250"]
 fn sklearn_more_iterations_lower_the_kl_divergence() {
-    let x = matrix(&load(include_str!("fixtures/tsne/sklearn_blobs_input.json"))["data"]);
-    let kl: Vec<f64> = [250, 300, 350]
+    let input = load(include_str!("fixtures/tsne/sklearn_blobs_input.json"));
+    assert_eq!(real(&input["sklearn_kl_divergence"], "250"), f64::MAX);
+    let x = matrix(&input["data"]);
+    let kl: Vec<f64> = [300, 350]
         .into_iter()
         .map(|iterations| {
             let mut model = Tsne::new()
@@ -366,7 +317,64 @@ fn sklearn_more_iterations_lower_the_kl_divergence() {
             model.kl_divergence().unwrap()
         })
         .collect();
-    assert!(kl[1] <= kl[0] && kl[2] <= kl[1], "{kl:?}");
+    assert!(kl[1] <= kl[0], "KL after 300 and 350 iterations: {kl:?}");
+}
+
+/// Intended: raso carries velocity and gains across the end of early
+/// exaggeration, as van der Maaten's `tsne.py` and `tsne_p.m`
+/// (<https://lvdmaaten.github.io/tsne/>) and `bhtsne`
+/// (<https://github.com/lvdmaaten/bhtsne/blob/cd619e6c186b909a2d8ed26fbf0b1afec770f43d/tsne.cpp>)
+/// do in their single loop, and openTSNE 1.0.4 does by keeping `update` and
+/// `gains` on the optimiser across its two `optimize` calls
+/// (<https://github.com/pavlin-policar/openTSNE/blob/v1.0.4/openTSNE/tsne.py>).
+/// scikit-learn 1.9.1 alone resets them: both are initialised inside
+/// `_gradient_descent`, which `_tsne` calls twice
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/manifold/_t_sne.py>).
+/// There is no setting that converts one into the other.
+///
+/// With 250 exaggerated iterations, iteration 251 starting from rest would move
+/// each coordinate by `-learning_rate * gain * gradient` with gain 0.8 or 1.2
+/// (before recentring). raso's step must be something else.
+#[test]
+fn velocity_and_gains_carry_across_the_end_of_early_exaggeration() {
+    let x = matrix(&load(include_str!("fixtures/tsne/sklearn_blobs_input.json"))["data"]);
+    let rate = 100.0;
+    let after = |iterations: usize| {
+        Tsne::new()
+            .perplexity(10.0)
+            .learning_rate(rate)
+            .n_iter(iterations)
+            .random_state(0)
+            .fit_transform(x.view())
+            .unwrap()
+    };
+    let (before, next) = (after(250), after(251));
+    let n = x.nrows();
+    let p = joint_probabilities(x.view(), 10.0, DistanceMetric::Euclidean);
+    let kernel = Array2::from_shape_fn((n, n), |(i, j)| {
+        let d = &before.row(i) - &before.row(j);
+        if i == j { 0.0 } else { 1.0 / (1.0 + d.dot(&d)) }
+    });
+    let total = kernel.sum();
+    let gradient = Array2::from_shape_fn((n, 2), |(i, c)| {
+        (0..n)
+            .map(|j| {
+                4.0 * (p[[i, j]] - kernel[[i, j]] / total)
+                    * kernel[[i, j]]
+                    * (before[[i, c]] - before[[j, c]])
+            })
+            .sum::<f64>()
+    });
+    let mut from_rest = &before - &gradient.mapv(|g| rate * g * if g > 0.0 { 1.2 } else { 0.8 });
+    let mean = from_rest.mean_axis(ndarray::Axis(0)).unwrap();
+    from_rest -= &mean;
+    let largest = |a: &Array2<f64>| a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let difference = largest(&(&next - &from_rest));
+    let step = largest(&(&from_rest - &before));
+    assert!(
+        difference > 0.1 * step,
+        "iteration 251 looks like a restart: differs by {difference:e} on a step of {step:e}"
+    );
 }
 
 /// `test_early_exaggeration_used`.
@@ -436,8 +444,10 @@ fn sklearn_reported_kl_divergence_matches_the_embedding() {
     close("KL divergence", model.kl_divergence().unwrap(), kl, 1.5e-5);
 }
 
-/// `test_uniform_grid`, exact method. Upstream reruns from the final embedding
-/// if a seed converges badly; raso has no initial-embedding setter.
+/// `test_uniform_grid`, exact method (lines 869-905 at 1.9.1). When a seed fails
+/// the assertion, upstream sets `init` to the final embedding, reruns (early
+/// exaggeration included) and asserts again, to allow for a bad local minimum.
+/// The rerun is ported with [`Tsne::initial_embedding`].
 #[test]
 fn sklearn_uniform_grid_stays_uniform() {
     let grid = Array2::from_shape_fn((100, 2), |(i, j)| {
@@ -448,32 +458,50 @@ fn sklearn_uniform_grid_stays_uniform() {
         }
     });
     for seed in 0..3 {
-        let y = Tsne::new()
-            .perplexity(50.0)
-            .learning_rate(50.0)
-            .n_iter(500)
-            .random_state(seed)
-            .fit_transform(grid.view())
-            .unwrap();
-        let nearest: Vec<f64> = (0..100)
-            .map(|i| {
-                (0..100)
-                    .filter(|&j| j != i)
-                    .map(|j| {
-                        let d = &y.row(i) - &y.row(j);
-                        d.dot(&d).sqrt()
-                    })
-                    .fold(f64::INFINITY, f64::min)
-            })
-            .collect();
-        let mean = nearest.iter().sum::<f64>() / 100.0;
-        let least = nearest.iter().copied().fold(f64::INFINITY, f64::min);
-        let most = nearest.iter().copied().fold(0.0, f64::max);
-        assert!(least > 0.1, "seed {seed}: closest pair {least}");
-        assert!(
-            least / mean > 0.5 && most / mean < 2.0,
-            "seed {seed}: {least} {mean} {most}"
-        );
+        let model = || {
+            Tsne::new()
+                .perplexity(50.0)
+                .learning_rate(50.0)
+                .n_iter(500)
+                .random_state(seed)
+        };
+        let first = model().fit_transform(grid.view()).unwrap();
+        if let Err(problem) = uniform_grid(&first) {
+            let rerun = model()
+                .initial_embedding(first)
+                .fit_transform(grid.view())
+                .unwrap();
+            if let Err(again) = uniform_grid(&rerun) {
+                panic!("seed {seed}: {problem}; after the rerun: {again}");
+            }
+        }
+    }
+}
+
+/// Upstream's `assert_uniform_grid`: nearest-neighbour distances are positive
+/// and roughly equal.
+fn uniform_grid(y: &Array2<f64>) -> Result<(), String> {
+    let n = y.nrows();
+    let nearest: Vec<f64> = (0..n)
+        .map(|i| {
+            (0..n)
+                .filter(|&j| j != i)
+                .map(|j| {
+                    let d = &y.row(i) - &y.row(j);
+                    d.dot(&d).sqrt()
+                })
+                .fold(f64::INFINITY, f64::min)
+        })
+        .collect();
+    let mean = nearest.iter().sum::<f64>() / n as f64;
+    let least = nearest.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = nearest.iter().copied().fold(0.0, f64::max);
+    if least > 0.1 && least / mean > 0.5 && most / mean < 2.0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "closest pair {least}, mean {mean}, farthest {most}"
+        ))
     }
 }
 
@@ -531,4 +559,50 @@ fn opentsne_heavily_duplicated_rows_work() {
         .fit_transform(x.view())
         .unwrap();
     assert!(finite(&y));
+}
+
+// ----------------------------------------------- extreme supplied embeddings
+
+/// Three points started at `-s`, 0 and `s` on a line, left there (the gradient
+/// is negligible at these distances).
+fn from_extreme_start(s: f64, iterations: usize) -> Result<f64, TsneError> {
+    let mut model = Tsne::new()
+        .n_components(1)
+        .perplexity(2.0)
+        .n_iter(iterations)
+        .early_exaggeration_iter(0)
+        .initial_embedding(array![[-s], [0.0], [s]]);
+    model.fit_transform(array![[0.0], [1.0], [2.0]].view())?;
+    Ok(model.kl_divergence().expect("fitted"))
+}
+
+/// The divergence at any large `s`: the Student-t weights are then in the ratios
+/// 1 : 1/4 : 1 of inverse squared distance.
+fn divergence_at_large_scale() -> f64 {
+    let x = array![[0.0], [1.0], [2.0]];
+    let p = joint_probabilities(x.view(), 2.0, DistanceMetric::Euclidean);
+    [(0, 1, 1.0), (0, 2, 0.25), (1, 2, 1.0)]
+        .into_iter()
+        .map(|(i, j, weight)| 2.0 * p[[i, j]] * (p[[i, j]] / (weight / 4.5)).ln())
+        .sum()
+}
+
+#[test]
+fn a_very_large_supplied_start_gives_the_exact_divergence() {
+    for iterations in [0, 1] {
+        let kl = from_extreme_start(1e100, iterations).expect("representable");
+        close("KL", kl, divergence_at_large_scale(), 1e-9);
+    }
+}
+
+/// Where squared distances overflow, an overflow error is acceptable; another
+/// finite number is not.
+#[test]
+fn an_overflowing_supplied_start_is_an_error_or_still_exact() {
+    for iterations in [0, 1] {
+        match from_extreme_start(1e200, iterations) {
+            Err(error) => assert_eq!(error, TsneError::NumericalOverflow),
+            Ok(kl) => close("KL", kl, divergence_at_large_scale(), 1e-9),
+        }
+    }
 }

@@ -8,6 +8,8 @@ use super::graph::FuzzyGraph;
 ///
 /// Uses the cross-entropy objective from UMAP: attractive forces between
 /// connected vertices and repulsive forces from negative sampling.
+/// Starts from a uniform `[-10, 10]` random embedding; see
+/// [`optimize_layout_from`] to supply the starting embedding.
 #[allow(clippy::too_many_arguments)]
 pub fn optimize_layout(
     graph: &FuzzyGraph,
@@ -28,6 +30,38 @@ pub fn optimize_layout(
             embedding[[i, j]] = rng.random::<f64>() * 20.0 - 10.0;
         }
     }
+    optimize_layout_from(
+        embedding,
+        graph,
+        n_epochs,
+        a,
+        b,
+        initial_alpha,
+        negative_sample_rate,
+        &mut rng,
+    )
+}
+
+/// [`optimize_layout`] from a given starting `embedding` (`n_vertices` rows),
+/// drawing negative samples from `rng`.
+#[allow(clippy::too_many_arguments)]
+pub fn optimize_layout_from(
+    mut embedding: Array2<f64>,
+    graph: &FuzzyGraph,
+    n_epochs: usize,
+    a: f64,
+    b: f64,
+    initial_alpha: f64,
+    negative_sample_rate: usize,
+    rng: &mut ChaCha8Rng,
+) -> Array2<f64> {
+    let n = graph.n_vertices;
+    let n_components = embedding.ncols();
+    assert_eq!(
+        embedding.nrows(),
+        n,
+        "embedding rows must match graph vertices"
+    );
 
     if graph.edges.is_empty() || n_epochs == 0 {
         return embedding;

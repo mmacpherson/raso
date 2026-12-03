@@ -9,7 +9,7 @@ use raso::cluster::hdbscan::{
 use raso::projection::mds::Mds as RustMds;
 use raso::projection::pca::{Pca as RustPca, Ppca as RustPpca};
 use raso::projection::tsne::{DistanceMetric as TsneMetric, Tsne as RustTsne};
-use raso::projection::umap::{DistanceMetric as UmapMetric, Umap as RustUmap};
+use raso::projection::umap::{DistanceMetric as UmapMetric, Umap as RustUmap, UmapInit};
 
 fn parse_umap_metric(metric: &str) -> PyResult<UmapMetric> {
     match metric {
@@ -127,6 +127,14 @@ impl PyUmapModel {
         self.inner
             .embedding()
             .map(|e| e.to_owned().into_pyarray(py))
+    }
+
+    /// "spectral" or "random": the initialisation the last fit actually used.
+    fn init_used(&self) -> Option<&'static str> {
+        self.inner.init_used().map(|init| match init {
+            UmapInit::Random => "random",
+            _ => "spectral",
+        })
     }
 }
 
@@ -271,6 +279,18 @@ impl PyPpcaModel {
         Ok(recon.into_pyarray(py))
     }
 
+    fn observation_mean<'py>(
+        &self,
+        py: Python<'py>,
+        latent: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let owned = latent.as_array().to_owned();
+        let generated = py
+            .allow_threads(|| self.inner.observation_mean(owned.view()))
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(generated.into_pyarray(py))
+    }
+
     fn components<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
         self.inner
             .components()
@@ -356,7 +376,7 @@ fn _mds_fit_transform<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, metric="euclidean", random_state=None))]
+#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, early_exaggeration_iter=250, metric="euclidean", random_state=None, init=None))]
 #[allow(clippy::too_many_arguments)]
 fn _tsne_fit_transform<'py>(
     py: Python<'py>,
@@ -366,8 +386,10 @@ fn _tsne_fit_transform<'py>(
     learning_rate: f64,
     n_iter: usize,
     early_exaggeration: f64,
+    early_exaggeration_iter: usize,
     metric: &str,
     random_state: Option<u64>,
+    init: Option<PyReadonlyArray2<'py, f64>>,
 ) -> PyResult<(Bound<'py, PyArray2<f64>>, f64)> {
     let metric = parse_tsne_metric(metric)?;
     let mut model = RustTsne::new()
@@ -376,9 +398,13 @@ fn _tsne_fit_transform<'py>(
         .learning_rate(learning_rate)
         .n_iter(n_iter)
         .early_exaggeration(early_exaggeration)
+        .early_exaggeration_iter(early_exaggeration_iter)
         .metric(metric);
     if let Some(seed) = random_state {
         model = model.random_state(seed);
+    }
+    if let Some(init) = init {
+        model = model.initial_embedding(init.as_array().to_owned());
     }
     let owned = data.as_array().to_owned();
     let (embedding, kl) = py

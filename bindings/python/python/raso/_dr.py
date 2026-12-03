@@ -108,7 +108,9 @@ class KernelPCA(_Estimator):
 class SpectralEmbedding(_Estimator):
     """Laplacian Eigenmaps of a symmetrized kNN connectivity graph.
 
-    n_neighbors counts nonself neighbors. Disconnected graphs raise ValueError;
+    n_neighbors counts nonself neighbors: scikit-learn's SpectralEmbedding
+    counts the point itself, so its value is raso's plus one. Disconnected
+    graphs raise ValueError;
     increase n_neighbors or embed connected components separately. No out-of-sample
     transform is defined, matching sklearn's SpectralEmbedding interface.
     """
@@ -126,6 +128,9 @@ class SpectralEmbedding(_Estimator):
 
 class Isomap(_Estimator):
     """Exact kNN geodesic distances followed by classical MDS.
+
+    n_neighbors excludes the point itself, with the same meaning as
+    scikit-learn's Isomap (the same value gives the same graph).
 
     Disconnected graphs raise ValueError rather than adding artificial bridges.
     Dense all-pairs shortest paths and eigendecomposition require O(n²) memory.
@@ -150,13 +155,32 @@ class Isomap(_Estimator):
 
 
 class PaCMAP(_Estimator):
-    """Pairwise Controlled Manifold Approximation with seeded random initialization.
+    """Pairwise Controlled Manifold Approximation, preprocessed as pacmap 0.9.1.
 
     Uses exact locally scaled neighbors, mid-near and further pairs, and the
     original three-phase loss with Adam. n_iter is split in a 100:100:250 ratio
-    (at least one iteration per phase). Small datasets clamp available pairs.
+    (at least one iteration per phase). Small datasets rebalance pair counts as
+    pacmap does.
+
+    apply_pca : bool, default=True
+        With more than 100 features, centre the columns and reduce them to 100
+        dimensions by an exact truncated SVD before sampling pairs (pacmap's
+        ``apply_pca``; pacmap uses a randomized float32 SVD). No effect with
+        100 features or fewer.
+    init : {"pca", "random"}, default="pca"
+        "pca" starts from 0.01 times the first principal-component scores of
+        the preprocessed data (the SVD scores when reduced), as pacmap's
+        default; it falls back to "random" when there are fewer dimensions or
+        samples than n_components. "random" draws N(0, 1e-4^2) coordinates
+        from the seeded stream.
+
+    Changed after raso 0.3.0: the defaults were previously no reduction and a
+    random start; ``apply_pca=False, init="random"`` restores those choices.
+    Results still differ from 0.3.0 where the new pair counts apply: they
+    follow pacmap 0.9.1 (half-to-even rounding of ``n_neighbors * ratio`` and
+    rebalancing for small n; with the defaults, every n from 3 to 34).
     """
-    def __init__(self, *, n_components=2, n_neighbors=10, n_iter=450, learning_rate=1.0, mn_ratio=0.5, fp_ratio=2.0, random_state=0):
+    def __init__(self, *, n_components=2, n_neighbors=10, n_iter=450, learning_rate=1.0, mn_ratio=0.5, fp_ratio=2.0, random_state=0, apply_pca=True, init="pca"):
         self.n_components = n_components
         self.n_neighbors = n_neighbors
         self.n_iter = n_iter
@@ -164,6 +188,8 @@ class PaCMAP(_Estimator):
         self.mn_ratio = mn_ratio
         self.fp_ratio = fp_ratio
         self.random_state = random_state
+        self.apply_pca = apply_pca
+        self.init = init
 
     def fit_transform(self, X, y=None):
         arr = self._input(X)

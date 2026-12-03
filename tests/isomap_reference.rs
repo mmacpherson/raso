@@ -4,8 +4,9 @@
 
 mod reference_support;
 
-use ndarray::{Array2, s};
+use ndarray::Array2;
 use raso::projection::Isomap;
+use raso::projection::manifold::ManifoldError;
 use reference_support::*;
 
 fn fitted(x: &Array2<f64>, neighbors: usize, k: usize) -> (Isomap, Array2<f64>) {
@@ -113,25 +114,26 @@ fn sklearn_grid_distances_are_preserved() {
     }
 }
 
-/// `test_transform`, on upstream's S-curve and noisy copy. Two neighbours leave
-/// the graph disconnected.
+/// From `test_transform`: upstream's two-neighbour S-curve graph is disconnected.
+/// scikit-learn warns, joins the components and re-embeds the noisy copy with the
+/// RMS error recorded in the fixture; raso intentionally rejects the graph. There
+/// is no conversion short of using more neighbours.
 #[test]
-#[ignore = "divergence: raso rejects a disconnected neighbour graph; scikit-learn warns and joins components"]
-fn sklearn_noisy_points_re_embed_nearby() {
+fn disconnected_s_curve_graph_is_rejected() {
     let input = load(include_str!("fixtures/isomap/sklearn_s_curve_input.json"));
-    let (model, scores) = fitted(&matrix(&input["data"]), 2, 10);
-    let again = model
-        .transform(matrix(&input["noisy"]).view())
-        .expect("transform");
-    let rms = (&scores - &again).mapv(|v| v * v).mean().unwrap().sqrt();
-    assert!(rms < 2.0 * 0.01, "rms {rms}");
+    assert!(real(&input, "sklearn_rms") < 2.0 * 0.01);
+    let mut model = Isomap::new().n_neighbors(2).n_components(10);
+    let outcome = model.fit(matrix(&input["data"]).view()).map(|_| ());
+    assert_eq!(outcome, Err(ManifoldError::DisconnectedGraph));
 }
 
-/// `test_multiple_connected_components`.
+/// From `test_multiple_connected_components`, where scikit-learn warns and
+/// returns the embedding kept in the fixture. raso intentionally returns an error.
 #[test]
-#[ignore = "divergence: raso rejects a disconnected neighbour graph; scikit-learn warns and joins components"]
-fn sklearn_disconnected_graph_is_completed() {
-    let x = ndarray::array![[0.0], [1.0], [2.0], [5.0], [6.0], [7.0]];
-    let mut model = Isomap::new().n_neighbors(2);
-    assert!(model.fit(x.slice(s![.., ..])).is_ok());
+fn disconnected_graph_is_rejected() {
+    let input = load(include_str!("fixtures/isomap/sklearn_disconnected.json"));
+    assert_eq!(matrix(&input["sklearn_embedding"]).nrows(), 6);
+    let mut model = Isomap::new().n_neighbors(count(&input, "n_neighbors"));
+    let outcome = model.fit(matrix(&input["data"]).view()).map(|_| ());
+    assert_eq!(outcome, Err(ManifoldError::DisconnectedGraph));
 }

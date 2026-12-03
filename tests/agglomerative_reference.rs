@@ -3,11 +3,14 @@
 //! scikit-learn and fastcluster. See docs/tests-density-hierarchy.md and
 //! THIRD_PARTY_NOTICES.
 
+mod reference_support;
+
 use ndarray::{Array1, Array2, array};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal};
 use raso::cluster::{Agglomerative, DistanceMetric, Linkage};
+use reference_support::{matrix, numbers};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -39,19 +42,6 @@ fn metric(name: &str) -> DistanceMetric {
         "cosine" => DistanceMetric::Cosine,
         other => panic!("unknown metric {other}"),
     }
-}
-
-fn numbers(v: &Value) -> Vec<f64> {
-    v.as_array()
-        .expect("array")
-        .iter()
-        .map(|x| x.as_f64().expect("number"))
-        .collect()
-}
-
-fn matrix(v: &Value) -> Array2<f64> {
-    let rows: Vec<Vec<f64>> = v.as_array().expect("rows").iter().map(numbers).collect();
-    Array2::from_shape_fn((rows.len(), rows[0].len()), |(i, j)| rows[i][j])
 }
 
 #[derive(Debug)]
@@ -218,30 +208,11 @@ fn golden_duplicates() {
     assert_none(fixture!("duplicates", false));
 }
 
-/// Where raso's tie-breaking leaves the five references, which all agree with
-/// each other on the integer grid. Single linkage heights still match; its tree
-/// and cuts differ among equal-height merges. Manhattan complete and average
-/// linkage reach different heights.
-fn tie_divergence(line: &str) -> bool {
-    let single_shape = (line.starts_with("euclidean/single")
-        || line.starts_with("manhattan/single"))
-        && !line.ends_with("heights");
-    single_shape || line.starts_with("manhattan/complete") || line.starts_with("manhattan/average")
-}
-
+/// An integer grid, where equal merge heights abound; raso breaks ties as SciPy
+/// does.
 #[test]
 fn golden_tied_grid() {
-    let mut failures = fixture!("tied_grid", false);
-    failures.retain(|line| !tie_divergence(line));
-    assert_none(failures);
-}
-
-#[test]
-#[ignore = "divergence: raso breaks distance ties differently from sklearn, SciPy, fastcluster and R"]
-fn golden_tied_grid_tie_breaking() {
-    let mut failures = fixture!("tied_grid", false);
-    failures.retain(|line| tie_divergence(line));
-    assert_none(failures);
+    assert_none(fixture!("tied_grid", false));
 }
 
 // ---------------------------------------------------------------- ported cases
@@ -425,15 +396,16 @@ fn sklearn_single_linkage_separates_moons_and_circles() {
     }
 }
 
-/// Ported from `test_zero_cosine_linkage_tree` (scikit-learn, same file).
+/// From `test_zero_cosine_linkage_tree` (scikit-learn, same file), where a zero
+/// vector under cosine distance raises. raso intentionally defines it: 0 between
+/// two zero vectors, 1 between a zero and a non-zero vector. scikit-learn has no
+/// equivalent; remove zero rows to compare.
 #[test]
-#[ignore = "divergence: raso accepts zero vectors under cosine distance; scikit-learn rejects them"]
-fn sklearn_zero_vector_with_cosine_distance_is_rejected() {
-    let x = array![[0.0, 1.0], [0.0, 0.0]];
-    let mut model = Agglomerative::new()
-        .linkage(Linkage::Average)
-        .metric(DistanceMetric::Cosine);
-    assert!(model.fit(x.view()).is_err());
+fn zero_vectors_have_defined_cosine_distance() {
+    let x = array![[0.0, 1.0], [0.0, 0.0], [0.0, 0.0]];
+    let tree = Tree::of(&fitted(&x, Linkage::Average, DistanceMetric::Cosine, 1));
+    assert_eq!(tree.children, [[1, 2], [0, 3]]);
+    assert_eq!(tree.distances, [0.0, 1.0]);
 }
 
 /// Replay a merge tree, checking that every step joins a pair at the current

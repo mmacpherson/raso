@@ -375,7 +375,7 @@ fn connected_graph_shortest_path_overflow_is_a_numerical_error() {
     let graph = KnnGraph::from_data(x.view(), 2).unwrap();
     assert!(matches!(
         graph.shortest_paths(),
-        Err(ManifoldError::NumericalRange)
+        Err(ManifoldError::NumericalOverflow)
     ));
 }
 
@@ -400,4 +400,43 @@ fn isomap_transform_does_not_reuse_rounded_subnormal_eigenvalues() {
         assert!((a / 1e-162 - b / 1e-162).abs() < 1e-10);
     }
     assert!((distances(&z)[[0, 3]] / 1e-162 - 6.).abs() < 1e-10);
+}
+
+#[test]
+fn spectral_affinity_symmetrised_within_relative_tolerance() {
+    use raso::projection::SpectralEmbedding;
+    let base = ndarray::array![
+        [0.0, 1.0, 0.5, 0.2],
+        [1.0, 0.0, 0.7, 0.1],
+        [0.5, 0.7, 0.0, 0.9],
+        [0.2, 0.1, 0.9, 0.0]
+    ];
+    for scale in [1e-200, 1.0, 1e200] {
+        let symmetric = &base * scale;
+        let mut rounding = symmetric.clone();
+        rounding[[0, 1]] *= 1.0 + 1e-12;
+        let mut exact = SpectralEmbedding::new().n_components(1);
+        let mut nudged = SpectralEmbedding::new().n_components(1);
+        exact.fit_transform_affinity(symmetric.view()).unwrap();
+        nudged.fit_transform_affinity(rounding.view()).unwrap();
+        let stored = nudged.affinity().unwrap();
+        assert_eq!(
+            stored[[0, 1]],
+            stored[[1, 0]],
+            "stored affinity is symmetrised"
+        );
+        let (e, f) = (exact.embedding().unwrap(), nudged.embedding().unwrap());
+        let norm = e.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for (x, y) in e.iter().zip(f.iter()) {
+            assert!((x.abs() - y.abs()).abs() <= 1e-9 * norm);
+        }
+        let mut material = symmetric.clone();
+        material[[0, 1]] *= 1.0 + 1e-6;
+        assert!(matches!(
+            SpectralEmbedding::new()
+                .n_components(1)
+                .fit_transform_affinity(material.view()),
+            Err(raso::projection::manifold::ManifoldError::InvalidAffinity)
+        ));
+    }
 }

@@ -50,4 +50,14 @@ mixture log likelihood. Zero responsibility rows must not corrupt moments.
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/gmm/` come from scikit-learn (`tol=1e-14`, 10 restarts) and mclust 6.1.4 (GPL, only run) for single-component, separated, overlapping and (scikit-learn only) regularised data over all four covariance types. Means, weights, covariances and responsibilities use 1e-6 (EM stopping bound); log likelihood, AIC and BIC use 1e-9. mclust's BIC is negated and it reports no AIC. No divergence or disagreement.
 
-raso has no initial weights, means or precisions setters, so upstream cases that start EM from given parameters are not reproduced; the ported prediction cases let raso initialise itself. Not ported: warm start, sampling, sufficient-statistic internals.
+`trace_*.json` start EM from given weights, means and precisions without regularisation: parameters after 1 and 5 iterations against scikit-learn and mclust `me`, and scikit-learn's states at several `tol` against raso's after as many iterations, at 1e-10 relative (the references agree to about 1e-13). scikit-learn's predict case runs on its own `RandomData` from the true parameters. Not ported: warm start, sampling, `fit_predict`, sufficient-statistic internals.
+
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Parameters, likelihood, information criteria; ported cases | matches reference |  |
+| EM traces from fixed initial parameters | matches reference |  |
+| Iteration ordering and convergence test | matches reference on well-conditioned fits | From matching initial parameters, `n_iter`, flag and parameters agree numerically at several `tol` and under the iteration cap |
+| `lower_bound` | intended difference from scikit-learn | That of the returned parameters; scikit-learn reports the bound from the E step before the final M step. The two need not be within `tol` |
+| Empty component | intended difference | raso re-anchors it on an observation |
+| Component collapsing onto one point with `reg_covar=0` | intended difference | raso errors; scikit-learn can complete. Use a positive `reg_covar` |
+| Choice among restarts | intended difference | raso ranks by the likelihood of the returned parameters (not asserted by a reference test) |

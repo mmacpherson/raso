@@ -177,3 +177,182 @@ fn clustering_jl_one_cluster_and_one_per_point() {
         assert_eq!(each.cluster_centers().unwrap().row(l as usize), x.row(i));
     }
 }
+
+// ------------------------------------------------- traces from fixed starts
+
+/// Lloyd's algorithm from given centres, stopped after 1, 2 and 3 iterations
+/// and run to convergence: scikit-learn (`.json`), Clustering.jl `kmeans!`
+/// (`.jl.json`) and R `kmeans(algorithm = "Lloyd")` (`.r.json`, only run).
+/// R reports the assignment its centres were computed from, the others (and
+/// raso) the assignment to the returned centres, so R's labels and inertia are
+/// compared only at convergence.
+fn trace(input: &str, julia: &str, r: &str) {
+    let (input, julia, r) = (load(input), load(julia), load(r));
+    let (x, start) = (matrix(&input["data"]), matrix(&input["init"]));
+    let scale = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let runs = input["runs"].as_array().expect("runs");
+    for (i, run) in runs.iter().enumerate() {
+        let max_iter = count(run, "max_iter");
+        let mut model = KMeans::new()
+            .n_clusters(start.nrows())
+            .init_centers(start.clone())
+            .tol(0.0)
+            .max_iter(max_iter);
+        let labels = wide(model.fit_predict(x.view()).expect("fit"));
+        let last = i + 1 == runs.len();
+        for (name, reference) in [
+            ("sklearn", run),
+            ("Clustering.jl", &julia["runs"][i]),
+            ("R", &r["runs"][i]),
+        ] {
+            let label = format!("{name}, max_iter {max_iter}");
+            assert_eq!(count(reference, "max_iter"), max_iter);
+            for (&a, &e) in model
+                .cluster_centers()
+                .unwrap()
+                .iter()
+                .zip(&matrix(&reference["centers"]))
+            {
+                close(&label, a, e, TOL * scale);
+            }
+            if name != "R" || last {
+                assert_eq!(labels, integers(&reference["labels"]), "{label}");
+                let inertia = real(reference, "inertia");
+                close(&label, model.inertia().unwrap(), inertia, TOL * inertia);
+            }
+        }
+        assert_eq!(
+            model.n_iter(),
+            Some(count(run, "n_iter")),
+            "max_iter {max_iter}"
+        );
+    }
+}
+
+macro_rules! trace {
+    ($name:ident, $file:literal) => {
+        #[test]
+        fn $name() {
+            trace(
+                include_str!(concat!("fixtures/kmeans/trace_", $file, ".json")),
+                include_str!(concat!("fixtures/kmeans/trace_", $file, ".jl.json")),
+                include_str!(concat!("fixtures/kmeans/trace_", $file, ".r.json")),
+            );
+        }
+    };
+}
+
+trace!(trace_overlapping, "overlapping");
+trace!(trace_five_dimensional, "five_dimensional");
+trace!(trace_separated_with_two_starts_in_one_group, "separated");
+
+// ------------------------------------- ported cases that start from centres
+// https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/cluster/tests/test_k_means.py
+// (BSD-3-Clause), Lloyd only.
+
+fn from_centers(x: &Array2<f64>, start: Array2<f64>) -> KMeans {
+    let mut model = KMeans::new().n_clusters(start.nrows()).init_centers(start);
+    model.fit(x.view()).expect("fit");
+    model
+}
+
+fn all_close(label: &str, actual: &Array2<f64>, expected: &Array2<f64>) {
+    assert_eq!(actual.dim(), expected.dim(), "{label}");
+    for (&a, &e) in actual.iter().zip(expected) {
+        close(label, a, e, 1e-7 * e.abs().max(1e-12));
+    }
+}
+
+/// `test_kmeans_results`. Upstream's sample weights `[3, 1, 1, 3]` are written
+/// here as repeated rows.
+#[test]
+fn sklearn_results_computed_by_hand() {
+    let rows = array![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [1.0, 1.0]];
+    let x = rows.select(ndarray::Axis(0), &[0, 0, 0, 1, 2, 3, 3, 3]);
+    let model = from_centers(&x, array![[0.0, 0.0], [1.0, 1.0]]);
+    assert_eq!(
+        wide(model.labels().unwrap().to_vec()),
+        [0, 0, 0, 0, 1, 1, 1, 1]
+    );
+    close("inertia", model.inertia().unwrap(), 0.375, 1e-7 * 0.375);
+    all_close(
+        "centers",
+        model.cluster_centers().unwrap(),
+        &array![[0.125, 0.0], [0.875, 1.0]],
+    );
+    assert_eq!(model.n_iter(), Some(2));
+}
+
+/// `test_kmeans_relocated_clusters`: either way of breaking the tie is accepted.
+#[test]
+fn sklearn_empty_clusters_are_relocated() {
+    let x = array![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [1.0, 1.0]];
+    let model = from_centers(&x, array![[0.5, 0.5], [3.0, 3.0]]);
+    close("inertia", model.inertia().unwrap(), 0.25, 1e-7 * 0.25);
+    assert_eq!(model.n_iter(), Some(3));
+    let labels = wide(model.labels().unwrap().to_vec());
+    let centers = model.cluster_centers().unwrap();
+    if labels == [0, 0, 1, 1] {
+        all_close("centers", centers, &array![[0.25, 0.0], [0.75, 1.0]]);
+    } else {
+        assert_eq!(labels, [1, 1, 0, 0]);
+        all_close("centers", centers, &array![[0.75, 1.0], [0.25, 0.0]]);
+    }
+}
+
+/// `test_kmeans_empty_cluster_relocated`, upstream's weights `[1.9, 0.1]` as
+/// nineteen rows and one.
+#[test]
+fn sklearn_heavy_point_keeps_both_clusters() {
+    let x = Array2::from_shape_fn((20, 1), |(i, _)| if i < 19 { -1.0 } else { 1.0 });
+    let model = from_centers(&x, array![[-1.0], [10.0]]);
+    assert_eq!(partition(&wide(model.labels().unwrap().to_vec())).len(), 2);
+    all_close(
+        "centers",
+        model.cluster_centers().unwrap(),
+        &array![[-1.0], [1.0]],
+    );
+}
+
+/// `test_k_means_1_iteration`: assign, average, assign again.
+#[test]
+fn sklearn_one_iteration_is_assign_average_assign() {
+    let x = normal(100, 5, 33);
+    let start = x.slice(ndarray::s![..5, ..]).to_owned();
+    let nearest = |centers: &Array2<f64>| -> Vec<i64> {
+        x.rows()
+            .into_iter()
+            .map(|row| {
+                (0..5)
+                    .min_by(|&a, &b| {
+                        let d = |c: usize| (&row - &centers.row(c)).mapv(|v| v * v).sum();
+                        d(a).total_cmp(&d(b))
+                    })
+                    .unwrap() as i64
+            })
+            .collect()
+    };
+    let first = nearest(&start);
+    let mut centers = Array2::zeros((5, 5));
+    for c in 0..5 {
+        let members: Vec<usize> = (0..100).filter(|&i| first[i] == c as i64).collect();
+        let mean = x
+            .select(ndarray::Axis(0), &members)
+            .mean_axis(ndarray::Axis(0));
+        centers
+            .row_mut(c)
+            .assign(&mean.expect("every start is a row"));
+    }
+    let mut model = KMeans::new().n_clusters(5).init_centers(start).max_iter(1);
+    model.fit(x.view()).expect("fit");
+    all_close("centers", model.cluster_centers().unwrap(), &centers);
+    assert_eq!(wide(model.labels().unwrap().to_vec()), nearest(&centers));
+}
+
+/// `test_relocating_with_duplicates` (upstream also expects a warning).
+#[test]
+fn sklearn_relocating_with_duplicates_stops_after_one_iteration() {
+    let x = array![[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]];
+    let model = from_centers(&x, x.clone());
+    assert_eq!(model.n_iter(), Some(1));
+}

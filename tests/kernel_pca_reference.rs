@@ -45,16 +45,21 @@ fn golden(input: &str, reference: &str, tol: f64) {
         &expected,
         tol,
     );
+    // Training and held-out rows together: each component has one sign for both,
+    // and one scale.
+    let both = |a: &Array2<f64>, b: &Array2<f64>| {
+        ndarray::concatenate(ndarray::Axis(0), &[a.view(), b.view()]).expect("same columns")
+    };
     columns_up_to_sign(
-        "train score",
-        &train,
-        &matrix(&reference["train_scores"]),
+        "score",
+        &both(&train, &test),
+        &both(
+            &matrix(&reference["train_scores"]),
+            &matrix(&reference["test_scores"]),
+        ),
         tol,
         None,
     );
-    // Held-out scores are scaled like the training scores of the same component.
-    let test_expected = matrix(&reference["test_scores"]);
-    columns_up_to_sign("test score", &test, &test_expected, tol, None);
 }
 
 macro_rules! golden {

@@ -30,3 +30,7 @@ Fixtures in `tests/fixtures/pca/` cover tall, wide, rank-deficient, anisotropic,
 Mean, variances, ratios, components (up to sign) and training and held-out scores are compared at 1e-9 relative, after first checking the two references against each other. Component signs are additionally compared with scikit-learn. Looser bounds: scores of the 1e8-offset case use 1e-7, because centering at that magnitude carries about 1.5e-8 of mean rounding; variances below 1e-20 of the largest are only required to be below 1e-12 of it. No divergence or disagreement between references was found.
 
 Not ported: sparse input, whitening, `mle` and fractional `n_components`, likelihood scoring, solver selection, array-API and dtype cases.
+
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Everything compared | matches reference | Component signs follow scikit-learn |

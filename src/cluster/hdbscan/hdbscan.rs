@@ -15,11 +15,55 @@ pub struct HdbscanResult {
     pub labels: Vec<i32>,
     /// Membership strength per sample. 0.0 for noise.
     pub probabilities: Vec<f64>,
-    /// Stability score per cluster (indexed by cluster label).
+    /// Stability score per cluster (indexed by cluster label), normalised
+    /// as in hdbscan 0.8.44: `stability / (cluster size * max lambda)`.
+    ///
+    /// For a cluster promoted by `cluster_selection_epsilon`, raso reports
+    /// that cluster's own stability. Under EOM, hdbscan 0.8.44 instead
+    /// reports the propagated sum of its children's stabilities, so the two
+    /// differ for such clusters; labels and probabilities are unaffected.
     pub cluster_persistence: Vec<f64>,
 }
 
 /// HDBSCAN clusterer. Builder pattern — set parameters, then call `fit`.
+///
+/// # Ties
+///
+/// When mutual-reachability distances are exactly tied, the minimum
+/// spanning tree takes edges in raso's deterministic Prim insertion order,
+/// which can differ from the Python `hdbscan` package's order and so give
+/// different clusters on tied data.
+///
+/// Both raso and `hdbscan` 0.8.44 also depart from the HDBSCAN* definition
+/// on tied levels: the definition removes all equal-weight edges at a level
+/// together, whereas both remove them one at a time. Results on data with
+/// exactly tied distances therefore depend on input row order, and both
+/// can place in a cluster a few points that the definition would leave as
+/// noise (never the reverse). raso keeps this behaviour deliberately.
+///
+/// # Differences from hdbscan
+///
+/// Measured against `hdbscan` 0.8.44 on identical condensed trees; each is
+/// kept deliberately.
+///
+/// - **Tie order.** Exactly tied distances are resolved in raso's Prim
+///   insertion order (see Ties above).
+/// - **EOM near-ties.** An exact stability tie keeps the parent, as in both.
+///   Stabilities are summed in `f64`; `hdbscan` sums in `float32`, so a near
+///   tie that rounding makes exact there (children ahead by about `1e-9`
+///   relative) keeps the parent in `hdbscan` and selects the children here.
+/// - **Leaf selection with `allow_single_cluster` and no child clusters.**
+///   raso returns the single root cluster; `hdbscan` labels every point noise.
+/// - **Fewer points than `min_cluster_size`** (EOM, `allow_single_cluster`):
+///   raso labels every point noise; `hdbscan` returns one cluster.
+/// - **`cluster_selection_epsilon` exactly equal to a birth distance.** raso
+///   stops merging at a cluster born exactly at epsilon; `hdbscan` merges past
+///   it into its parent.
+/// - **Persistence.** `cluster_persistence` is clamped to `[0, 1]` and is 0.0
+///   for a cluster left with no points; `hdbscan` can report values above 1
+///   and reports 1.0 for an empty cluster. For a cluster promoted by
+///   `cluster_selection_epsilon` it is the cluster's own stability, where
+///   `hdbscan` under EOM reports its children's propagated stability.
 #[derive(Debug, Clone)]
 pub struct Hdbscan {
     min_cluster_size: usize,
@@ -53,11 +97,25 @@ impl Hdbscan {
         self
     }
 
+    /// Core distance is the distance to the `min_samples`-th nearest
+    /// neighbour **excluding the point itself** (default: `min_cluster_size`),
+    /// as in the Python `hdbscan` package. scikit-learn's `HDBSCAN` counts the
+    /// point itself, so its `min_samples` equals raso's plus one.
+    ///
+    /// An explicit value must be less than `n_samples` (at most
+    /// `n_samples - 1` other points exist); [`fit`](Self::fit) returns
+    /// [`HdbscanError::MinSamplesTooLarge`] otherwise, where `hdbscan` would
+    /// clamp it. When `min_samples` is not set, the default
+    /// `min_cluster_size` is clamped to `n_samples - 1`, so data with fewer
+    /// points than `min_cluster_size` still fits (as all noise).
     pub fn min_samples(mut self, n: usize) -> Self {
         self.min_samples = Some(n);
         self
     }
 
+    /// Distance metric (default Euclidean). Under cosine distance a zero
+    /// vector is at distance 1 from any nonzero vector and 0 from another
+    /// zero vector; see [`DistanceMetric`].
     pub fn metric(mut self, m: DistanceMetric) -> Self {
         self.metric = m;
         self
@@ -95,11 +153,17 @@ impl Hdbscan {
         if ms < 1 {
             return Err(HdbscanError::InvalidMinSamples(ms));
         }
+        if let Some(explicit) = self.min_samples.filter(|&m| m >= n) {
+            return Err(HdbscanError::MinSamplesTooLarge {
+                min_samples: explicit,
+                n_samples: n,
+            });
+        }
         if !self.cluster_selection_epsilon.is_finite() || self.cluster_selection_epsilon < 0.0 {
             return Err(HdbscanError::InvalidEpsilon(self.cluster_selection_epsilon));
         }
         if !data.iter().all(|v| v.is_finite()) {
-            return Err(HdbscanError::DegenerateDistances);
+            return Err(HdbscanError::NonFiniteInput);
         }
 
         // Fewer points than min_cluster_size cannot form any valid cluster.
