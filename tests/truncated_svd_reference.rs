@@ -166,8 +166,31 @@ fn sklearn_inverse_transform_is_close_with_many_components() {
     let mut model = TruncatedSvd::new().n_components(52);
     let scores = model.fit_transform(x.view()).unwrap();
     let rebuilt = model.inverse_transform(scores.view()).unwrap();
+    // Upstream's bound. It is loose by design, not because of the solver: three
+    // of the 55 components are dropped, so the error is not zero.
     for (&a, &e) in rebuilt.iter().zip(&x) {
         close("reconstruction", a, e, 2e-1 + 1e-1 * e.abs());
+    }
+    // Added: the exact identities behind it. The residual energy is that of the
+    // dropped singular values, and with all 55 components nothing is lost.
+    let mut full = TruncatedSvd::new().n_components(55);
+    let all_scores = full.fit_transform(x.view()).unwrap();
+    let dropped: f64 = full
+        .singular_values()
+        .unwrap()
+        .iter()
+        .skip(52)
+        .map(|s| s * s)
+        .sum();
+    let residual: f64 = (&rebuilt - &x).iter().map(|v| v * v).sum();
+    close("residual energy", residual, dropped, 1e-11 * dropped);
+    for (&a, &e) in full
+        .inverse_transform(all_scores.view())
+        .unwrap()
+        .iter()
+        .zip(&x)
+    {
+        close("full reconstruction", a, e, 1e-12);
     }
 }
 
@@ -190,7 +213,9 @@ fn sklearn_ten_and_twenty_components_agree() {
     let x = tfidf_like();
     let ten = fitted(&x, 10).explained_variance_ratio().unwrap().clone();
     let twenty = fitted(&x, 20).explained_variance_ratio().unwrap().clone();
-    relative("leading", &ten.to_vec(), &twenty.to_vec()[..10], 5e-3);
+    // Upstream allows for its randomized solver; an exact one gives the same
+    // leading ratios whatever k is.
+    relative("leading", &ten.to_vec(), &twenty.to_vec()[..10], 1e-12);
     assert!(twenty.sum() > ten.sum());
 }
 
@@ -201,13 +226,20 @@ fn sklearn_singular_values_are_score_norms() {
     let scores = model.fit_transform(x.view()).unwrap();
     let values = model.singular_values().unwrap();
     let frobenius: f64 = scores.iter().map(|v| v * v).sum();
-    close("frobenius", values.dot(values), frobenius, 1e-2 * frobenius);
+    // Exact identities for an exact solver, so far tighter than upstream's
+    // tolerances for its randomized one.
+    close(
+        "frobenius",
+        values.dot(values),
+        frobenius,
+        1e-12 * frobenius,
+    );
     let norms: Vec<f64> = scores
         .columns()
         .into_iter()
         .map(|c| c.dot(&c).sqrt())
         .collect();
-    relative("norms", &values.to_vec(), &norms, 1e-2);
+    relative("norms", &values.to_vec(), &norms, 1e-12);
 }
 
 /// From `test_singular_values_expected`, where upstream asks 1e-14 relative.
