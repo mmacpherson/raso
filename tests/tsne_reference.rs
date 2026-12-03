@@ -24,9 +24,11 @@ const CONVERGED_TOL: f64 = 1e-7;
 /// Against openTSNE, which stops as raso does. Measured worst: 1.6e-8 of the
 /// largest probability, 6.7e-8 entrywise.
 const OPENTSNE_TOL: f64 = 1e-6;
-/// Against scikit-learn, whose 1e-5 stop accounts for the whole difference (it
-/// is as far from the converged solution as from raso). Measured worst: 1.1e-5
-/// of the largest probability, 1.1e-3 entrywise.
+/// Against scikit-learn. These bounds describe scikit-learn, not raso's
+/// accuracy: the whole difference is its own distance from the converged
+/// solution under its 1e-5 stop (measured worst 1.1e-3 entrywise, 1.1e-5 of the
+/// largest probability), while raso is held to [`CONVERGED_TOL`] against that
+/// solution on every run.
 const SKLEARN_LARGEST_TOL: f64 = 2e-5;
 const SKLEARN_ENTRY_TOL: f64 = 2e-3;
 
