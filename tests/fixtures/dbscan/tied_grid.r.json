@@ -1,0 +1,6 @@
+{
+ "generator": "tests/fixtures/generate/dbscan.R",
+ "packages": {"R":"4.6.2","dbscan":"1.3.0"},
+ "generated": "2026-12-02",
+ "runs": [{"metric":"euclidean","eps":1,"min_samples":3,"labels":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,-1,-1],"core":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]},{"metric":"euclidean","eps":1,"min_samples":4,"labels":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,-1,-1],"core":[1,2,4,5,6,7,8,9,10,11,13,14]},{"metric":"euclidean","eps":1,"min_samples":5,"labels":[-1,0,0,-1,0,0,0,0,0,0,0,0,-1,0,0,-1,-1,-1,-1],"core":[5,6,9,10]},{"metric":"euclidean","eps":1,"min_samples":6,"labels":[-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1],"core":[]},{"metric":"manhattan","eps":2,"min_samples":6,"labels":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,-1,-1],"core":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]}]
+}

@@ -18,3 +18,15 @@ Out-of-sample Isomap tests use the scikit-learn transform contract and an analyt
 After the initial red checkpoint, an additional nontrivial differential fixture was generated using scikit-learn 1.9.1 on `[[0,0],[1,.1],[2,.5],[2.1,1.5],[1.8,2.8],[.3,3]]`: selected spectral/Isomap Gram entries and held-out Isomap cross-Gram entries avoid sign ambiguities. scikit-learn's spectral `n_neighbors=3` includes self; this crate's `n_neighbors=2` excludes self and yields the same off-diagonal affinity. Isomap uses k=2 in both implementations. Extreme-scale regressions preserve spectral graph topology at 1e±155; Isomap explicitly errors when physical MDS eigenvalues overflow rather than reporting nonfinite diagnostics.
 
 Cross-review then exposed two fitted-state issues. New regressions failed before fixes: changing builder dimensions/neighbors after fit could mis-size or invalidate transform; physical subnormal eigenvalues at input scale 1e-162 rounded enough to distort transform(training). Isomap now stores fitted neighbor count and retains normalized MDS eigenvalues/embedding for projection, scaling only output and public diagnostics. Builder changes apply to the next fit, and tiny public eigenvalue diagnostics may underflow without corrupting coordinates.
+
+## Isomap reference suite (`tests/isomap_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/isomap/` come from scikit-learn (`dense`, Floyd–Warshall) and ManifoldLearning.jl 0.9.0: swiss roll, S-curve, Gaussian and complete-graph inputs. Geodesic matrices and eigenvalues are compared at 1e-9 relative, training and held-out scores up to sign at 1e-9 (ManifoldLearning: eigenvalues and training scores only). No divergence or disagreement on connected graphs.
+
+Ignored divergences: raso rejects disconnected neighbour graphs, which scikit-learn joins with a warning (two ported cases). Not ported: radius neighbours, precomputed and sparse input, other metrics, `reconstruction_error`.
+
+## Spectral embedding reference suite (`tests/spectral_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/spectral/` embed one shared affinity matrix with scikit-learn `spectral_embedding`, SciPy `eigh` (eigenvalues) and ManifoldLearning.jl's symmetric normalised Laplacian, its eigenvectors divided by the square root of the degrees. Eigenvalues use 1e-9 absolute (they lie in [0, 2]), embeddings up to sign 1e-9.
+
+Conventions: raso's nearest-neighbour affinity excludes the point itself; it equals scikit-learn's with `n_neighbors + 1` exactly and differs at the same `k` (ignored). raso also rejects an affinity that is asymmetric only at rounding level, as scikit-learn's own `rbf_kernel` output is (ignored); the golden weighted fixture is symmetrised.

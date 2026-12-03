@@ -35,3 +35,9 @@ avoid demanding a unique truncated subspace when an eigenvalue is repeated.
 Distance scales from `1e-10` through `1e10` are also checked against the rectangle:
 convergence/eigenvalue cutoffs must be relative to the Gram scale, not an absolute
 threshold that silently discards tiny geometries.
+
+## Classical MDS reference suite (`tests/mds_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause) and MultivariateStats.jl 0.10.5 (MIT); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/mds/` come from scikit-learn `ClassicalMDS` (`.json`), R `cmdscale` (`.r.json`, only run) and MultivariateStats.jl (`.jl.json`): Euclidean, rank-deficient, city-block (negative eigenvalues) and 1e5-scale distances. Eigenvalues are compared at 1e-9 relative to the largest, embedding columns up to sign at 1e-9 of its square root; R supplies the full spectrum. Directions without a positive eigenvalue must be zero. No disagreement between references.
+
+Ignored divergences: raso rejects `n_components > n_samples` (MultivariateStats pads zeros) and a non-zero diagonal (MultivariateStats accepts similarity-like input). Not ported: out-of-sample projection, metric and isotonic MDS.
