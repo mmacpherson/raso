@@ -29,4 +29,5 @@ At `Ppca::new()` defaults (closed form) noise variance, `W W' + noise I`, log li
 | Divisor | intended difference | raso uses n; multiply scikit-learn and MultivariateStats by (n - 1)/n |
 | EM at default settings | intended difference | May stop at the cap; `stop_reason()` reports it. The closed form is the default |
 | Component variance equal to the noise variance, axis-aligned input | matches the definition | Zero loading; reconstruction uses the remaining span |
-| The same after rotating the input | open (defect) | Rounding leaves a tiny loading that can pass the pseudo-inverse cutoff; 622 of 2000 random rotations of `diag(9,4,4,4)`, k=2, reconstruct along an arbitrary noise direction |
+| The same after rotating the input | matches the definition | An excess within `max(n, d) * EPSILON` of the largest component variance counts as none; 2000 rotations of `diag(9,4,4,4)`, k=2, orthogonal to 8 EPSILON, within 1e-9. Before the fix 32 of them failed |
+| EM on such a component | intended difference | Slow: stops at its iteration cap and says so |

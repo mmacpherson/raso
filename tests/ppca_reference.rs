@@ -6,8 +6,7 @@
 mod reference_support;
 
 use ndarray::Array2;
-use raso::projection::pca::{PpcaSolver, PpcaStop};
-use raso::projection::{Pca, Ppca};
+use raso::projection::{Pca, Ppca, PpcaSolver, PpcaStop};
 use reference_support::*;
 use serde_json::Value;
 
@@ -197,25 +196,37 @@ fn a_component_at_the_noise_level_is_left_out_of_the_reconstruction() {
     }
 }
 
-/// The same data rotated. In exact arithmetic nothing changes; in f64 the
-/// second eigenvalue exceeds the noise variance by rounding, and where the tiny
-/// loading passes the pseudo-inverse cutoff the data are reconstructed along an
-/// arbitrary direction of the noise subspace.
-#[test]
-#[ignore = "divergence: for 622 of 2000 random rotations of diag(9,4,4,4), k=2, a loading of rounding size passes inverse_transform's cutoff and the result moves by up to 4.0"]
-fn a_component_at_the_noise_level_is_left_out_after_rotation() {
-    for seed in 0..20 {
-        // A random rotation by Gram-Schmidt.
-        let mut rotation = normal(4, 4, 1000 + seed);
-        for j in 0..4 {
+/// A random rotation: Gram-Schmidt with every column orthogonalised twice. A
+/// single pass leaves `R'R` off the identity by hundreds of rounding units,
+/// which gives the rotated data a real, if tiny, excess over the noise.
+fn rotation(seed: u64) -> Array2<f64> {
+    let mut r = normal(4, 4, seed);
+    for j in 0..4 {
+        for _ in 0..2 {
             for p in 0..j {
-                let earlier = rotation.column(p).to_owned();
-                let overlap = rotation.column(j).dot(&earlier);
-                rotation.column_mut(j).scaled_add(-overlap, &earlier);
+                let earlier = r.column(p).to_owned();
+                let overlap = r.column(j).dot(&earlier);
+                r.column_mut(j).scaled_add(-overlap, &earlier);
             }
-            let norm = rotation.column(j).dot(&rotation.column(j)).sqrt();
-            rotation.column_mut(j).mapv_inplace(|v| v / norm);
+            let norm = r.column(j).dot(&r.column(j)).sqrt();
+            r.column_mut(j).mapv_inplace(|v| v / norm);
         }
+    }
+    let defect = r.t().dot(&r) - Array2::<f64>::eye(4);
+    assert!(
+        defect.iter().all(|v| v.abs() <= 8.0 * f64::EPSILON),
+        "seed {seed} is not orthogonal: {defect}"
+    );
+    r
+}
+
+/// The same data rotated: in exact arithmetic nothing changes. In f64 the
+/// second eigenvalue exceeds the noise variance by rounding, which raso treats
+/// as no excess.
+#[test]
+fn a_component_at_the_noise_level_is_left_out_after_rotation() {
+    for seed in 1000..3000 {
+        let rotation = rotation(seed);
         let x = degenerate().dot(&rotation.t());
         let mut model = Ppca::new();
         let z = model.fit_transform(x.view()).unwrap();
@@ -225,6 +236,17 @@ fn a_component_at_the_noise_level_is_left_out_after_rotation() {
             close(&format!("seed {seed}"), back[[i, j]], kept, 1e-9);
         }
     }
+}
+
+/// On the same data EM converges slowly on the component at the noise level: at
+/// its default 500 iterations that direction still carries a few percent of the
+/// main loading, and `stop_reason` says the cap was reached.
+#[test]
+fn em_on_a_component_at_the_noise_level_reports_the_iteration_cap() {
+    let mut model = Ppca::new().solver(PpcaSolver::Em);
+    model.fit(degenerate().view()).unwrap();
+    assert_eq!(model.stop_reason(), Some(PpcaStop::MaxIter));
+    assert_eq!(model.converged(), Some(false));
 }
 
 /// Ported from the `ppcaml` block of `@testset "Probabilistic PCA"`
