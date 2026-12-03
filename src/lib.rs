@@ -11,6 +11,39 @@
 //! features (or omit `parallel`) for single-threaded or `wasm32-unknown-unknown`
 //! builds.
 
+#[cfg(any(feature = "pca", feature = "mds", feature = "spectral"))]
+mod linalg;
+
+#[cfg(any(
+    feature = "umap",
+    feature = "tsne",
+    feature = "hdbscan",
+    feature = "dbscan",
+    feature = "agglomerative"
+))]
+mod metric;
+#[cfg(any(
+    feature = "umap",
+    feature = "tsne",
+    feature = "hdbscan",
+    feature = "dbscan",
+    feature = "agglomerative"
+))]
+pub use metric::{DistanceError, DistanceMetric};
+
+#[cfg(any(
+    feature = "spectral",
+    feature = "isomap",
+    feature = "pacmap",
+    feature = "tsne",
+    feature = "hdbscan",
+    feature = "kmeans",
+    feature = "dbscan",
+    feature = "agglomerative",
+    feature = "umap"
+))]
+mod pairwise;
+
 #[cfg(any(
     feature = "pca",
     feature = "svd",

@@ -24,7 +24,7 @@ pub mod agglomerative;
 pub mod gmm;
 
 #[cfg(any(feature = "dbscan", feature = "agglomerative"))]
-pub use common::DistanceMetric;
+pub use crate::metric::DistanceMetric;
 
 #[cfg(feature = "hdbscan")]
 pub use hdbscan::Hdbscan;
@@ -48,6 +48,7 @@ pub use gmm::{CovarianceType, Covariances, GaussianMixture};
     feature = "gmm"
 ))]
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ClusterError {
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
@@ -61,4 +62,18 @@ pub enum ClusterError {
     FeatureMismatch,
     #[error("numerical failure: {0}")]
     NumericalError(&'static str),
+}
+
+#[cfg(any(feature = "dbscan", feature = "agglomerative"))]
+impl From<crate::metric::DistanceError> for ClusterError {
+    fn from(error: crate::metric::DistanceError) -> Self {
+        use crate::metric::DistanceError;
+        match error {
+            DistanceError::FeatureMismatch => Self::FeatureMismatch,
+            DistanceError::NonFiniteInput => Self::NonFiniteInput,
+            DistanceError::Overflow => {
+                Self::NumericalError("distance exceeds floating-point range")
+            }
+        }
+    }
 }

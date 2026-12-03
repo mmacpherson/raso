@@ -72,7 +72,9 @@ proptest! {
             let kth = nn.distances[[i, k - 1]];
             for m in 0..n {
                 if m != i && !seen.contains(&m) {
-                    let d = DistanceMetric::Euclidean.distance(data.row(i), data.row(m));
+                    let d = DistanceMetric::Euclidean
+                        .distance(data.row(i), data.row(m))
+                        .unwrap();
                     prop_assert!(d + 1e-12 >= kth);
                 }
             }

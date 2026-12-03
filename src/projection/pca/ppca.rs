@@ -6,7 +6,8 @@ use rand_chacha::ChaCha8Rng;
 use thiserror::Error;
 
 /// Invalid inputs or numerical failure in probabilistic PCA.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum PpcaError {
     #[error("PPCA requires at least two samples and one feature")]
     InvalidShape,

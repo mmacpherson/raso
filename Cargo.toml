@@ -38,10 +38,8 @@ parallel = ["dep:rayon"]
 
 [dependencies]
 ndarray = "0.16"
-num-traits = "0.2"
 rand = { version = "0.9", default-features = false }
 rand_chacha = "0.9"
-rand_distr = "0.5"
 rayon = { version = "1.10", optional = true }
 thiserror = "2"
 
@@ -49,6 +47,7 @@ thiserror = "2"
 approx = "0.5"
 proptest = "1"
 rand = { version = "0.9", features = ["std_rng"] }
+rand_distr = "0.5"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [[test]]

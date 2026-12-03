@@ -1,5 +1,6 @@
 use super::ClusterError;
 use super::common::{validate_data, validate_predict};
+use crate::pairwise::euclidean_hypot;
 use ndarray::{Array1, Array2, ArrayView2};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -272,10 +273,7 @@ fn distances_to(
     let mut output = Array2::zeros((x.nrows(), centers.nrows()));
     for i in 0..x.nrows() {
         for c in 0..centers.nrows() {
-            let mut distance = 0f64;
-            for j in 0..x.ncols() {
-                distance = distance.hypot(x[[i, j]] - centers[[c, j]]);
-            }
+            let distance = euclidean_hypot(x.row(i), centers.row(c));
             if !distance.is_finite() {
                 return Err(ClusterError::NumericalError("distance overflow"));
             }

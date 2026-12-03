@@ -1,4 +1,5 @@
 use super::{KnnGraph, ManifoldError, graph::distance};
+use crate::pairwise::nearest_first;
 use crate::projection::mds::Mds;
 use ndarray::{Array1, Array2, ArrayView2};
 
@@ -137,7 +138,7 @@ impl Isomap {
             for j in 0..n {
                 neighbors.push((distance(data.row(i), train.row(j))?, j));
             }
-            neighbors.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            neighbors.sort_by(|&a, &b| nearest_first(a, b));
             let mut squared = vec![0.0; n];
             for j in 0..n {
                 let d = neighbors

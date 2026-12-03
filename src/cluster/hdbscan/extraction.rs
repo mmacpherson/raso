@@ -120,6 +120,11 @@ pub fn extract_clusters(
         &selected,
         &parent_of,
         &raw_stability,
+        SingleRoot {
+            root,
+            allow_single_cluster,
+            cluster_selection_epsilon,
+        },
     )
 }
 
@@ -225,12 +230,20 @@ fn epsilon_merge(
     }
 }
 
+/// Inputs to the labelling rule for a root that is the only selected cluster.
+struct SingleRoot {
+    root: usize,
+    allow_single_cluster: bool,
+    cluster_selection_epsilon: f64,
+}
+
 fn assign_labels(
     condensed_tree: &[CondensedNode],
     n_samples: usize,
     selected: &HashSet<usize>,
     parent_of: &HashMap<usize, usize>,
     raw_stability: &HashMap<usize, f64>,
+    single: SingleRoot,
 ) -> (Vec<i32>, Vec<f64>, Vec<f64>) {
     if selected.is_empty() {
         return (vec![-1; n_samples], vec![], vec![]);
@@ -272,18 +285,6 @@ fn assign_labels(
         }
     }
 
-    let mut labels = vec![-1i32; n_samples];
-    let mut cluster_sizes = vec![0usize; selected_sorted.len()];
-    for node in condensed_tree {
-        if node.child_id < n_samples {
-            if let Some(&sel) = cluster_to_selected.get(&node.cluster_id) {
-                let lbl = label_map[&sel];
-                labels[node.child_id] = lbl;
-                cluster_sizes[lbl as usize] += 1;
-            }
-        }
-    }
-
     // Selected-cluster death lambda = max lambda directly in that cluster node.
     let deaths: Vec<f64> = selected_sorted
         .iter()
@@ -295,6 +296,38 @@ fn assign_labels(
                 .fold(0.0f64, |a, b| a.max(b))
         })
         .collect();
+
+    // When the root is the sole selected cluster, upstream HDBSCAN
+    // (`do_labelling` in hdbscan 0.8.44 `_hdbscan_tree.pyx`) labels a point
+    // only if it persists to the root's death lambda, or with a nonzero
+    // epsilon, to lambda >= 1/epsilon; every other point is noise.
+    let single_root_threshold = (single.allow_single_cluster
+        && selected_sorted.len() == 1
+        && selected_sorted[0] == single.root)
+        .then(|| {
+            if single.cluster_selection_epsilon != 0.0 {
+                1.0 / single.cluster_selection_epsilon
+            } else {
+                deaths[0]
+            }
+        });
+
+    let mut labels = vec![-1i32; n_samples];
+    let mut cluster_sizes = vec![0usize; selected_sorted.len()];
+    for node in condensed_tree {
+        if node.child_id < n_samples {
+            if let Some(&sel) = cluster_to_selected.get(&node.cluster_id) {
+                if let Some(threshold) = single_root_threshold {
+                    if node.lambda_val < threshold {
+                        continue;
+                    }
+                }
+                let lbl = label_map[&sel];
+                labels[node.child_id] = lbl;
+                cluster_sizes[lbl as usize] += 1;
+            }
+        }
+    }
 
     let global_max_lambda = condensed_tree
         .iter()

@@ -6,13 +6,13 @@
 //! The dense algorithm uses O(n²) memory and O(n³) work per Jacobi sweep (bounded
 //! to 100 sweeps). It is intended for small and medium collections of points.
 
-mod eigen;
-
+use crate::linalg::symmetric_eigen_descending;
 use ndarray::{Array1, Array2, ArrayView2};
 use thiserror::Error;
 
 /// Invalid input or a numerical failure while fitting classical MDS.
-#[derive(Debug, Error, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum MdsError {
     #[error("input has zero samples")]
     EmptyInput,
@@ -173,7 +173,8 @@ impl Mds {
                 squared[[i, j]] = -0.5 * (squared[[i, j]] - means[i] - means[j] + grand_mean);
             }
         }
-        let (normalized_values, vectors) = eigen::symmetric(squared)?;
+        let (normalized_values, vectors) =
+            symmetric_eigen_descending(squared).map_err(|_| MdsError::NoConvergence)?;
         let largest_eigenvalue = normalized_values.iter().copied().fold(0.0_f64, f64::max);
         let cutoff = 64.0 * f64::EPSILON * n as f64 * largest_eigenvalue;
         let mut embedding = Array2::zeros((n, self.n_components));
