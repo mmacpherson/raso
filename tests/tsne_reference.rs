@@ -5,7 +5,7 @@
 
 mod reference_support;
 
-use ndarray::{Array2, array};
+use ndarray::{Array2, Axis, array};
 use raso::projection::Tsne;
 use raso::projection::tsne::{DistanceMetric, joint_probabilities};
 use reference_support::quality::{check_measures, measure, within_margin};
@@ -499,15 +499,23 @@ fn opentsne_affinities_sum_to_one() {
 }
 
 /// openTSNE `test_early_exaggeration_does_not_collapse`, with default settings.
+/// Upstream asserts only that some coordinate exceeds 1e-8 in magnitude, which
+/// raso's random start (standard deviation 1e-4) already satisfies. Added: every
+/// embedding axis ends with a standard deviation above 1, so a run that stayed
+/// near the start fails.
 #[test]
 fn opentsne_default_fits_do_not_collapse() {
-    for (i, n) in [100, 150, 200].into_iter().enumerate() {
-        let x = normal(n, [5, 10, 20][i], 108);
-        let y = Tsne::new()
-            .random_state(42)
-            .fit_transform(x.view())
-            .unwrap();
-        assert!(y.iter().any(|v| v.abs() > 1e-8));
+    for n in [100, 150, 200] {
+        for d in [5, 10, 20] {
+            let x = normal(n, d, 108);
+            let y = Tsne::new()
+                .random_state(42)
+                .fit_transform(x.view())
+                .unwrap();
+            assert!(y.iter().any(|v| v.abs() > 1e-8));
+            let spread = y.std_axis(Axis(0), 0.0);
+            assert!(spread.iter().all(|&s| s > 1.0), "n={n} d={d}: {spread}");
+        }
     }
 }
 
