@@ -459,6 +459,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "raso-cluster"
+version = "0.2.0"
+dependencies = [
+ "approx",
+ "ndarray",
+ "proptest",
+ "rand 0.9.5",
+ "rand_chacha",
+ "thiserror",
+]
+
+[[package]]
 name = "raso-hdbscan"
 version = "0.2.0"
 dependencies = [
