@@ -130,3 +130,7 @@ required-features = ["agglomerative"]
 [[test]]
 name = "dbscan_reference"
 required-features = ["dbscan"]
+
+[[test]]
+name = "hdbscan_reference"
+required-features = ["hdbscan"]

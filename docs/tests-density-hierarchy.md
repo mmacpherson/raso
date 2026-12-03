@@ -45,3 +45,22 @@ Cases ported from scikit-learn 1.9.1 (BSD-3-Clause) and Clustering.jl 0.15.8 (MI
 Reference disagreement: Clustering.jl marks the neighbours of every explored point, core or not, as cluster members, so it assigns some points that scikit-learn, R and raso call noise, and resolves a shared border differently. Ignored divergences: that behaviour, and an empty input (raso errors, Clustering.jl returns no clusters).
 
 Not ported: sparse, precomputed and callable metrics, sample weights, tree algorithms, pickling.
+
+## HDBSCAN reference suite (`tests/hdbscan_reference.rs`)
+
+Cases ported from hdbscan 0.8.44 and scikit-learn 1.9.1 (both BSD-3-Clause); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/hdbscan/` come from hdbscan (`algorithm="generic"`, exact spanning tree), scikit-learn with the same and with one larger `min_samples`, and R dbscan 1.3.0 (GPL, only run). They cover EOM and leaf selection, `cluster_selection_epsilon`, `allow_single_cluster`, Manhattan distance and duplicate points. Noise sets and partitions are exact; probabilities and persistence use 1e-9 absolute.
+
+Reference conventions and disagreements:
+
+- `min_samples`: hdbscan excludes the point itself and raso follows it. scikit-learn includes it; scikit-learn at `min_samples + 1` agrees with hdbscan on every labelled and probability comparison it completed.
+- scikit-learn 1.9.1 raises `TypeError` from `epsilon_search` on three nested-cluster runs; they are recorded in the fixture and skipped.
+- R's single `minPts` includes the point and is also the minimum cluster size, so R only runs where `min_samples = min_cluster_size - 1`, EOM, without `allow_single_cluster`. Its membership probabilities are defined differently and are not compared; its partitions differ from hdbscan on some runs.
+
+Ignored divergences:
+
+- `allow_single_cluster` with the root selected labels every point. hdbscan leaves points below the root's threshold as noise. This holds on identical spanning trees: it is a labelling bug, not tie order.
+- Tied mutual-reachability distances are ordered differently, changing some partitions. On these runs hdbscan's own condensing and extraction, applied to raso's spanning tree, reproduces raso's labels.
+- With `cluster_selection_epsilon`, persistence of a promoted ancestor differs (labels and probabilities agree).
+- `min_samples` above n is clamped (hdbscan also clamps; scikit-learn raises); non-finite rows are rejected where hdbscan marks them noise.
+
+The identical-tree claims were checked once with a throwaway instrumented copy of the crate, replaying hdbscan's `label`, `condense_tree` and `get_clusters` over 1500 random inputs: all label differences were root-selected `allow_single_cluster` cases, probabilities never differed otherwise, and persistence differed only for EOM with epsilon.
