@@ -6,13 +6,12 @@
 mod reference_support;
 
 use ndarray::Array2;
-use raso::projection::Pacmap;
 use raso::projection::pacmap::{PairKind, PairSet, pair_objective_gradient, phase_weights};
+use raso::projection::{Pacmap, PacmapInit};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
 
 const OBJECTIVE: &str = include_str!("fixtures/pacmap/objective.json");
 
@@ -131,10 +130,7 @@ macro_rules! pair_fixture {
 pair_fixture!(gaussian);
 pair_fixture!(varying_density);
 pair_fixture!(blobs);
-pair_fixture!(
-    tiny,
-    #[ignore = "being fixed: with few samples the reference rebalances all pair counts; raso only clamps further pairs"]
-);
+pair_fixture!(tiny);
 
 /// Properties the reference's samplers guarantee, whatever the random stream.
 #[test]
@@ -165,11 +161,12 @@ struct Fits {
     preservation: Vec<f64>,
 }
 
-fn fits(fixture: &Value) -> Fits {
+fn fits(fixture: &Value, init: PacmapInit) -> Fits {
     let x = matrix(&fixture["data"]);
     let results: Vec<_> = (0..10)
         .map(|seed| {
             let y = Pacmap::new()
+                .init(init)
                 .random_state(seed)
                 .fit_transform(x.view())
                 .expect("fit");
@@ -182,10 +179,15 @@ fn fits(fixture: &Value) -> Fits {
     }
 }
 
-/// `reference_pca_init` is the package default; `reference_random_init` matches
-/// raso's Gaussian start.
-fn spread(shared: &(Value, Fits), reference: &str) {
-    let (f, ours) = shared;
+/// `reference_pca_init` is the package default, as raso's PCA start is;
+/// `reference_random_init` matches [`PacmapInit::Random`].
+fn spread(f: &Value, reference: &str) {
+    let init = match reference {
+        "reference_pca_init" => PacmapInit::Pca,
+        "reference_random_init" => PacmapInit::Random,
+        other => panic!("unknown reference {other}"),
+    };
+    let ours = fits(f, init);
     within_margin(
         "trustworthiness",
         &ours.trustworthiness,
@@ -204,15 +206,6 @@ macro_rules! quality {
             use super::*;
             const F: &str = include_str!(concat!("fixtures/quality/", stringify!($name), ".json"));
 
-            fn shared() -> &'static (Value, Fits) {
-                static CACHE: OnceLock<(Value, Fits)> = OnceLock::new();
-                CACHE.get_or_init(|| {
-                    let fixture = load(F);
-                    let fits = fits(&fixture);
-                    (fixture, fits)
-                })
-            }
-
             #[test]
             fn measures_reproduce_the_reference() {
                 check_measures(&load(F));
@@ -221,13 +214,13 @@ macro_rules! quality {
             #[test]
             $(#[$d])?
             fn quality_matches_the_default_reference() {
-                spread(shared(), "reference_pca_init");
+                spread(&load(F), "reference_pca_init");
             }
 
             #[test]
             $(#[$r])?
             fn quality_matches_the_random_start_reference() {
-                spread(shared(), "reference_random_init");
+                spread(&load(F), "reference_random_init");
             }
         }
     };
