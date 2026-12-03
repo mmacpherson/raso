@@ -99,7 +99,7 @@ impl Hdbscan {
             return Err(HdbscanError::InvalidEpsilon(self.cluster_selection_epsilon));
         }
         if !data.iter().all(|v| v.is_finite()) {
-            return Err(HdbscanError::DegenerateDistances);
+            return Err(HdbscanError::NonFiniteInput);
         }
 
         // Fewer points than min_cluster_size cannot form any valid cluster.
