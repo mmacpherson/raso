@@ -598,7 +598,6 @@ fn a_very_large_supplied_start_gives_the_exact_divergence() {
 /// Where squared distances overflow, an overflow error is acceptable; another
 /// finite number is not.
 #[test]
-#[ignore = "divergence: at s = 1e200 the fit succeeds with KL 25.84 instead of 0.174 or an error, with 0 and 1 iterations"]
 fn an_overflowing_supplied_start_is_an_error_or_still_exact() {
     for iterations in [0, 1] {
         match from_extreme_start(1e200, iterations) {

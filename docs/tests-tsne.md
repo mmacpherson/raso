@@ -25,7 +25,7 @@ Embedding quality (`tests/fixtures/quality/`): trustworthiness, 10-nearest-neigh
 | Early-exaggeration length (250); KL not rising from 300 to 350 iterations | matches reference | `early_exaggeration_iter(n_iter / 4)` gives raso 0.3's schedule |
 | Uniform grid, including upstream's rerun from the result | matches reference | Rerun through `initial_embedding` |
 | Velocity and gains across the end of early exaggeration | intended difference from scikit-learn alone | raso carries them, as van der Maaten's implementations and openTSNE do |
-| Supplied start whose squared distances overflow | open (defect) | Succeeds with a wrong divergence |
+| Supplied start whose squared distances overflow | raso contract | Returns `NumericalOverflow`, or the exact divergence; the start is never rescaled |
 | Zero vector under cosine distance | intended difference | Shared convention |
 
 Not ported: Barnes-Hut and FFT gradients, internal gradient and bandwidth-search cases, precomputed and sparse input, verbosity, transform.
