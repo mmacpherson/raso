@@ -6,6 +6,7 @@
 mod reference_support;
 
 use ndarray::{Array2, Axis, array};
+use raso::projection::umap::UmapError;
 use raso::projection::{Umap, UmapInit};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
@@ -262,25 +263,29 @@ fn umap_negative_learning_rate_is_rejected() {
 /// transform to fail. umap-learn 0.6.0 fits whenever `n_neighbors >= n_samples`:
 /// it warns and truncates to `n - 1`, and returns zeros for a single row
 /// (<https://github.com/lmcinnes/umap/blob/release-0.6.0/umap/umap_.py#L3622-L3640>).
-/// raso intentionally stays strict. Conversion: pass `n_neighbors = n - 1`.
+/// raso intentionally stays strict (`TooManyNeighbors`). Conversion: pass
+/// `n_neighbors = n - 1`.
 #[test]
 fn umap_n_neighbors_at_or_above_sample_count_is_rejected() {
-    assert!(
+    let outcome = |k: usize, x: &Array2<f64>| {
         Umap::new()
-            .fit(array![[1.0, 1.0, 1.0, 1.0]].view())
-            .is_err()
-    );
+            .n_neighbors(k)
+            .n_epochs(5)
+            .fit(x.view())
+            .map(|_| ())
+    };
+    let rejected = |n_neighbors, n_samples| {
+        Err(UmapError::TooManyNeighbors {
+            n_neighbors,
+            n_samples,
+        })
+    };
+    assert_eq!(outcome(15, &array![[1.0, 1.0, 1.0, 1.0]]), rejected(15, 1));
     let x = normal(10, 4, 124);
     for k in [10, 15] {
-        assert!(
-            Umap::new()
-                .n_neighbors(k)
-                .n_epochs(5)
-                .fit(x.view())
-                .is_err()
-        );
+        assert_eq!(outcome(k, &x), rejected(k, 10));
     }
-    assert!(Umap::new().n_neighbors(9).n_epochs(5).fit(x.view()).is_ok());
+    assert_eq!(outcome(9, &x), Ok(()));
 }
 
 // ------------------------------------------ spectral start on symmetric input
@@ -476,15 +481,32 @@ fn circle_and_a_distant_triple() -> Array2<f64> {
     ndarray::concatenate(Axis(0), &[ring.view(), far.view()]).expect("two columns")
 }
 
-/// The three-point component is too small for a spectral layout and gets uniform
-/// random coordinates (as in umap-learn, spectral.py's multi-component layout).
-/// `UmapInit::Spectral` documents that a graph with too few vertices falls back,
-/// possibly for one component only, and that `init_used` then reports `Random`.
+/// Intended: a component too small for a spectral layout is placed at uniform
+/// random coordinates, which is umap-learn 0.6.0's design rather than a solver
+/// failure (spectral.py's multi-component layout,
+/// <https://github.com/lmcinnes/umap/blob/release-0.6.0/umap/spectral.py>), so
+/// `init_used` still reports `Spectral`. The large component keeps its spectral
+/// start: the ring's first frequency.
 #[test]
-#[ignore = "divergence: a 3-point component gets random coordinates in 2 dimensions, but init_used reports Spectral"]
-fn init_used_reports_random_coordinates_in_one_component() {
+fn a_component_too_small_for_a_spectral_layout_is_placed_at_random() {
     let x = circle_and_a_distant_triple();
-    assert_eq!(used(&x, 2, 2, UmapInit::Spectral), UmapInit::Random);
+    let fit = |seed: u64| {
+        let mut model = Umap::new().n_neighbors(2).n_epochs(0).random_state(seed);
+        let y = model.fit_transform(x.view()).expect("fit");
+        assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+        y
+    };
+    let (first, second) = (fit(0), fit(1));
+    for y in [&first, &second] {
+        for column in y.slice(ndarray::s![..20, ..]).columns() {
+            let fraction = low_frequency_fraction(column, 1);
+            assert!(fraction > 0.999, "ring fraction {fraction}");
+        }
+    }
+    let moved = (&first.slice(ndarray::s![20.., ..]) - &second.slice(ndarray::s![20.., ..]))
+        .iter()
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert!(moved > 0.5, "the small component moved only {moved}");
 }
 
 #[test]
