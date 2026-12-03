@@ -43,7 +43,7 @@ impl DistanceMetric {
             return Err(ClusterError::NonFiniteInput);
         }
         let d = match self {
-            Self::Euclidean => a.iter().zip(b).fold(0.0_f64, |s, (&x, &y)| s.hypot(x - y)),
+            Self::Euclidean => crate::pairwise::euclidean_hypot(a, b),
             Self::Manhattan => a.iter().zip(b).map(|(&x, &y)| (x - y).abs()).sum(),
             Self::Cosine => {
                 let sa = a.iter().fold(0.0_f64, |s, x| s.max(x.abs()));

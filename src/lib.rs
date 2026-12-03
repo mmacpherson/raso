@@ -15,6 +15,18 @@
 mod linalg;
 
 #[cfg(any(
+    feature = "spectral",
+    feature = "isomap",
+    feature = "pacmap",
+    feature = "tsne",
+    feature = "hdbscan",
+    feature = "kmeans",
+    feature = "dbscan",
+    feature = "agglomerative"
+))]
+mod pairwise;
+
+#[cfg(any(
     feature = "pca",
     feature = "svd",
     feature = "kernel-pca",
