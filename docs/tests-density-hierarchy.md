@@ -19,7 +19,7 @@ Property tests verify DBSCAN reflection/translation/scale invariance and hierarc
 
 ## Implementation and verification
 
-DBSCAN precomputes exact neighborhoods, then expands core points in input order. Agglomerative clustering maintains a deterministic minimum-pair heap with obsolete-node pruning, a triangular distance cache, and Lance–Williams updates; this takes O(n²) storage and O(n² log n) heap work. Average linkage uses bounded interpolation; Ward scales distances before squaring. Failed fits retain the previous successful model, consistent with the other estimators.
+DBSCAN precomputes exact neighborhoods, then expands core points in input order. Agglomerative clustering follows SciPy 1.18.1's algorithms step for step so that ties resolve identically: Prim's minimum spanning tree for single linkage (O(n) working memory) and the nearest-neighbour chain over a condensed distance matrix with Lance–Williams updates for complete, average and Ward (n(n-1)/2 distances); both take O(n²) time. Merges are stably sorted by height and renumbered with a union-find, as SciPy's `label` does. Updates use SciPy's arithmetic where it stays in range; otherwise average linkage uses bounded interpolation and Ward scales distances before squaring. Failed fits retain the previous successful model, consistent with the other estimators.
 
 All 11 density/hierarchy tests pass with default features and `--no-default-features`; `cargo clippy -p raso-cluster --all-targets -- -D warnings` passed. Rotation and tie-free row permutation fixtures exercise partition invariance without assuming stable numeric label IDs.
 

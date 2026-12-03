@@ -216,7 +216,8 @@ Rust exposes these methods under `raso::cluster` (feature `cluster`, enabled by
  `reg_covar`; values outside representable floating-point range return errors.
 
 These implementations accept dense data. DBSCAN needs quadratic neighborhood
- storage; agglomerative clustering needs quadratic storage and O(n² log n)
- time. GMM full/tied covariances include dense factorization costs. The demo's
+ storage; agglomerative clustering takes O(n²) time and, except for single
+ linkage (linear), quadratic storage. GMM full/tied covariances include dense
+ factorization costs. The demo's
  clustering selector fits original features once, sharing colors across both
  projections; changing the projection does not redefine cluster membership.

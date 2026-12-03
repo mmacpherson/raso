@@ -1,7 +1,7 @@
 //! Exact agglomerative clustering with a complete dendrogram.
 use super::{ClusterError, DistanceMetric, common::validate_data};
 use ndarray::{Array1, Array2, ArrayView2};
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::cmp::Ordering;
 
 /// Cluster linkage criterion. Ward requires Euclidean distances.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -13,9 +13,18 @@ pub enum Linkage {
     Single,
 }
 
-/// Hierarchical clustering. Tied minimum distances are resolved by ascending
-/// node IDs. Leaves are 0..n; merge i creates node n+i. Ward heights equal
+/// Hierarchical clustering. Leaves are 0..n; merge i creates node n+i, and
+/// each row of `children` lists the lower node ID first. Ward heights equal
 /// sqrt(2 * increase in within-cluster sum of squares), as in scipy/sklearn.
+///
+/// Given the same pairwise distances, the tree, heights, merge order and cuts
+/// equal SciPy 1.18.1's `linkage` (and so scikit-learn's), ties included:
+/// single linkage follows SciPy's `mst_single_linkage` and the others its
+/// `nn_chain`, with the same scan order, strict-less-than comparisons and
+/// update arithmetic (an overflow-safe form takes over only where SciPy's
+/// would overflow or underflow). Merges are then stably sorted by height and
+/// renumbered in that order, as SciPy's `label` does, and the k-cluster cut
+/// undoes the last k-1 merges, as `cut_tree` and scikit-learn do.
 #[derive(Debug, Clone)]
 pub struct Agglomerative {
     n_clusters: usize,
@@ -64,7 +73,12 @@ impl Agglomerative {
     }
 
     /// Build all n-1 merges, then cut at the requested cluster count.
-    /// Uses O(n²) storage and O(n² log n) heap operations.
+    ///
+    /// Single linkage runs Prim's minimum spanning tree algorithm with O(n)
+    /// working memory, evaluating each pairwise distance once. Complete,
+    /// average and Ward linkage run the nearest-neighbour chain algorithm over
+    /// a condensed n(n-1)/2 distance matrix. Both take O(n²) distance
+    /// evaluations and O(n²) further work.
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ClusterError> {
         validate_data(data)?;
         let n = data.nrows();
@@ -83,99 +97,17 @@ impl Agglomerative {
                 "Ward linkage requires Euclidean distance",
             ));
         }
-        let total = 2 * n - 1;
-        // Store the lower triangle, including diagonal slots, to halve memory.
-        let mut pair_distances: Vec<Vec<f64>> = (0..total).map(|i| vec![0.; i + 1]).collect();
-        for (i, row) in pair_distances.iter_mut().take(n).enumerate() {
-            for (j, slot) in row.iter_mut().take(i).enumerate() {
-                *slot = self.metric.distance(data.row(i), data.row(j))?;
-            }
-        }
-        let mut candidates = BinaryHeap::new();
-        for (b, row) in pair_distances.iter().take(n).enumerate() {
-            for (a, &distance) in row.iter().take(b).enumerate() {
-                candidates.push(Candidate { distance, a, b });
-            }
-        }
-        let mut active = vec![false; total];
-        active[..n].fill(true);
-        let mut sizes = vec![1usize; total];
-        let mut children = Array2::zeros((n - 1, 2));
-        let mut heights = Array1::zeros(n - 1);
-        for step in 0..n - 1 {
-            let node = n + step;
-            let Candidate {
-                distance: height,
-                a,
-                b,
-            } = loop {
-                let candidate = candidates
-                    .pop()
-                    .ok_or(ClusterError::NumericalError("missing linkage candidate"))?;
-                if active[candidate.a] && active[candidate.b] {
-                    break candidate;
-                }
-            };
-            if !height.is_finite() {
-                return Err(ClusterError::NumericalError("non-finite linkage distance"));
-            }
-            children[[step, 0]] = a;
-            children[[step, 1]] = b;
-            heights[step] = height;
-            active[a] = false;
-            active[b] = false;
-            sizes[node] = sizes[a] + sizes[b];
-            for c in 0..node {
-                if !active[c] {
-                    continue;
-                }
-                let ac = pair_distances[a.max(c)][a.min(c)];
-                let bc = pair_distances[b.max(c)][b.min(c)];
-                let next = match self.linkage {
-                    Linkage::Single => ac.min(bc),
-                    Linkage::Complete => ac.max(bc),
-                    Linkage::Average => {
-                        let weight = sizes[a] as f64 / sizes[node] as f64;
-                        // A convex combination avoids sum-of-distances overflow.
-                        if ac >= bc {
-                            bc + (ac - bc) * weight
-                        } else {
-                            ac + (bc - ac) * (1. - weight)
-                        }
-                    }
-                    Linkage::Ward => {
-                        // Normalize before squaring so both very small and very
-                        // large representable distances retain meaningful heights.
-                        let scale = ac.max(bc).max(height);
-                        if scale == 0. {
-                            0.
-                        } else {
-                            let denom = (sizes[node] + sizes[c]) as f64;
-                            let wa = (sizes[a] + sizes[c]) as f64 / denom;
-                            let wb = (sizes[b] + sizes[c]) as f64 / denom;
-                            let wc = sizes[c] as f64 / denom;
-                            let square = wa * (ac / scale).powi(2) + wb * (bc / scale).powi(2)
-                                - wc * (height / scale).powi(2);
-                            scale * square.max(0.).sqrt()
-                        }
-                    }
-                };
-                if !next.is_finite() {
-                    return Err(ClusterError::NumericalError(
-                        "linkage distance exceeds f64 range",
-                    ));
-                }
-                pair_distances[node][c] = next;
-                candidates.push(Candidate {
-                    distance: next,
-                    a: c,
-                    b: node,
-                });
-            }
-            active[node] = true;
-        }
+        let mut merges = match self.linkage {
+            Linkage::Single => self.minimum_spanning_tree(data)?,
+            _ => self.nearest_neighbour_chain(data)?,
+        };
+        // Stable, like SciPy's `argsort(kind='mergesort')`: equal heights keep
+        // the order in which the algorithm found them. All heights are finite.
+        merges.sort_by(|a, b| a.height.partial_cmp(&b.height).unwrap_or(Ordering::Equal));
+        let (children, heights) = relabel(&merges, n);
         // Each node retains a leaf representative; union only the prefix of
         // the full dendrogram needed for the cut.
+        let total = 2 * n - 1;
         let mut representatives: Vec<usize> = (0..total).collect();
         let mut parents: Vec<usize> = (0..n).collect();
         for step in 0..n - self.n_clusters {
@@ -200,6 +132,168 @@ impl Agglomerative {
         self.distances = Some(heights);
         Ok(self)
     }
+
+    /// Prim's algorithm from point 0, as SciPy's `mst_single_linkage`: after
+    /// adding x, lower each outside point's distance to the tree with x, then
+    /// add the outside point of least distance, lowest index on ties. Each
+    /// edge is recorded as the merge (previous point, new point).
+    fn minimum_spanning_tree(&self, data: ArrayView2<'_, f64>) -> Result<Vec<Merge>, ClusterError> {
+        let n = data.nrows();
+        let mut in_tree = vec![false; n];
+        let mut to_tree = vec![f64::INFINITY; n];
+        let mut merges = Vec::with_capacity(n - 1);
+        let mut x = 0;
+        for _ in 1..n {
+            in_tree[x] = true;
+            let mut nearest = None;
+            let mut current = f64::INFINITY;
+            for i in 0..n {
+                if in_tree[i] {
+                    continue;
+                }
+                let distance = self
+                    .metric
+                    .distance(data.row(x.min(i)), data.row(x.max(i)))?;
+                if to_tree[i] > distance {
+                    to_tree[i] = distance;
+                }
+                if to_tree[i] < current {
+                    nearest = Some(i);
+                    current = to_tree[i];
+                }
+            }
+            let y = nearest.ok_or(ClusterError::NumericalError("missing linkage candidate"))?;
+            merges.push(Merge {
+                a: x,
+                b: y,
+                height: current,
+            });
+            x = y;
+        }
+        Ok(merges)
+    }
+
+    /// The nearest-neighbour chain, as SciPy's `nn_chain`. Clusters live in
+    /// slots 0..n. An empty chain starts from the lowest live slot. Each step
+    /// scans live slots in ascending order for a strictly smaller distance,
+    /// starting from the distance to the previous chain element, so the
+    /// previous element wins ties and other ties go to the lowest slot. When
+    /// the previous element is nearest, the last two elements are popped and
+    /// merged: the union takes the higher slot and the lower one empties.
+    fn nearest_neighbour_chain(
+        &self,
+        data: ArrayView2<'_, f64>,
+    ) -> Result<Vec<Merge>, ClusterError> {
+        let n = data.nrows();
+        let mut d = Condensed::new(n)?;
+        for i in 0..n {
+            for j in i + 1..n {
+                d.set(i, j, self.metric.distance(data.row(i), data.row(j))?);
+            }
+        }
+        // Zero marks a slot whose cluster was merged away.
+        let mut sizes = vec![1usize; n];
+        let mut chain: Vec<usize> = Vec::with_capacity(n);
+        let mut merges = Vec::with_capacity(n.saturating_sub(1));
+        for _ in 1..n {
+            if chain.is_empty() {
+                let first = sizes.iter().position(|&size| size > 0);
+                chain.push(first.ok_or(ClusterError::NumericalError("missing linkage candidate"))?);
+            }
+            let (x, y, height) = loop {
+                let x = chain[chain.len() - 1];
+                let previous = chain.len().checked_sub(2).map(|k| chain[k]);
+                let (mut y, mut current) = match previous {
+                    Some(p) => (p, d.get(x, p)),
+                    None => (x, f64::INFINITY),
+                };
+                for (i, &size) in sizes.iter().enumerate() {
+                    if size == 0 || i == x {
+                        continue;
+                    }
+                    let distance = d.get(x, i);
+                    if distance < current {
+                        current = distance;
+                        y = i;
+                    }
+                }
+                if y == x {
+                    return Err(ClusterError::NumericalError("missing linkage candidate"));
+                }
+                if Some(y) == previous {
+                    break (x, y, current);
+                }
+                chain.push(y);
+            };
+            chain.truncate(chain.len() - 2);
+            let (x, y) = (x.min(y), x.max(y));
+            let (nx, ny) = (sizes[x], sizes[y]);
+            merges.push(Merge { a: x, b: y, height });
+            sizes[x] = 0;
+            sizes[y] = nx + ny;
+            for (i, &ni) in sizes.iter().enumerate() {
+                if ni == 0 || i == y {
+                    continue;
+                }
+                let next = self.update(d.get(i, x), d.get(i, y), height, nx, ny, ni);
+                if !next.is_finite() {
+                    return Err(ClusterError::NumericalError(
+                        "linkage distance exceeds f64 range",
+                    ));
+                }
+                d.set(i, y, next);
+            }
+        }
+        Ok(merges)
+    }
+
+    /// Lance–Williams distance from cluster i to the union of x and y. Where
+    /// intermediates stay in range this is SciPy's arithmetic, operation for
+    /// operation, so ties resolve the same way; otherwise an overflow-safe
+    /// form of the same quantity.
+    fn update(&self, xi: f64, yi: f64, xy: f64, nx: usize, ny: usize, ni: usize) -> f64 {
+        match self.linkage {
+            Linkage::Single => xi.min(yi),
+            Linkage::Complete => xi.max(yi),
+            Linkage::Average => {
+                let (fx, fy) = (nx as f64, ny as f64);
+                let direct = (fx * xi + fy * yi) / (fx + fy);
+                if direct.is_finite() {
+                    return direct;
+                }
+                // A convex combination avoids sum-of-distances overflow.
+                let weight = fx / (fx + fy);
+                if xi >= yi {
+                    yi + (xi - yi) * weight
+                } else {
+                    xi + (yi - xi) * (1. - weight)
+                }
+            }
+            Linkage::Ward => {
+                let scale = xi.max(yi).max(xy);
+                if scale == 0. {
+                    return 0.;
+                }
+                if (WARD_DIRECT_MIN..=WARD_DIRECT_MAX).contains(&scale) {
+                    // Squares of the largest operand stay normal and finite;
+                    // squares of much smaller ones are below its rounding.
+                    let t = 1.0 / (nx + ny + ni) as f64;
+                    let square = (ni + nx) as f64 * t * xi * xi + (ni + ny) as f64 * t * yi * yi
+                        - ni as f64 * t * xy * xy;
+                    return square.max(0.).sqrt();
+                }
+                // Normalize before squaring so both very small and very
+                // large representable distances retain meaningful heights.
+                let denom = (nx + ny + ni) as f64;
+                let wx = (nx + ni) as f64 / denom;
+                let wy = (ny + ni) as f64 / denom;
+                let wi = ni as f64 / denom;
+                let square = wx * (xi / scale).powi(2) + wy * (yi / scale).powi(2)
+                    - wi * (xy / scale).powi(2);
+                scale * square.max(0.).sqrt()
+            }
+        }
+    }
     pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         self.fit(data)?;
         Ok(self.labels.as_ref().expect("fit populated labels").clone())
@@ -213,26 +307,79 @@ fn root(parents: &mut [usize], mut node: usize) -> usize {
     node
 }
 
-// Reverse comparison turns BinaryHeap into a minimum queue; node IDs provide
-// deterministic lexicographic tie breaking. Only finite distances are inserted.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Candidate {
-    distance: f64,
+/// Outside this range of the largest operand, Ward switches to the scaled
+/// update: 2^±450, so squares lie within 2^±900.
+const WARD_DIRECT_MIN: f64 = 3.4826969137689513e-136;
+const WARD_DIRECT_MAX: f64 = 2.871368678340045e135;
+
+/// A merge as the algorithm finds it: a and b are leaf indices standing for
+/// the clusters that hold them (SciPy's Z[:, :2] before `label`). `relabel`
+/// turns them into node IDs.
+#[derive(Debug, Clone, Copy)]
+struct Merge {
     a: usize,
     b: usize,
+    height: f64,
 }
-impl Eq for Candidate {}
-impl PartialOrd for Candidate {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+
+/// SciPy's `label`: replay merges in sorted order through a union-find over
+/// node IDs, naming each merge's operands by the current roots of its two
+/// slots (lower ID first) and the new node n + step.
+fn relabel(merges: &[Merge], n: usize) -> (Array2<usize>, Array1<f64>) {
+    let mut parents: Vec<usize> = (0..2 * n - 1).collect();
+    let mut children = Array2::zeros((n - 1, 2));
+    let mut heights = Array1::zeros(n - 1);
+    for (step, merge) in merges.iter().enumerate() {
+        let a = root(&mut parents, merge.a);
+        let b = root(&mut parents, merge.b);
+        let node = n + step;
+        parents[a] = node;
+        parents[b] = node;
+        children[[step, 0]] = a.min(b);
+        children[[step, 1]] = a.max(b);
+        heights[step] = merge.height;
     }
+    (children, heights)
 }
-impl Ord for Candidate {
-    fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .distance
-            .total_cmp(&self.distance)
-            .then_with(|| other.a.cmp(&self.a))
-            .then_with(|| other.b.cmp(&self.b))
+
+/// Strict upper triangle of a symmetric n x n matrix, row-major, as SciPy's
+/// condensed distance matrix.
+struct Condensed {
+    /// `offsets[i] + j` indexes (i, j) for i < j.
+    offsets: Vec<usize>,
+    values: Vec<f64>,
+}
+impl Condensed {
+    fn new(n: usize) -> Result<Self, ClusterError> {
+        let too_many =
+            ClusterError::InvalidInput("too many samples for a pairwise distance matrix");
+        let len = n
+            .checked_mul(n.saturating_sub(1))
+            .map(|v| v / 2)
+            .ok_or(too_many.clone())?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(len).map_err(|_| too_many)?;
+        values.resize(len, 0.);
+        // Row i starts at n*i - i(i+1)/2; subtract i + 1 so adding j lands on
+        // column j. The subtraction can wrap, but the sum never does for
+        // j > i.
+        let offsets = (0..n)
+            .map(|i| (n * i - i * (i + 1) / 2).wrapping_sub(i + 1))
+            .collect();
+        Ok(Self { offsets, values })
+    }
+    #[inline]
+    fn index(&self, i: usize, j: usize) -> usize {
+        let (i, j) = if i < j { (i, j) } else { (j, i) };
+        self.offsets[i].wrapping_add(j)
+    }
+    #[inline]
+    fn get(&self, i: usize, j: usize) -> f64 {
+        self.values[self.index(i, j)]
+    }
+    #[inline]
+    fn set(&mut self, i: usize, j: usize, value: f64) {
+        let k = self.index(i, j);
+        self.values[k] = value;
     }
 }
