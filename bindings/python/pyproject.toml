@@ -1,16 +1,9 @@
 [build-system]
-requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"
+requires = ["maturin>=1.7,<2"]
 
 [project]
-name = "raso"
-version = "0.3.0"
-description = "Pure-Rust dimensionality reduction and clustering"
-readme = "README.md"
-license = { text = "MIT" }
 authors = [{ name = "Mike Macpherson" }]
-requires-python = ">=3.11"
-dependencies = ["numpy>=1.24"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -22,14 +15,21 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
-  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: 3.15"
 ]
+dependencies = ["numpy>=1.24"]
+description = "Pure-Rust dimensionality reduction and clustering"
+license = { text = "MIT" }
+name = "raso"
+readme = "README.md"
+requires-python = ">=3.11"
+version = "0.3.0"
 
 [project.urls]
 Homepage = "https://github.com/mmacpherson/raso"
 Repository = "https://github.com/mmacpherson/raso"
 
 [tool.maturin]
-python-source = "python"
-module-name = "raso._raso"
 features = ["pyo3/extension-module"]
+module-name = "raso._raso"
+python-source = "python"

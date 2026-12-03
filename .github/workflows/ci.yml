@@ -37,75 +37,75 @@ jobs:
       python_tests: ${{ steps.choose.outputs.python_tests }}
       wheels: ${{ steps.choose.outputs.wheels }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - id: choose
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          tier=full
-          if [ "$EVENT" = pull_request ]; then
-            builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/))'
-            code='^(src/|tests/|bindings/|web/)'
-            if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
-              echo "::warning::could not list changed files; running full tier"
-            elif changed=$(grep -E "$builds" <<<"$files"); then
-              echo "full: build/packaging/CI changes:"; echo "$changed"
-            elif changed=$(grep -E "$code" <<<"$files"); then
-              tier=code
-              echo "code: Rust + Linux x86/ARM Python tests:"; echo "$changed"
-            else
-              tier=docs
-              echo "docs: no code or packaging changes"
-            fi
-          fi
-
-          if [ "$tier" = full ]; then
-            python_tests='[
-              {"os": "ubuntu-latest", "python": "3.11"},
-              {"os": "ubuntu-latest", "python": "3.12"},
-              {"os": "ubuntu-latest", "python": "3.13"},
-              {"os": "ubuntu-latest", "python": "3.14"},
-              {"os": "ubuntu-latest", "python": "3.15"},
-              {"os": "ubuntu-24.04-arm", "python": "3.14"},
-              {"os": "windows-latest", "python": "3.14"}
-            ]'
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - id: choose
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        tier=full
+        if [ "$EVENT" = pull_request ]; then
+          builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/))'
+          code='^(src/|tests/|bindings/|web/)'
+          if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
+            echo "::warning::could not list changed files; running full tier"
+          elif changed=$(grep -E "$builds" <<<"$files"); then
+            echo "full: build/packaging/CI changes:"; echo "$changed"
+          elif changed=$(grep -E "$code" <<<"$files"); then
+            tier=code
+            echo "code: Rust + Linux x86/ARM Python tests:"; echo "$changed"
           else
-            python_tests='[
-              {"os": "ubuntu-latest", "python": "3.15"},
-              {"os": "ubuntu-24.04-arm", "python": "3.14"}
-            ]'
+            tier=docs
+            echo "docs: no code or packaging changes"
           fi
+        fi
 
-          wheels='[
-            {"platform": "linux-x86_64", "os": "ubuntu-latest", "target": "x86_64"},
-            {"platform": "linux-aarch64", "os": "ubuntu-24.04-arm", "target": "aarch64"},
-            {"platform": "macos-arm64", "os": "macos-latest", "target": "aarch64"},
-            {"platform": "macos-x86_64", "os": "macos-15-intel", "target": "x86_64"},
-            {"platform": "windows-x86_64", "os": "windows-latest", "target": "x64"}
+        if [ "$tier" = full ]; then
+          python_tests='[
+            {"os": "ubuntu-latest", "python": "3.11"},
+            {"os": "ubuntu-latest", "python": "3.12"},
+            {"os": "ubuntu-latest", "python": "3.13"},
+            {"os": "ubuntu-latest", "python": "3.14"},
+            {"os": "ubuntu-latest", "python": "3.15"},
+            {"os": "ubuntu-24.04-arm", "python": "3.14"},
+            {"os": "windows-latest", "python": "3.14"}
           ]'
+        else
+          python_tests='[
+            {"os": "ubuntu-latest", "python": "3.15"},
+            {"os": "ubuntu-24.04-arm", "python": "3.14"}
+          ]'
+        fi
 
-          full=false
-          if [ "$tier" = full ]; then full=true; fi
-          macos=$full
-          if [ "$EVENT" = pull_request ] || { [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; }; then
-            macos=false
-            wheels=$(jq '[.[] | select(.os | startswith("macos") | not)]' <<<"$wheels")
-          fi
+        wheels='[
+          {"platform": "linux-x86_64", "os": "ubuntu-latest", "target": "x86_64"},
+          {"platform": "linux-aarch64", "os": "ubuntu-24.04-arm", "target": "aarch64"},
+          {"platform": "macos-arm64", "os": "macos-latest", "target": "aarch64"},
+          {"platform": "macos-x86_64", "os": "macos-15-intel", "target": "x86_64"},
+          {"platform": "windows-x86_64", "os": "windows-latest", "target": "x64"}
+        ]'
 
-          {
-            echo "tier=$tier"
-            echo "full=$full"
-            echo "macos=$macos"
-            echo "python_tests=$(jq -c . <<<"$python_tests")"
-            echo "wheels=$(jq -c . <<<"$wheels")"
-          } >> "$GITHUB_OUTPUT"
+        full=false
+        if [ "$tier" = full ]; then full=true; fi
+        macos=$full
+        if [ "$EVENT" = pull_request ] || { [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; }; then
+          macos=false
+          wheels=$(jq '[.[] | select(.os | startswith("macos") | not)]' <<<"$wheels")
+        fi
+
+        {
+          echo "tier=$tier"
+          echo "full=$full"
+          echo "macos=$macos"
+          echo "python_tests=$(jq -c . <<<"$python_tests")"
+          echo "wheels=$(jq -c . <<<"$wheels")"
+        } >> "$GITHUB_OUTPUT"
 
   rust-check:
     name: Rust fmt, clippy, tests, and wasm32
@@ -113,28 +113,28 @@ jobs:
     if: needs.scope.outputs.tier != 'docs'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Run clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Run tests (default features)
-        run: cargo test
-      - name: Run tests (single-threaded / no rayon)
-        run: |
-          cargo test --no-default-features --no-run
-          cargo test --no-default-features --features kmeans --no-run
-          cargo test --no-default-features --features projection,cluster
-      - name: Check wasm32-unknown-unknown build
-        run: |
-          cargo check --no-default-features --target wasm32-unknown-unknown
-          cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+        targets: wasm32-unknown-unknown
+    - name: Check formatting
+      run: cargo fmt --all -- --check
+    - name: Run clippy
+      run: cargo clippy --all-targets -- -D warnings
+    - name: Run tests (default features)
+      run: cargo test
+    - name: Run tests (single-threaded / no rayon)
+      run: |
+        cargo test --no-default-features --no-run
+        cargo test --no-default-features --features kmeans --no-run
+        cargo test --no-default-features --features projection,cluster
+    - name: Check wasm32-unknown-unknown build
+      run: |
+        cargo check --no-default-features --target wasm32-unknown-unknown
+        cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
 
   msrv:
     name: Rust MSRV (1.85)
@@ -142,12 +142,12 @@ jobs:
     if: needs.scope.outputs.tier != 'docs'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.85.0
-      - name: Check workspace against MSRV
-        run: cargo check --workspace --locked
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@1.85.0
+    - name: Check workspace against MSRV
+      run: cargo check --workspace --locked
 
   web:
     name: WASM bindings and web demo
@@ -155,30 +155,30 @@ jobs:
     if: needs.scope.outputs.tier != 'docs'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
-      - uses: jetli/wasm-pack-action@v0.4.0
-        with:
-          version: "v0.13.1"
-      - uses: oven-sh/setup-bun@v2
-      - name: Check WASM crate fmt and clippy
-        run: |
-          cargo fmt --manifest-path bindings/wasm/Cargo.toml -- --check
-          cargo clippy --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
-      - name: Build WASM bindings
-        run: wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
-      - name: Check, test, and build web app
-        working-directory: web
-        run: |
-          bun install --frozen-lockfile
-          bun run check
-          bun test tests
-          bun run build
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+        targets: wasm32-unknown-unknown
+    - uses: jetli/wasm-pack-action@v0.4.0
+      with:
+        version: v0.13.1
+    - uses: oven-sh/setup-bun@v2
+    - name: Check WASM crate fmt and clippy
+      run: |
+        cargo fmt --manifest-path bindings/wasm/Cargo.toml -- --check
+        cargo clippy --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
+    - name: Build WASM bindings
+      run: wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
+    - name: Check, test, and build web app
+      working-directory: web
+      run: |
+        bun install --frozen-lockfile
+        bun run check
+        bun test tests
+        bun run build
 
   python-test:
     name: Python (${{ matrix.os }}, ${{ matrix.python }})
@@ -190,23 +190,23 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.scope.outputs.python_tests) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Build abi3 wheel and run pytest
-        shell: bash
-        working-directory: bindings/python
-        env:
-          CARGO_PROFILE_RELEASE_LTO: false
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-        run: |
-          uvx maturin build --release --locked --out wheels
-          uv run --isolated --no-project --python "${{ matrix.python }}" \
-            --with wheels/*.whl --with pytest --with scikit-learn pytest tests/
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+      with:
+        python-version: ${{ matrix.python }}
+    - name: Build abi3 wheel and run pytest
+      shell: bash
+      working-directory: bindings/python
+      env:
+        CARGO_PROFILE_RELEASE_LTO: false
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      run: |
+        uvx maturin build --release --locked --out wheels
+        uv run --isolated --no-project --python "${{ matrix.python }}" \
+          --with wheels/*.whl --with pytest --with scikit-learn pytest tests/
 
   macos:
     name: macOS (Rust tests + Python 3.14)
@@ -214,25 +214,25 @@ jobs:
     if: needs.scope.outputs.macos == 'true'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          python-version: "3.14"
-      - name: Run Rust workspace tests
-        run: cargo test --workspace
-      - name: Build abi3 wheel and run pytest
-        shell: bash
-        working-directory: bindings/python
-        env:
-          CARGO_PROFILE_RELEASE_LTO: false
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-        run: |
-          uvx maturin build --release --locked --out wheels
-          uv run --isolated --no-project --python 3.14 \
-            --with wheels/*.whl --with pytest --with scikit-learn pytest tests/
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+      with:
+        python-version: '3.14'
+    - name: Run Rust workspace tests
+      run: cargo test --workspace
+    - name: Build abi3 wheel and run pytest
+      shell: bash
+      working-directory: bindings/python
+      env:
+        CARGO_PROFILE_RELEASE_LTO: false
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      run: |
+        uvx maturin build --release --locked --out wheels
+        uv run --isolated --no-project --python 3.14 \
+          --with wheels/*.whl --with pytest --with scikit-learn pytest tests/
 
   sdist:
     name: Python sdist (build, twine check, isolated install)
@@ -240,21 +240,21 @@ jobs:
     if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: false
-      - name: Build and verify sdist
-        shell: bash
-        run: make check-dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist-sdist
-          path: bindings/python/dist/*.tar.gz
-          retention-days: 7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+      with:
+        enable-cache: false
+    - name: Build and verify sdist
+      shell: bash
+      run: make check-dist
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+      with:
+        name: dist-sdist
+        path: bindings/python/dist/*.tar.gz
+        retention-days: 7
 
   wheels:
     name: Wheel (${{ matrix.platform }})
@@ -266,37 +266,37 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.scope.outputs.wheels) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          command: build
-          working-directory: bindings/python
-          target: ${{ matrix.target }}
-          manylinux: auto
-          args: --release --locked --out dist
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: false
-      - name: Verify cp311-abi3 wheel on Python 3.11 and 3.15
-        shell: bash
-        run: |
-          ls bindings/python/dist/*.whl | grep -q -- '-cp311-abi3-' || {
-            echo "expected a cp311-abi3 wheel: $(ls bindings/python/dist/*.whl)"
-            exit 1
-          }
-          for py in 3.11 3.15; do
-            echo "=== Testing wheel on Python $py ==="
-            uv run --isolated --no-project --python "$py" \
-              --with bindings/python/dist/*.whl --with pytest --with scikit-learn \
-              pytest bindings/python/tests/
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist-wheel-${{ matrix.platform }}
-          path: bindings/python/dist/*.whl
-          retention-days: 7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b   # v1.51.0
+      with:
+        command: build
+        working-directory: bindings/python
+        target: ${{ matrix.target }}
+        manylinux: auto
+        args: --release --locked --out dist
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+      with:
+        enable-cache: false
+    - name: Verify cp311-abi3 wheel on Python 3.11 and 3.15
+      shell: bash
+      run: |
+        ls bindings/python/dist/*.whl | grep -q -- '-cp311-abi3-' || {
+          echo "expected a cp311-abi3 wheel: $(ls bindings/python/dist/*.whl)"
+          exit 1
+        }
+        for py in 3.11 3.15; do
+          echo "=== Testing wheel on Python $py ==="
+          uv run --isolated --no-project --python "$py" \
+            --with bindings/python/dist/*.whl --with pytest --with scikit-learn \
+            pytest bindings/python/tests/
+        done
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+      with:
+        name: dist-wheel-${{ matrix.platform }}
+        path: bindings/python/dist/*.whl
+        retention-days: 7
 
   # Single required status check. Every job enabled by scope must succeed and
   # every disabled job must be skipped.
@@ -306,30 +306,30 @@ jobs:
     needs: [scope, rust-check, msrv, web, python-test, macos, sdist, wheels]
     runs-on: ubuntu-latest
     steps:
-      - name: Every enabled job succeeded, and every other was skipped
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          TIER: ${{ needs.scope.outputs.tier }}
-          MACOS: ${{ needs.scope.outputs.macos }}
-        run: |
-          echo "tier: ${TIER:-unknown}; macOS: ${MACOS:-unknown}"
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
-          jq -e --arg tier "$TIER" --arg macos "$MACOS" '
-            ($tier == "full") as $full
-            | ($tier == "full" or $tier == "code") as $code
-            | {
-                scope: true,
-                "rust-check": $code,
-                msrv: $code,
-                web: $code,
-                "python-test": $code,
-                macos: ($macos == "true"),
-                sdist: $full,
-                wheels: $full
-              } as $enabled
-            | ($tier == "full" or $tier == "code" or $tier == "docs")
-              and ($macos == "false" or ($macos == "true" and $full))
-              and (keys == ($enabled | keys))
-              and all(to_entries[];
-                .value.result == (if $enabled[.key] then "success" else "skipped" end))
-          ' <<<"$RESULTS" >/dev/null
+    - name: Every enabled job succeeded, and every other was skipped
+      env:
+        RESULTS: ${{ toJSON(needs) }}
+        TIER: ${{ needs.scope.outputs.tier }}
+        MACOS: ${{ needs.scope.outputs.macos }}
+      run: |
+        echo "tier: ${TIER:-unknown}; macOS: ${MACOS:-unknown}"
+        jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+        jq -e --arg tier "$TIER" --arg macos "$MACOS" '
+          ($tier == "full") as $full
+          | ($tier == "full" or $tier == "code") as $code
+          | {
+              scope: true,
+              "rust-check": $code,
+              msrv: $code,
+              web: $code,
+              "python-test": $code,
+              macos: ($macos == "true"),
+              sdist: $full,
+              wheels: $full
+            } as $enabled
+          | ($tier == "full" or $tier == "code" or $tier == "docs")
+            and ($macos == "false" or ($macos == "true" and $full))
+            and (keys == ($enabled | keys))
+            and all(to_entries[];
+              .value.result == (if $enabled[.key] then "success" else "skipped" end))
+        ' <<<"$RESULTS" >/dev/null

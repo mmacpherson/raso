@@ -1,7 +1,7 @@
-[deps]
-JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
-ManifoldLearning = "06eb3307-b2af-5a2a-abea-d33192699d32"
-
 [compat]
 ManifoldLearning = "=0.9.0"
 julia = "1.13"
+
+[deps]
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+ManifoldLearning = "06eb3307-b2af-5a2a-abea-d33192699d32"

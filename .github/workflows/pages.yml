@@ -4,12 +4,12 @@ on:
   push:
     branches: [main]
     paths:
-      - src/**
-      - Cargo.toml
-      - Cargo.lock
-      - bindings/wasm/**
-      - web/**
-      - .github/workflows/pages.yml
+    - src/**
+    - Cargo.toml
+    - Cargo.lock
+    - bindings/wasm/**
+    - web/**
+    - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
@@ -26,47 +26,47 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1    # v7.0.1
+      with:
+        persist-credentials: false
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
 
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
+    - name: Install wasm-pack
+      uses: jetli/wasm-pack-action@v0.4.0
 
-      - name: Build WASM bindings
-        run: wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
+    - name: Build WASM bindings
+      run: wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+    - name: Set up Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: latest
 
-      - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
+    - name: Install web dependencies
+      working-directory: web
+      run: bun install --frozen-lockfile
 
-      - name: Check projection UI and WASM contracts
-        working-directory: web
-        run: bun run check && bun test tests
+    - name: Check projection UI and WASM contracts
+      working-directory: web
+      run: bun run check && bun test tests
 
-      - name: Build Pages app
-        working-directory: web
-        env:
-          VITE_BASE: /raso/
-        run: bun run build
+    - name: Build Pages app
+      working-directory: web
+      env:
+        VITE_BASE: /raso/
+      run: bun run build
 
-      - name: Configure Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6
+    - name: Configure Pages
+      uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d    # v6
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5
-        with:
-          path: web/dist
+    - name: Upload Pages artifact
+      uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9    # v5
+      with:
+        path: web/dist
 
   deploy:
     environment:
@@ -76,6 +76,6 @@ jobs:
     needs: build
     timeout-minutes: 10
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5
+    - name: Deploy to GitHub Pages
+      id: deployment
+      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346    # v5
