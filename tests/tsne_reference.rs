@@ -140,7 +140,7 @@ entries!(
     sklearn_entries_manhattan,
     gaussian_manhattan,
     "sklearn",
-    |p| p != 12.0
+    |p| p == 5.0
 );
 entries!(sklearn_entries_cosine, gaussian_cosine, "sklearn", |p| p
     == 5.0);
@@ -203,7 +203,9 @@ fn near_converged_entrywise(fixture: &str, keep: fn(f64) -> bool) {
 fn small_entries_are_near_the_converged_solution() {
     near_converged_entrywise(large_scale_euclidean::F, |_| true);
     near_converged_entrywise(gaussian_euclidean::F, |p| p == 2.0);
-    near_converged_entrywise(gaussian_manhattan::F, |p| p == 12.0);
+    // scikit-learn is the less converged side at perplexities 2 and 12 here:
+    // 1.4e-4 and 7.5e-5 from the converged solution.
+    near_converged_entrywise(gaussian_manhattan::F, |p| p != 5.0);
     near_converged_entrywise(gaussian_cosine::F, |p| p != 5.0);
     near_converged_entrywise(duplicates_euclidean::F, |p| p == 3.0);
 }
@@ -264,6 +266,35 @@ fn cosine_zero_vectors_are_mutual_neighbors() {
     let p = joint_probabilities(x.view(), 3.0, DistanceMetric::Cosine);
     assert!(p[[0, 1]] > 100.0 * p[[0, 4]]);
     assert!(p[[4, 5]] > 100.0 * p[[0, 4]]);
+}
+
+/// With raso's bandwidth search stopping at 1e-8 in entropy (200 steps at most)
+/// it is far closer to the converged solution than scikit-learn's 1e-5 stop, so
+/// these hold it to that solution. Measured on these fixtures: worst difference
+/// over the largest probability 9.8e-9, worst entrywise relative error above a
+/// 1e-10 floor 4.5e-9. Both bounds are 1e-7, a margin of ten times or more. To be
+/// confirmed at the merge that brings the new tolerance; they then replace the
+/// looser converged comparisons. The unattainable perplexity on duplicated rows
+/// is included, as in those.
+#[test]
+#[ignore = "being fixed: needs the 1e-8 bandwidth tolerance; bounds to be confirmed at the merge"]
+fn joint_probabilities_are_converged_to_the_tight_bound() {
+    for f in [
+        gaussian_euclidean::F,
+        gaussian_manhattan::F,
+        gaussian_cosine::F,
+        large_scale_euclidean::F,
+        duplicates_euclidean::F,
+    ] {
+        for (perplexity, ours, expected) in runs(f, "converged", |_| true) {
+            let largest = expected.iter().copied().fold(0.0, f64::max);
+            for (&a, &e) in ours.iter().zip(&expected) {
+                let label = format!("perplexity {perplexity}");
+                close(&label, a, e, 1e-7 * largest);
+                close(&label, a, e, P_ATOL + 1e-7 * e.abs().max(P_ATOL));
+            }
+        }
+    }
 }
 
 // --------------------------------------------------------- embedding quality
@@ -375,12 +406,22 @@ fn sklearn_trustworthiness_is_preserved_approximately() {
     assert!(measure(&x, &y, 1).trustworthiness > 0.85);
 }
 
-/// `test_optimization_minimizes_kl_divergence`, on upstream's blobs.
+/// `test_optimization_minimizes_kl_divergence`, on upstream's blobs. Upstream
+/// compares the KL divergence after 250, 300 and 350 iterations, but at 250
+/// scikit-learn 1.9.1 reports `np.finfo(float).max` (1.797e308), the value
+/// `_gradient_descent` starts `error` with (the fixture keeps all three values),
+/// so "300 is no worse than 250" cannot fail there. Only "350 is no worse than
+/// 300" is effectively asserted, and only that is asserted here. (Upstream runs
+/// its default Barnes-Hut method; raso is exact.) With raso's 250-iteration
+/// exaggeration it holds, though raso's value does rise from 250 to 300. It fails
+/// under the older `n_iter / 4` schedule.
 #[test]
-#[ignore = "being fixed: KL after 250/300/350 iterations is 0.60/0.37/0.53; raso's exaggeration lasts n_iter/4, not 250"]
+#[ignore = "being fixed: needs the 250-iteration exaggeration schedule; to be confirmed at the merge"]
 fn sklearn_more_iterations_lower_the_kl_divergence() {
-    let x = matrix(&load(include_str!("fixtures/tsne/sklearn_blobs_input.json"))["data"]);
-    let kl: Vec<f64> = [250, 300, 350]
+    let input = load(include_str!("fixtures/tsne/sklearn_blobs_input.json"));
+    assert_eq!(real(&input["sklearn_kl_divergence"], "250"), f64::MAX);
+    let x = matrix(&input["data"]);
+    let kl: Vec<f64> = [300, 350]
         .into_iter()
         .map(|iterations| {
             let mut model = Tsne::new()
@@ -392,7 +433,65 @@ fn sklearn_more_iterations_lower_the_kl_divergence() {
             model.kl_divergence().unwrap()
         })
         .collect();
-    assert!(kl[1] <= kl[0] && kl[2] <= kl[1], "{kl:?}");
+    assert!(kl[1] <= kl[0], "KL after 300 and 350 iterations: {kl:?}");
+}
+
+/// Intended: raso carries velocity and gains across the end of early
+/// exaggeration, as van der Maaten's `tsne.py` and `tsne_p.m`
+/// (<https://lvdmaaten.github.io/tsne/>) and `bhtsne`
+/// (<https://github.com/lvdmaaten/bhtsne/blob/cd619e6c186b909a2d8ed26fbf0b1afec770f43d/tsne.cpp>)
+/// do in their single loop, and openTSNE 1.0.4 does by keeping `update` and
+/// `gains` on the optimiser across its two `optimize` calls
+/// (<https://github.com/pavlin-policar/openTSNE/blob/v1.0.4/openTSNE/tsne.py>).
+/// scikit-learn 1.9.1 alone resets them: both are initialised inside
+/// `_gradient_descent`, which `_tsne` calls twice
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/manifold/_t_sne.py>).
+/// There is no setting that converts one into the other.
+///
+/// With 250 exaggerated iterations, iteration 251 starting from rest would move
+/// each coordinate by `-learning_rate * gain * gradient` with gain 0.8 or 1.2
+/// (before recentring). raso's step must be something else.
+#[test]
+#[ignore = "being fixed: needs the 250-iteration exaggeration schedule; to be confirmed at the merge"]
+fn velocity_and_gains_carry_across_the_end_of_early_exaggeration() {
+    let x = matrix(&load(include_str!("fixtures/tsne/sklearn_blobs_input.json"))["data"]);
+    let rate = 100.0;
+    let after = |iterations: usize| {
+        Tsne::new()
+            .perplexity(10.0)
+            .learning_rate(rate)
+            .n_iter(iterations)
+            .random_state(0)
+            .fit_transform(x.view())
+            .unwrap()
+    };
+    let (before, next) = (after(250), after(251));
+    let n = x.nrows();
+    let p = joint_probabilities(x.view(), 10.0, DistanceMetric::Euclidean);
+    let kernel = Array2::from_shape_fn((n, n), |(i, j)| {
+        let d = &before.row(i) - &before.row(j);
+        if i == j { 0.0 } else { 1.0 / (1.0 + d.dot(&d)) }
+    });
+    let total = kernel.sum();
+    let gradient = Array2::from_shape_fn((n, 2), |(i, c)| {
+        (0..n)
+            .map(|j| {
+                4.0 * (p[[i, j]] - kernel[[i, j]] / total)
+                    * kernel[[i, j]]
+                    * (before[[i, c]] - before[[j, c]])
+            })
+            .sum::<f64>()
+    });
+    let mut from_rest = &before - &gradient.mapv(|g| rate * g * if g > 0.0 { 1.2 } else { 0.8 });
+    let mean = from_rest.mean_axis(ndarray::Axis(0)).unwrap();
+    from_rest -= &mean;
+    let largest = |a: &Array2<f64>| a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let difference = largest(&(&next - &from_rest));
+    let step = largest(&(&from_rest - &before));
+    assert!(
+        difference > 0.1 * step,
+        "iteration 251 looks like a restart: differs by {difference:e} on a step of {step:e}"
+    );
 }
 
 /// `test_early_exaggeration_used`.

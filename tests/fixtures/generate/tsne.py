@@ -126,4 +126,14 @@ for name, x in datasets():
 
 # Input of scikit-learn's test_optimization_minimizes_kl_divergence.
 x, _ = make_blobs(n_features=3, random_state=np.random.RandomState(0))
-write("tsne/sklearn_blobs_input.json", "tsne.py", packages, {"data": x.tolist()})
+# What upstream's own run reports there (default Barnes-Hut method). At 250
+# iterations it is np.finfo(float).max, the value `error` starts with.
+reported = {
+    str(n): float(
+        TSNE(n_components=2, init="random", perplexity=10, learning_rate=100.0, max_iter=n, random_state=0)
+        .fit(x)
+        .kl_divergence_
+    )
+    for n in [250, 300, 350]
+}
+write("tsne/sklearn_blobs_input.json", "tsne.py", packages, {"data": x.tolist(), "sklearn_kl_divergence": reported})

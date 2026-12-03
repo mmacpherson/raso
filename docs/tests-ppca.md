@@ -26,4 +26,4 @@ raso matches the maximum-likelihood solution (divisor n). scikit-learn and Multi
 | Mean, noise variance, log likelihood vs closed-form maximum likelihood | matches reference |  |
 | Divisor | intended difference | raso uses n; multiply scikit-learn and MultivariateStats by (n - 1)/n |
 | Covariance on the `tall` input; accuracy at default `tol` | open (being fixed) | EM stalls 1.1e-6 to 1.9e-6 away; defaults were 0.4% to 4.4% away when measured before the fix |
-| `inverse_transform` keeps posterior shrinkage | open (undecided) | MultivariateStats removes it |
+| `inverse_transform` keeps posterior shrinkage | open (being fixed) | To become the optimal reconstruction, as MultivariateStats computes; the generative mapping moves to its own method |
