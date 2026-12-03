@@ -292,3 +292,6 @@ __all__ = ["HDBSCAN", "MDS", "PCA", "PPCA", "TSNE", "UMAP"]
 
 from ._dr import TruncatedSVD, KernelPCA, SpectralEmbedding, Isomap, PaCMAP
 __all__ += ["TruncatedSVD", "KernelPCA", "SpectralEmbedding", "Isomap", "PaCMAP"]
+
+from ._cluster import KMeans, DBSCAN, AgglomerativeClustering, GaussianMixture
+__all__ += ["KMeans", "DBSCAN", "AgglomerativeClustering", "GaussianMixture"]

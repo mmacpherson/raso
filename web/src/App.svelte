@@ -306,7 +306,7 @@
     </div>
     <p class="subtitle">
       Pure-Rust <strong>linear and nonlinear projections</strong> and
-      <strong>density clustering</strong> — running 100% in your browser.
+      <strong>clustering</strong> — running 100% in your browser.
     </p>
   </header>
 
@@ -557,14 +557,16 @@
         </p>
       </article>
       <article>
-        <h3>2. HDBSCAN — Finding density islands</h3>
+        <h3>2. Clustering — Grouping original features</h3>
         <p>
-          Unlike k-means, HDBSCAN does not require choosing <em>k</em> upfront
-          and handles non-convex shapes and varying densities. It computes each
-          point's core distance, builds a minimum spanning tree of
-          mutual-reachability distances, condenses the hierarchy by
-          <code>min_cluster_size</code>, and extracts the most persistent
-          clusters (EOM or Leaf), leaving sparse outliers as noise.
+          k-Means assigns points to the nearest of <em>k</em> centroids. Gaussian
+          mixtures fit overlapping ellipsoidal groups and estimate membership
+          probabilities. Agglomerative clustering builds a hierarchy with the
+          selected linkage; Ward minimizes the increase in within-cluster variance.
+          DBSCAN finds connected dense regions at a fixed radius, while HDBSCAN
+          extracts persistent groups across density levels. Both density methods
+          can mark sparse points as noise. The comparison view fits these methods
+          to original features and shares their labels across both projections.
         </p>
       </article>
     </div>

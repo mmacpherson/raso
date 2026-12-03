@@ -25,3 +25,21 @@ rather than inventing links.
 
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
 method semantics, complexity, feature flags, and the interactive WebAssembly demo.
+
+## Clustering
+
+`KMeans`, `DBSCAN`, `AgglomerativeClustering`, and `GaussianMixture` implement
+`fit`, `fit_predict`, `get_params`, `set_params`, and `n_features_in_`.
+KMeans additionally supports `predict`, `transform`, `fit_transform`, and `score`;
+GaussianMixture supports `predict`, `predict_proba`, `score_samples`, `score`,
+`aic`, and `bic`. DBSCAN/hierarchical clustering have no unseen-sample prediction.
+Fits accept finite dense real matrices. Sparse and complex matrices are unsupported.
+`random_state=None` uses seed 42; explicit seeds are unsigned 64-bit integers.
+The GMM `covariances_` shapes match sklearn's full/diag/spherical/tied layouts.
+`converged_` is false when the iteration budget is exhausted; inspect it before
+using a limited-iteration fit. The API supports the listed parameters, rather
+than every sklearn solver/initialization option.
+
+Fitted KMeans and GaussianMixture currently hold native state that is not
+pickleable. Use parameter cloning for fresh estimators; fitted-model joblib
+persistence and multiprocessing return-estimator workflows are not supported.

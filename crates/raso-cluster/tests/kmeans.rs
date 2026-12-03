@@ -1,5 +1,5 @@
 //! Test-first KMeans contracts; provenance is in docs/tests-kmeans.md.
-use ndarray::{array, Array2};
+use ndarray::{Array2, array};
 use proptest::prelude::*;
 use raso_cluster::KMeans;
 
@@ -43,7 +43,7 @@ fn known_centers_inertia_and_out_of_sample_distances() {
     let labels = m.fit_predict(x.view()).unwrap();
     assert_eq!(&labels, m.labels().unwrap());
     close(m.inertia().unwrap(), 4., 1e-12);
-    let q = array![[-1., 3.], [11., 4.], [5., 0.]];
+    let q: Array2<f64> = array![[-1., 3.], [11., 4.], [5., 0.]];
     let distances = m.transform(q.view()).unwrap();
     let c = m.cluster_centers().unwrap();
     for j in 0..2 {
@@ -86,11 +86,13 @@ fn finite_centers_despite_large_constant_and_small_scale() {
         .fit(Array2::from_elem((8, 2), 1e308).view())
         .unwrap();
     close(constant.inertia().unwrap(), 0., 0.);
-    assert!(constant
-        .cluster_centers()
-        .unwrap()
-        .iter()
-        .all(|&v| v == 1e308));
+    assert!(
+        constant
+            .cluster_centers()
+            .unwrap()
+            .iter()
+            .all(|&v| v == 1e308)
+    );
     for scale in [1e-150, 1e-12, 1., 1e12, 1e150] {
         let x = array![[-2. * scale], [0.], [10. * scale], [12. * scale]];
         let mut m = KMeans::new().n_clusters(2).tol(0.).random_state(2);
@@ -180,5 +182,45 @@ proptest! {
         assert_consistent(&m,&x);
         prop_assert!(m.inertia().unwrap().is_finite() && m.inertia().unwrap()>=0.);
         prop_assert!((1..=300).contains(&m.n_iter().unwrap()));
+    }
+}
+
+#[test]
+fn large_offset_preserves_small_but_representable_variation() {
+    let x = array![[1e16], [1e16 + 2.], [1e16 + 4.]];
+    let mut m = KMeans::new().n_clusters(1);
+    m.fit(x.view()).unwrap();
+    assert_eq!(m.cluster_centers().unwrap()[[0, 0]], 1e16 + 2.);
+    assert_eq!(m.inertia(), Some(8.));
+}
+
+#[test]
+fn rigid_transform_and_row_permutation_preserve_separated_partition() {
+    let x = array![[-2., 1.], [0., 1.], [10., 1.], [12., 1.]];
+    let mut base = KMeans::new().n_clusters(2).n_init(20);
+    base.fit(x.view()).unwrap();
+    let order = [2, 0, 3, 1];
+    // Quarter-turn rotation, translation, and sample permutation.
+    let y = Array2::from_shape_fn((4, 2), |(i, j)| {
+        if j == 0 {
+            100. - x[[order[i], 1]]
+        } else {
+            -30. + x[[order[i], 0]]
+        }
+    });
+    let mut transformed = KMeans::new().n_clusters(2).n_init(20);
+    transformed.fit(y.view()).unwrap();
+    close(
+        base.inertia().unwrap(),
+        transformed.inertia().unwrap(),
+        1e-12,
+    );
+    for i in 0..4 {
+        for j in 0..4 {
+            assert_eq!(
+                base.labels().unwrap()[order[i]] == base.labels().unwrap()[order[j]],
+                transformed.labels().unwrap()[i] == transformed.labels().unwrap()[j]
+            );
+        }
     }
 }

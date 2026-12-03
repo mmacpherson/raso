@@ -32,3 +32,16 @@ posteriors (log-sum-exp), finite iteration-limited fits, and proptest-generated
 translation/scale/row-permutation equivariance in the unique one-component case.
 Multi-component permutation invariance is deliberately not required: seeded
 initialization samples indices and local optima can legitimately differ.
+
+An additional overlapping-components differential fixture was generated with
+scikit-learn 1.9.1, GaussianMixture(2, covariance_type=type, reg_covar=0.1,
+n_init=20, max_iter=2000, tol=1e-10, random_state=42), on the ten rows embedded
+in `overlapping_components_match_sklearn_1_9_1_likelihood`. Its four final
+mean likelihoods exercise iterative soft responsibility updates, beyond the
+closed-form red-phase fixtures. This was added during implementation verification.
+
+Independent numerical cross-review added distant duplicate components at
+separations 1e12, 1e150 and 1e154. Exact component centers and regularization
+must survive both centered-moment calculations and vanishing competing
+component densities. All covariance types must retain the closed-form finite
+mixture log likelihood. Zero responsibility rows must not corrupt moments.

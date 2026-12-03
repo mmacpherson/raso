@@ -1,3 +1,4 @@
+mod cluster;
 mod dr_suite;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
@@ -392,6 +393,7 @@ fn _tsne_fit_transform<'py>(
 #[pymodule]
 fn _raso(m: &Bound<'_, PyModule>) -> PyResult<()> {
     dr_suite::register(m)?;
+    cluster::register(m)?;
     m.add_class::<PyUmapModel>()?;
     m.add_class::<PyPcaModel>()?;
     m.add_class::<PyPpcaModel>()?;

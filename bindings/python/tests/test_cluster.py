@@ -95,3 +95,79 @@ def test_invalid_data(model):
 
 def test_ward_rejects_non_euclidean():
     with pytest.raises(ValueError): AgglomerativeClustering(linkage="ward", metric="cosine").fit(X)
+
+
+@pytest.mark.parametrize("factory", [
+    lambda: KMeans(n_clusters=2), DBSCAN, AgglomerativeClustering, GaussianMixture,
+])
+def test_complex_input_rejected_without_silent_cast(factory):
+    x = X.astype(np.complex128)
+    x[0, 0] += 3j
+    with pytest.raises(ValueError, match="[Cc]omplex"):
+        factory().fit(x)
+
+
+@pytest.mark.parametrize("model", [
+    KMeans(n_clusters=-1), KMeans(n_init=-1), KMeans(max_iter=-1),
+    KMeans(n_clusters=1.5), KMeans(random_state=-1),
+    DBSCAN(min_samples=-1), DBSCAN(min_samples=2.5),
+    AgglomerativeClustering(n_clusters=-1),
+    GaussianMixture(n_components=-1), GaussianMixture(n_init=-1),
+    GaussianMixture(max_iter=-1), GaussianMixture(random_state=-1),
+])
+def test_invalid_integer_parameters_are_value_errors(model):
+    with pytest.raises(ValueError):
+        model.fit(X)
+
+
+@pytest.mark.parametrize("factory,methods", [
+    (lambda: KMeans(n_clusters=2), ["predict", "transform", "score"]),
+    (GaussianMixture, ["predict", "predict_proba", "score_samples", "score", "aic", "bic"]),
+])
+def test_unfitted_errors_and_prediction_validation(factory, methods):
+    sklearn_exceptions = pytest.importorskip("sklearn.exceptions")
+    model = factory()
+    for method in methods:
+        with pytest.raises(sklearn_exceptions.NotFittedError):
+            getattr(model, method)(X)
+    model.fit(X)
+    for method in methods:
+        with pytest.raises(ValueError):
+            getattr(model, method)(X[:, :1])
+        with pytest.raises(ValueError):
+            getattr(model, method)(np.array([[np.inf, 0.]]))
+        with pytest.raises(ValueError):
+            getattr(model, method)(X.astype(complex) + 1j)
+
+
+@pytest.mark.parametrize("factory", [
+    lambda: KMeans(n_clusters=2), DBSCAN, AgglomerativeClustering, GaussianMixture,
+])
+def test_failed_refit_preserves_public_fitted_state(factory):
+    model = factory().fit(X)
+    before = model.labels_.copy()
+    with pytest.raises(ValueError):
+        model.fit(np.array([[np.nan, 0.], [1., 1.]]))
+    np.testing.assert_array_equal(model.labels_, before)
+    assert model.n_features_in_ == X.shape[1]
+    if hasattr(model, "predict"):
+        np.testing.assert_array_equal(model.predict(X), before)
+
+
+@pytest.mark.parametrize("factory,param", [
+    (lambda: KMeans(n_clusters=2), "n_clusters"),
+    (lambda: GaussianMixture(n_components=2), "n_components"),
+])
+def test_set_params_does_not_mutate_previous_fit(factory, param):
+    model = factory().fit(X)
+    before = model.predict(X).copy()
+    model.set_params(**{param: 1})
+    np.testing.assert_array_equal(model.predict(X), before)
+    model.fit(X)
+    assert len(np.unique(model.predict(X))) == 1
+
+
+@pytest.mark.parametrize("model", [KMeans(), DBSCAN(), AgglomerativeClustering(), GaussianMixture()])
+def test_sklearn_clusterer_tags(model):
+    base = pytest.importorskip("sklearn.base")
+    assert base.is_clusterer(model)

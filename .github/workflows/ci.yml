@@ -131,7 +131,7 @@ jobs:
       - name: Check wasm32-unknown-unknown build
         run: |
           cargo check --workspace --no-default-features --target wasm32-unknown-unknown
-          cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds,svd,kernel-pca,spectral,isomap,pacmap --target wasm32-unknown-unknown
+          cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds,svd,kernel-pca,spectral,isomap,pacmap,cluster --target wasm32-unknown-unknown
 
   msrv:
     name: Rust MSRV (1.85)

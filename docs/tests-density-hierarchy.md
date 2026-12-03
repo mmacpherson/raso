@@ -16,3 +16,9 @@ The DBSCAN shared-border fixture uses `[-1.9,-1.8,-1.7,-1,0,1,1.7,1.8,1.9]`, eps
 Project-specific contracts tested beyond sklearn: singleton hierarchy support; zero-vector cosine distance zero for two zero vectors and one for only one zero vector; deterministic ties; full merge history regardless of requested cut. sklearn itself rejects zero vectors for cosine hierarchy, so that convention is not claimed as differential parity.
 
 Property tests verify DBSCAN reflection/translation/scale invariance and hierarchy exact cut cardinality, valid child references, single use of active nodes, finite nonnegative monotone heights. Extreme representable scales exercise stable Ward calculations without squaring raw coordinates. Validation tests cover empty/no-feature/nonfinite inputs and invalid hyperparameters.
+
+## Implementation and verification
+
+DBSCAN precomputes exact neighborhoods, then expands core points in input order. Agglomerative clustering maintains a deterministic minimum-pair heap with obsolete-node pruning, a triangular distance cache, and Lance–Williams updates; this takes O(n²) storage and O(n² log n) heap work. Average linkage uses bounded interpolation; Ward scales distances before squaring. Failed fits retain the previous successful model, consistent with the other estimators.
+
+All 11 density/hierarchy tests pass with default features and `--no-default-features`; `cargo clippy -p raso-cluster --all-targets -- -D warnings` passed. Rotation and tie-free row permutation fixtures exercise partition invariance without assuming stable numeric label IDs.

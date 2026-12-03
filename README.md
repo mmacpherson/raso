@@ -18,7 +18,7 @@
 
 **High dimensions, low profile.**
 
-Pure-Rust dimensionality reduction and density clustering with Python `cp311-abi3` wheels (Python 3.11–3.15), WebAssembly bindings, and an [interactive comparison demo](https://mmacpherson.github.io/raso/). Methods include PCA, PPCA, truncated SVD, kernel PCA, classical MDS, spectral embedding, Isomap, PaCMAP, UMAP, t-SNE, and HDBSCAN—with no Numba, LLVM, or native BLAS/LAPACK dependencies.
+Pure-Rust dimensionality reduction and clustering with Python `cp311-abi3` wheels (Python 3.11–3.15), WebAssembly bindings, and an [interactive comparison demo](https://mmacpherson.github.io/raso/). Methods include PCA, PPCA, truncated SVD, kernel PCA, classical MDS, spectral embedding, Isomap, PaCMAP, UMAP, t-SNE, HDBSCAN, k-means, DBSCAN, agglomerative clustering, and Gaussian mixtures—with no Numba, LLVM, or native BLAS/LAPACK dependencies.
 
 *Raso* (Spanish: flat, level, open, unobstructed) is about flattening high-dimensional embeddings into a 2D/3D plane where structure and clusters become legible.
 
@@ -43,7 +43,7 @@ kpca = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
 pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
 
-All 11 estimators (`PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`, `SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, `HDBSCAN`) accept dense NumPy-compatible array-like inputs and follow a scikit-learn-compatible API (`fit`, `fit_transform`, `transform`, `fit_predict`, `get_params`, `set_params`, cloning/pipeline protocol) without requiring `scikit-learn` at runtime.
+All 15 estimators (`PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`, `SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, `HDBSCAN`, `KMeans`, `DBSCAN`, `AgglomerativeClustering`, `GaussianMixture`) accept dense NumPy-compatible array-like inputs and follow a scikit-learn-compatible API (`fit`, `fit_transform`, `transform`, `fit_predict`, `get_params`, `set_params`, cloning/pipeline protocol) without requiring `scikit-learn` at runtime.
 
 ### Rust
 
@@ -91,7 +91,8 @@ raso = { version = "0.2", default-features = false, features = ["pca", "mds", "u
 
 | Crate | Purpose |
 | --- | --- |
-| [`raso`](crates/raso) | Feature-gated facade: `pca`, `svd`, `kernel-pca`, `mds`, `spectral`, `isomap`, `pacmap`, `umap`, `tsne`, `hdbscan`, and `parallel` |
+| [`raso`](crates/raso) | Feature-gated facade: `pca`, `svd`, `kernel-pca`, `mds`, `spectral`, `isomap`, `pacmap`, `umap`, `tsne`, `hdbscan`, `cluster`, and `parallel` |
+| [`raso-cluster`](crates/raso-cluster) | K-means++, exact DBSCAN, full hierarchical linkage trees, Gaussian EM with four covariance types |
 | [`raso-pca`](crates/raso-pca) | Exact centered PCA, low-rank PPCA EM, uncentered truncated SVD and kernel PCA |
 | [`raso-mds`](crates/raso-mds) | Classical MDS from features or precomputed distances |
 | [`raso-manifold`](crates/raso-manifold) | Spectral embedding (Laplacian Eigenmaps), reusable exact kNN graph and Isomap |
@@ -181,3 +182,32 @@ cargo check --workspace --no-default-features --target wasm32-unknown-unknown
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Clustering in original feature space
+
+```python
+from raso import KMeans, DBSCAN, AgglomerativeClustering, GaussianMixture
+labels = KMeans(n_clusters=4, random_state=42).fit_predict(X)
+mixture = GaussianMixture(n_components=4, covariance_type="diag", random_state=42).fit(X)
+probabilities = mixture.predict_proba(X)
+```
+
+Rust exposes these methods under `raso::cluster` (feature `cluster`, enabled by
+ default), or directly through `raso-cluster`. The new crate is serial and has an
+ empty `parallel` feature for workspace compatibility; it requires no Rayon or
+ native numerical libraries. K-means uses multiple k-means++ restarts and exposes
+ Euclidean distances via `transform`. DBSCAN's radius includes boundary points
+ and the point itself; cosine distance between two zero vectors is zero, and
+ between zero and nonzero vectors is one. Agglomerative clustering returns the
+ full merge tree, even when only a subset of clusters is requested; Ward requires
+ Euclidean distance. DBSCAN and agglomerative clustering have no out-of-sample
+ prediction method. Gaussian mixtures expose fitted covariance arrays, sample
+ log likelihoods, AIC/BIC, and a convergence flag. The reported lower bound is
+ the returned model's mean log likelihood. Singular covariances require positive
+ `reg_covar`; values outside representable floating-point range return errors.
+
+These implementations accept dense data. DBSCAN needs quadratic neighborhood
+ storage; agglomerative clustering needs quadratic storage and O(n² log n)
+ time. GMM full/tied covariances include dense factorization costs. The demo's
+ clustering selector fits original features once, sharing colors across both
+ projections; changing the projection does not redefine cluster membership.

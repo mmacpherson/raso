@@ -1,5 +1,5 @@
 //! Independent analytical fixtures, checked against scikit-learn 1.9.1.
-use ndarray::{array, Array1, Array2};
+use ndarray::{Array1, Array2, array};
 use proptest::prelude::*;
 use raso_cluster::{Agglomerative, Dbscan, DistanceMetric, Linkage};
 
@@ -113,11 +113,13 @@ fn density_and_hierarchy_reject_invalid_inputs() {
         assert!(Agglomerative::new().n_clusters(k).fit(good.view()).is_err());
     }
     for metric in [DistanceMetric::Cosine, DistanceMetric::Manhattan] {
-        assert!(Agglomerative::new()
-            .linkage(Linkage::Ward)
-            .metric(metric)
-            .fit(good.view())
-            .is_err());
+        assert!(
+            Agglomerative::new()
+                .linkage(Linkage::Ward)
+                .metric(metric)
+                .fit(good.view())
+                .is_err()
+        );
     }
     for x in [
         Array2::zeros((0, 2)),
@@ -249,11 +251,13 @@ fn hierarchy_extreme_representable_scales() {
         ] {
             let mut model = Agglomerative::new().n_clusters(2).linkage(linkage);
             partition(&model.fit_predict(x.view()).unwrap(), &[0, 0, 0, 1]);
-            assert!(model
-                .distances()
-                .unwrap()
-                .iter()
-                .all(|d| d.is_finite() && *d > 0.));
+            assert!(
+                model
+                    .distances()
+                    .unwrap()
+                    .iter()
+                    .all(|d| d.is_finite() && *d > 0.)
+            );
             assert!((model.distances().unwrap()[0] / scale - 1.).abs() < 1e-12);
         }
     }

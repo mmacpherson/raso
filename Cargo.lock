@@ -449,6 +449,7 @@ dependencies = [
 name = "raso"
 version = "0.2.0"
 dependencies = [
+ "raso-cluster",
  "raso-hdbscan",
  "raso-manifold",
  "raso-mds",

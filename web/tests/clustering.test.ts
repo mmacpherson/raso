@@ -23,3 +23,22 @@ test("clusterers report invalid parameters rather than trapping",()=>{
  expect(()=>cluster("gmm",input,{...options,covarianceType:"bad"},wasm)).toThrow();
  expect(cluster("kmeans",input,options,wasm).labels.length).toBe(6);
 });
+
+test("fractional and nonfinite integer controls are rejected before WASM conversion",()=>{
+ for (const bad of [1.5, NaN, Infinity, -1]) {
+  expect(()=>cluster("kmeans",input,{...options,nClusters:bad},wasm)).toThrow();
+  expect(()=>cluster("dbscan",input,{...options,minSamples:bad},wasm)).toThrow();
+ }
+});
+
+test("WASM mixture covariance layouts and posterior rows match the selected model",()=>{
+ for (const kind of ["full","diag","spherical","tied"]) {
+  const result=wasm.gmm_fit(input.data,6,2,2,kind,1e-6,100,1e-3,2,42n);
+  expect(result.covarianceType).toBe(kind);
+  expect(result.covariances.length).toBe(2);
+  if(kind === "full") expect(result.covariances[0][0].length).toBe(2);
+  else if(kind === "spherical") expect(typeof result.covariances[0]).toBe("number");
+  else expect(result.covariances[0].length).toBe(2);
+  for(const row of result.probabilities) expect(row.reduce((a:number,b:number)=>a+b,0)).toBeCloseTo(1,10);
+ }
+});

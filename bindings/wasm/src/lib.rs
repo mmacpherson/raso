@@ -1,3 +1,5 @@
+mod cluster;
+pub use cluster::*;
 mod dr_suite;
 pub use dr_suite::*;
 use ndarray::ArrayView2;
