@@ -49,12 +49,24 @@ for name, train, test, neighbors, k in cases():
         },
     )
 
+# What scikit-learn returns for a disconnected neighbour graph, which raso rejects.
+line = np.array([0.0, 1, 2, 5, 6, 7])[:, None]
+write(
+    "isomap/sklearn_disconnected.json",
+    "isomap.py",
+    packages,
+    {"data": line.tolist(), "n_neighbors": 2, "sklearn_embedding": Isomap(n_neighbors=2).fit_transform(line).tolist()},
+)
+
 # Input of scikit-learn's test_transform: an S-curve and its noisy copy.
 x, _ = make_s_curve(200, random_state=0)
 noisy = x + 0.01 * np.random.RandomState(0).randn(*x.shape)
+model = Isomap(n_neighbors=2, n_components=10)
+embedded = model.fit_transform(x)
+rms = float(np.sqrt(np.mean((embedded - model.transform(noisy)) ** 2)))
 write(
     "isomap/sklearn_s_curve_input.json",
     "isomap.py",
     packages,
-    {"data": np.round(x, 17).tolist(), "noisy": noisy.tolist()},
+    {"data": np.round(x, 17).tolist(), "noisy": noisy.tolist(), "sklearn_rms": rms},
 )

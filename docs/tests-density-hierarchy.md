@@ -29,12 +29,11 @@ Unlike the tests above, these include cases ported from SciPy 1.18.1 and scikit-
 
 Fixtures in `tests/fixtures/agglomerative/` cover blobs, uniform 2-D, high-dimensional, tied-grid and duplicate-point inputs over single, complete, average and Ward linkage with Euclidean, Manhattan and cosine distances (Ward: Euclidean; no cosine on the tied inputs, where ties would differ only by rounding). `<name>.json` holds scikit-learn 1.9.1, SciPy 1.18.1 and fastcluster 1.3.0; `<name>.r.json` holds R 4.6.2 `hclust` (`ward.D2`) and R fastcluster 1.3.0 (R code is only run). scikit-learn calls SciPy for some linkages, so these are not five independent implementations. Merge heights are compared at 1e-9 relative (absolute floor 1e-12 near zero), merge sequence exactly on tie-free inputs, and the tree and 2-, 3- and 5-cluster cuts everywhere.
 
-Known divergences, kept as ignored tests:
-
-- Tied grid: raso breaks ties by ascending node IDs and disagrees with all the references, which agree among themselves on trees and cuts. Single linkage (Euclidean and Manhattan) has matching heights but a different tree among equal-height merges. Manhattan complete and average linkage reach different heights. raso's merges still pass the fastcluster greedy-minimum replay on tied data.
-- Zero vectors under cosine distance: raso defines a distance; scikit-learn raises.
-
-R `hclust` lists some equal-height merges on the tied grid in a different order from the others, with the same tree.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Trees, heights, cuts without ties; duplicate points | matches reference |  |
+| Tie order on the integer grid | open (being fixed) | To match SciPy. R `hclust` also lists some equal-height merges in another order, with the same tree |
+| Zero vector under cosine distance | intended difference | 0 between two zero vectors, 1 to a non-zero one; scikit-learn raises. Remove zero rows to compare |
 
 Not ported: connectivity constraints, distance thresholds, precomputed distances, weighted/centroid/median linkage, leaf ordering and dendrogram utilities.
 
@@ -42,7 +41,13 @@ Not ported: connectivity constraints, distance thresholds, precomputed distances
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause) and Clustering.jl 0.15.8 (MIT); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/dbscan/` come from scikit-learn (`.json`), R dbscan 1.3.0 (`.r.json`, GPL, only run) and Clustering.jl (`.jl.json`). All comparisons are exact: labels and core indices against scikit-learn and R, core indices and core partition against Clustering.jl.
 
-Reference disagreement: Clustering.jl marks the neighbours of every explored point, core or not, as cluster members, so it assigns some points that scikit-learn, R and raso call noise, and resolves a shared border differently. Ignored divergences: that behaviour, and an empty input (raso errors, Clustering.jl returns no clusters).
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Labels, core samples vs scikit-learn and R | matches reference | `min_samples` counts the point itself in all three |
+| Core samples and core partition vs Clustering.jl | matches reference |  |
+| Clustering.jl border and noise assignment | intended difference (reference fault) | It adds neighbours of non-core points: points with nothing in reach get clustered, and some border points move to a cluster out of reach |
+| Zero vector under cosine distance | intended difference | Shared convention |
+| Empty input | intended difference | raso errors; Clustering.jl returns no clusters |
 
 Not ported: sparse, precomputed and callable metrics, sample weights, tree algorithms, pickling.
 
@@ -56,11 +61,22 @@ Reference conventions and disagreements:
 - scikit-learn 1.9.1 raises `TypeError` from `epsilon_search` on three nested-cluster runs; they are recorded in the fixture and skipped.
 - R's single `minPts` includes the point and is also the minimum cluster size, so R only runs where `min_samples = min_cluster_size - 1`, EOM, without `allow_single_cluster`. Its membership probabilities are defined differently and are not compared; its partitions differ from hdbscan on some runs.
 
-Ignored divergences:
-
-- `allow_single_cluster` with the root selected labels every point. hdbscan leaves points below the root's threshold as noise. This holds on identical spanning trees: it is a labelling bug, not tie order.
-- Tied mutual-reachability distances are ordered differently, changing some partitions. On these runs hdbscan's own condensing and extraction, applied to raso's spanning tree, reproduces raso's labels.
-- With `cluster_selection_epsilon`, persistence of a promoted ancestor differs (labels and probabilities agree).
-- `min_samples` above n is clamped (hdbscan also clamps; scikit-learn raises); non-finite rows are rejected where hdbscan marks them noise.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Labels, probabilities, persistence vs hdbscan without ties | matches reference |  |
+| `allow_single_cluster` with a sole root cluster | matches reference | Fixed; formerly labelled every point |
+| `min_samples` | intended difference from scikit-learn | scikit-learn's value is raso's plus one; hdbscan agrees with raso |
+| Tied mutual-reachability distances | intended difference | raso's deterministic order, pinned by a snapshot of its own output; no conversion |
+| Persistence of a cluster promoted by epsilon | intended difference | raso reports own stability; hdbscan under EOM reports the propagated sum. Fixture `own_persistence` converts |
+| `min_samples` above n | intended difference from scikit-learn | Clamped, as hdbscan does |
+| Non-finite rows | intended difference | Rejected. Dropping them and labelling -1 reproduces hdbscan |
+| scikit-learn `TypeError` in `epsilon_search` | intended difference (reference fault) | raso agrees with hdbscan on those runs |
+| R `dbscan::hdbscan` on `blobs` 1, 2, 5 and `moons` 2, 5 | intended difference | Tie order; raso follows hdbscan |
+| R `dbscan::hdbscan` on `duplicates` 3 | intended difference (reference departs from the definition) | R keeps small pieces' identity and gives identical-point leaves a NaN stability |
+| Points tied between clusters at a splitting level | intended: known departure from the HDBSCAN* definition, shared with hdbscan | Equal edges are removed one at a time; the definition makes such points noise. raso equals it on 10 of 23 runs, hdbscan on 9, never with extra noise |
 
 The identical-tree claims were checked once with a throwaway instrumented copy of the crate, replaying hdbscan's `label`, `condense_tree` and `get_clusters` over 1500 random inputs: all label differences were root-selected `allow_single_cluster` cases, probabilities never differed otherwise, and persistence differed only for EOM with epsilon.
+
+### How the R disagreement was arbitrated
+
+Campello, Moulavi and Sander (2013) and Campello et al. (2015) could not be retrieved. The arbiter is an independent implementation (`tests/fixtures/generate/hdbscan_definitional.py`) of the definitions as stated in open papers it cites, one co-authored by Campello and Sander. With every edge weight made distinct it agrees with hdbscan's own tree code on all 115 comparisons; the generator re-checks this. Not covered by those sources: which side wins an exact stability tie (raso keeps the children, `self > children`; hdbscan keeps the parent), and membership probabilities, which R defines from core distances.

@@ -1,0 +1,278 @@
+//! Reference tests for UMAP against umap-learn 0.6.0 defaults (the legacy
+//! pipeline; 0.5.12 is bitwise identical on these fixtures), plus cases ported
+//! from umap-learn's tests (BSD-3-Clause). See docs/tests-umap.md and
+//! THIRD_PARTY_NOTICES.
+
+mod reference_support;
+
+use ndarray::{Array2, Axis, array};
+use raso::projection::Umap;
+use reference_support::quality::{check_measures, measure, within_margin};
+use reference_support::*;
+use serde_json::Value;
+use std::sync::OnceLock;
+
+struct Fits {
+    trustworthiness: Vec<f64>,
+    preservation: Vec<f64>,
+}
+
+fn fits(fixture: &Value) -> Fits {
+    let x = matrix(&fixture["data"]);
+    let one = |seed: u64| {
+        let y = Umap::new()
+            .random_state(seed)
+            .fit_transform(x.view())
+            .expect("fit");
+        measure(&x, &y, count(fixture, "neighbors"))
+    };
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..10).map(|seed| scope.spawn(move || one(seed))).collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("fit thread"))
+            .collect()
+    });
+    Fits {
+        trustworthiness: results.iter().map(|m| m.trustworthiness).collect(),
+        preservation: results.iter().map(|m| m.preservation).collect(),
+    }
+}
+
+/// Margin rule, as for t-SNE and PaCMAP: the mean of 10 raso seeds within one
+/// observed range of 20 reference seeds around their mean.
+fn quality(shared: &(Value, Fits), reference: &str, measure_name: &str) {
+    let (f, ours) = shared;
+    let values = match measure_name {
+        "trustworthiness" => &ours.trustworthiness,
+        _ => &ours.preservation,
+    };
+    within_margin(measure_name, values, &f[reference][measure_name]);
+}
+
+macro_rules! dataset {
+    ($name:ident $(, st #[$a:meta])? $(, sp #[$b:meta])? $(, rt #[$c:meta])? $(, rp #[$d:meta])?) => {
+        mod $name {
+            use super::*;
+            const F: &str = include_str!(concat!("fixtures/umap/", stringify!($name), ".json"));
+            const OLD: &str = include_str!(concat!("fixtures/umap/", stringify!($name), ".0512.json"));
+
+            fn shared() -> &'static (Value, Fits) {
+                static CACHE: OnceLock<(Value, Fits)> = OnceLock::new();
+                CACHE.get_or_init(|| {
+                    let fixture = load(F);
+                    let fits = fits(&fixture);
+                    (fixture, fits)
+                })
+            }
+
+            #[test]
+            fn reference_releases_agree_and_measures_reproduce() {
+                let (new, old) = (load(F), load(OLD));
+                for key in ["reference_spectral_init", "reference_random_init", "example_embedding"] {
+                    assert_eq!(new[key], old[key], "{key}");
+                }
+                check_measures(&new);
+            }
+
+            #[test]
+            $(#[$a])?
+            fn trustworthiness_matches_the_default_reference() {
+                quality(shared(), "reference_spectral_init", "trustworthiness");
+            }
+
+            #[test]
+            $(#[$b])?
+            fn preservation_matches_the_default_reference() {
+                quality(shared(), "reference_spectral_init", "preservation");
+            }
+
+            #[test]
+            $(#[$c])?
+            fn trustworthiness_matches_the_random_start_reference() {
+                quality(shared(), "reference_random_init", "trustworthiness");
+            }
+
+            #[test]
+            $(#[$d])?
+            fn preservation_matches_the_random_start_reference() {
+                quality(shared(), "reference_random_init", "preservation");
+            }
+        }
+    };
+}
+
+dataset!(blobs);
+dataset!(s_curve);
+dataset!(nested);
+
+// ---------------------------------------------------------------- ported cases
+// https://github.com/lmcinnes/umap/tree/release-0.6.0/umap/tests (BSD-3-Clause)
+
+fn inputs() -> Value {
+    load(include_str!("fixtures/umap/upstream_inputs.json"))
+}
+
+/// `iris`, split by upstream's `iris_selection` (true rows are used to fit).
+fn iris_split() -> (Array2<f64>, Array2<f64>) {
+    let v = inputs();
+    let iris = matrix(&v["iris"]);
+    let chosen: Vec<bool> = v["iris_selection"]
+        .as_array()
+        .expect("flags")
+        .iter()
+        .map(|b| b.as_bool().expect("flag"))
+        .collect();
+    let rows = |want: bool| {
+        (0..iris.nrows())
+            .filter(|&i| chosen[i] == want)
+            .collect::<Vec<_>>()
+    };
+    (
+        iris.select(Axis(0), &rows(true)),
+        iris.select(Axis(0), &rows(false)),
+    )
+}
+
+fn iris_model() -> Umap {
+    Umap::new().n_neighbors(10).min_dist(0.01).random_state(42)
+}
+
+/// `test_umap_trustworthiness_on_iris`.
+#[test]
+fn umap_trustworthiness_on_iris() {
+    let iris = matrix(&inputs()["iris"]);
+    let y = iris_model().fit_transform(iris.view()).unwrap();
+    let t = measure(&iris, &y, 10).trustworthiness;
+    assert!(t >= 0.97, "trustworthiness {t}");
+}
+
+/// `test_umap_transform_on_iris`.
+#[test]
+fn umap_transform_on_iris() {
+    let (train, held_out) = iris_split();
+    let mut model = iris_model();
+    model.fit(train.view()).unwrap();
+    let y = model.transform(held_out.view()).unwrap();
+    let t = measure(&held_out, &y, 10).trustworthiness;
+    assert!(t >= 0.75, "trustworthiness {t}");
+}
+
+/// `test_umap_transform_embedding_stability`.
+#[test]
+fn umap_transform_leaves_the_fitted_embedding_alone() {
+    let (train, _) = iris_split();
+    let mut model = iris_model();
+    model.fit(train.view()).unwrap();
+    let before = model.embedding().unwrap().clone();
+    let other = normal(train.nrows(), train.ncols(), 121);
+    model.transform(other.view()).unwrap();
+    assert_eq!(model.embedding().unwrap(), &before);
+}
+
+/// `test_umap_trustworthiness_random_init`.
+#[test]
+fn umap_trustworthiness_on_uniform_data() {
+    let x = matrix(&inputs()["nn_data"]);
+    let y = Umap::new()
+        .n_neighbors(10)
+        .min_dist(0.01)
+        .random_state(42)
+        .n_epochs(200)
+        .fit_transform(x.view())
+        .unwrap();
+    let t = measure(&x, &y, 10).trustworthiness;
+    assert!(t >= 0.8, "trustworthiness {t}");
+}
+
+fn adjusted_rand(a: &[usize], b: &[usize]) -> f64 {
+    let pairs = |n: usize| (n * n.saturating_sub(1)) as f64 / 2.0;
+    let k = 1 + a.iter().chain(b).copied().max().unwrap_or(0);
+    let mut table = Array2::<usize>::zeros((k, k));
+    for (&i, &j) in a.iter().zip(b) {
+        table[[i, j]] += 1;
+    }
+    let both: f64 = table.iter().map(|&n| pairs(n)).sum();
+    let rows: f64 = table.rows().into_iter().map(|r| pairs(r.sum())).sum();
+    let columns: f64 = table.columns().into_iter().map(|c| pairs(c.sum())).sum();
+    let expected = rows * columns / pairs(a.len());
+    (both - expected) / ((rows + columns) / 2.0 - expected)
+}
+
+/// `test_blobs_cluster`. Upstream draws unseeded blobs; these are seeded. The
+/// embedding is clustered with raso's KMeans.
+#[cfg(feature = "kmeans")]
+#[test]
+fn umap_blobs_stay_clustered() {
+    use raso::cluster::KMeans;
+    let centers = normal(5, 10, 122) * 6.0;
+    let noise = normal(500, 10, 123);
+    let truth: Vec<usize> = (0..500).map(|i| i % 5).collect();
+    let x = Array2::from_shape_fn((500, 10), |(i, j)| centers[[i % 5, j]] + noise[[i, j]]);
+    let y = Umap::new()
+        .n_epochs(100)
+        .random_state(0)
+        .fit_transform(x.view())
+        .unwrap();
+    let labels = KMeans::new().n_clusters(5).fit_predict(y.view()).unwrap();
+    let labels: Vec<usize> = labels.iter().map(|&l| l as usize).collect();
+    let score = adjusted_rand(&truth, &labels);
+    assert!(score >= 0.99, "adjusted Rand index {score}");
+}
+
+/// `test_umap_negative_min_dist` and `test_umap_negative_n_components`'
+/// expressible neighbour: zero components.
+#[test]
+fn umap_negative_min_dist_and_zero_components_are_rejected() {
+    let x = matrix(&inputs()["nn_data"]);
+    assert!(Umap::new().min_dist(-1.0).fit(x.view()).is_err());
+    assert!(Umap::new().n_components(0).fit(x.view()).is_err());
+    assert!(Umap::new().n_neighbors(0).fit(x.view()).is_err());
+}
+
+/// `test_umap_bad_too_large_min_dist`: `min_dist` above `spread`.
+#[test]
+#[ignore = "being fixed: raso accepts min_dist above spread; umap-learn rejects it"]
+fn umap_min_dist_above_spread_is_rejected() {
+    let x = matrix(&inputs()["nn_data"]);
+    assert!(Umap::new().min_dist(2.0).n_epochs(5).fit(x.view()).is_err());
+}
+
+/// `test_umap_negative_learning_rate`.
+#[test]
+#[ignore = "being fixed: raso accepts a negative learning rate; umap-learn rejects it"]
+fn umap_negative_learning_rate_is_rejected() {
+    let x = matrix(&inputs()["nn_data"]);
+    assert!(
+        Umap::new()
+            .learning_rate(-1.5)
+            .n_epochs(5)
+            .fit(x.view())
+            .is_err()
+    );
+}
+
+/// From `test_bad_transform_data`, which fits one row and expects the later
+/// transform to fail. umap-learn 0.6.0 fits whenever `n_neighbors >= n_samples`:
+/// it warns and truncates to `n - 1`, and returns zeros for a single row
+/// (<https://github.com/lmcinnes/umap/blob/release-0.6.0/umap/umap_.py#L3622-L3640>).
+/// raso intentionally stays strict. Conversion: pass `n_neighbors = n - 1`.
+#[test]
+fn umap_n_neighbors_at_or_above_sample_count_is_rejected() {
+    assert!(
+        Umap::new()
+            .fit(array![[1.0, 1.0, 1.0, 1.0]].view())
+            .is_err()
+    );
+    let x = normal(10, 4, 124);
+    for k in [10, 15] {
+        assert!(
+            Umap::new()
+                .n_neighbors(k)
+                .n_epochs(5)
+                .fit(x.view())
+                .is_err()
+        );
+    }
+    assert!(Umap::new().n_neighbors(9).n_epochs(5).fit(x.view()).is_ok());
+}

@@ -173,3 +173,11 @@ required-features = ["tsne"]
 [[test]]
 name = "pacmap_reference"
 required-features = ["pacmap"]
+
+[[test]]
+name = "pacmap_highdim_reference"
+required-features = ["pacmap"]
+
+[[test]]
+name = "umap_reference"
+required-features = ["umap"]

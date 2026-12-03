@@ -60,17 +60,6 @@ def pair_values():
     return out
 
 
-write(
-    "pacmap/objective.json",
-    "pacmap_reference.py",
-    packages,
-    {
-        "schedules": [schedule(n) for n in [(100, 100, 250), (7, 3, 5), (0, 4, 4), (5, 0, 5), (4, 4, 0)]],
-        "pairs": pair_values(),
-    },
-)
-
-
 def exact_neighbor_pairs(x, k):
     x = x.astype(np.float32)
     n = len(x)
@@ -84,54 +73,70 @@ def exact_neighbor_pairs(x, k):
     return pacmap.sample_neighbors_pair(x, scaled, nbrs, k)
 
 
-def pair_cases():
-    rng = np.random.default_rng(7)
-    yield "gaussian", rng.normal(size=(80, 4)), 10
-    scales = np.repeat([0.1, 1.0, 5.0], 40)[:, None]
-    yield "varying_density", rng.normal(size=(120, 3)) * scales + np.repeat([0.0, 4.0, 20.0], 40)[:, None], 8
-    yield "blobs", dict(datasets())["blobs"], 10
-    # Few samples: the reference rebalances all three pair counts.
-    yield "tiny", rng.normal(size=(20, 3)), 10
-
-
-for name, x, k in pair_cases():
-    model = pacmap.PaCMAP(n_neighbors=k, random_state=0, apply_pca=False)
-    model.fit(x.astype(np.float32).copy())
-    n = len(x)
+def main():
     write(
-        f"pacmap/pairs_{name}.json",
+        "pacmap/objective.json",
         "pacmap_reference.py",
         packages,
         {
-            "n_neighbors": k,
-            "data": x.tolist(),
-            "counts": [int(model.n_neighbors), int(model.n_MN), int(model.n_FP)],
-            "exact_neighbors": exact_neighbor_pairs(x, int(model.n_neighbors)).tolist(),
-            "default_fit_neighbors": np.asarray(model.pair_neighbors).tolist(),
+            "schedules": [schedule(n) for n in [(100, 100, 250), (7, 3, 5), (0, 4, 4), (5, 0, 5), (4, 4, 0)]],
+            "pairs": pair_values(),
         },
     )
 
-for name, x in datasets():
-    reference = {}
-    for init in ["pca", "random"]:
-        runs = []
-        for seed in SEEDS:
-            model = pacmap.PaCMAP(n_neighbors=10, random_state=seed)
-            y = model.fit_transform(x.astype(np.float32).copy(), init=init)
-            runs.append(measure(x, y))
-            if seed == 0 and init == "pca":
-                example, example_measures = y, runs[0]
-        reference[init] = summarise(runs)
-    write(
-        f"quality/pacmap_{name}.json",
-        "pacmap_reference.py",
-        packages,
-        {
-            "neighbors": NEIGHBORS,
-            "data": x.tolist(),
-            "reference_pca_init": reference["pca"],
-            "reference_random_init": reference["random"],
-            "example_embedding": example.astype(float).tolist(),
-            "example_measures": example_measures,
-        },
-    )
+
+    def pair_cases():
+        rng = np.random.default_rng(7)
+        yield "gaussian", rng.normal(size=(80, 4)), 10
+        scales = np.repeat([0.1, 1.0, 5.0], 40)[:, None]
+        yield "varying_density", rng.normal(size=(120, 3)) * scales + np.repeat([0.0, 4.0, 20.0], 40)[:, None], 8
+        yield "blobs", dict(datasets())["blobs"], 10
+        # Few samples: the reference rebalances all three pair counts.
+        yield "tiny", rng.normal(size=(20, 3)), 10
+
+
+    for name, x, k in pair_cases():
+        model = pacmap.PaCMAP(n_neighbors=k, random_state=0, apply_pca=False)
+        model.fit(x.astype(np.float32).copy())
+        n = len(x)
+        write(
+            f"pacmap/pairs_{name}.json",
+            "pacmap_reference.py",
+            packages,
+            {
+                "n_neighbors": k,
+                "data": x.tolist(),
+                "counts": [int(model.n_neighbors), int(model.n_MN), int(model.n_FP)],
+                "exact_neighbors": exact_neighbor_pairs(x, int(model.n_neighbors)).tolist(),
+                "default_fit_neighbors": np.asarray(model.pair_neighbors).tolist(),
+            },
+        )
+
+    for name, x in datasets():
+        reference = {}
+        for init in ["pca", "random"]:
+            runs = []
+            for seed in SEEDS:
+                model = pacmap.PaCMAP(n_neighbors=10, random_state=seed)
+                y = model.fit_transform(x.astype(np.float32).copy(), init=init)
+                runs.append(measure(x, y))
+                if seed == 0 and init == "pca":
+                    example, example_measures = y, runs[0]
+            reference[init] = summarise(runs)
+        write(
+            f"quality/pacmap_{name}.json",
+            "pacmap_reference.py",
+            packages,
+            {
+                "neighbors": NEIGHBORS,
+                "data": x.tolist(),
+                "reference_pca_init": reference["pca"],
+                "reference_random_init": reference["random"],
+                "example_embedding": example.astype(float).tolist(),
+                "example_measures": example_measures,
+            },
+        )
+
+
+if __name__ == "__main__":
+    main()

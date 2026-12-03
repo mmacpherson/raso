@@ -40,4 +40,10 @@ threshold that silently discards tiny geometries.
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause) and MultivariateStats.jl 0.10.5 (MIT); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/mds/` come from scikit-learn `ClassicalMDS` (`.json`), R `cmdscale` (`.r.json`, only run) and MultivariateStats.jl (`.jl.json`): Euclidean, rank-deficient, city-block (negative eigenvalues) and 1e5-scale distances. Eigenvalues are compared at 1e-9 relative to the largest, embedding columns up to sign at 1e-9 of its square root; R supplies the full spectrum. Directions without a positive eigenvalue must be zero. No disagreement between references.
 
-Ignored divergences: raso rejects `n_components > n_samples` (MultivariateStats pads zeros) and a non-zero diagonal (MultivariateStats accepts similarity-like input). Not ported: out-of-sample projection, metric and isotonic MDS.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Spectrum and embeddings | matches reference |  |
+| `n_components > n_samples` | intended difference | Rejected; request n and append zeros to match MultivariateStats |
+| Materially non-zero diagonal | intended difference | Rejected (round-off tolerated); no conversion for similarity-like input |
+
+Not ported: out-of-sample projection, metric and isotonic MDS.

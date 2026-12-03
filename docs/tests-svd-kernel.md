@@ -22,8 +22,15 @@ A final near-constant cosine regression covers rows [1, t*s] for t=[0,1,3,7], s=
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/truncated_svd/` come from scikit-learn `TruncatedSVD(algorithm="arpack")` and R `svd` (only run). Singular values, variances and ratios are compared at 1e-9 relative, components and scores up to sign at 1e-9; component signs also match scikit-learn. No disagreement between references.
 
-Ignored divergence: upstream's recovery of prescribed singular values at 1e-14 relative; raso reaches 1.2e-14 to 1.6e-14 on 20 seeded inputs.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Singular values, variances, components, scores | matches reference |  |
+| Recovery of prescribed singular values | intended difference (accepted accuracy) | Gram-matrix diagonalisation; tested at 5e-14 (worst of 200 seeds 1.68e-14); upstream asks 1e-14 |
 
 ## Kernel PCA reference suite (`tests/kernel_pca_reference.rs`)
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/kernel_pca/` come from scikit-learn `KernelPCA(eigen_solver="dense")` and MultivariateStats.jl: RBF (including a nearly constant Gram matrix), polynomial degree 2 and 3, and cosine. Eigenvalues are compared at 1e-9 relative, training and held-out scores up to sign at 1e-9 of the column's magnitude. No divergence or disagreement. Not ported: precomputed and callable kernels, inverse transform, solver selection, sparse input.
+
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Eigenvalues and scores for all fixtures; ported cases | matches reference |  |

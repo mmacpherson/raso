@@ -133,7 +133,7 @@ pair_fixture!(varying_density);
 pair_fixture!(blobs);
 pair_fixture!(
     tiny,
-    #[ignore = "divergence: with few samples the reference rebalances all pair counts; raso only clamps further pairs"]
+    #[ignore = "being fixed: with few samples the reference rebalances all pair counts; raso only clamps further pairs"]
 );
 
 /// Properties the reference's samplers guarantee, whatever the random stream.
@@ -255,13 +255,20 @@ fn pacmap_same_seed_gives_same_embedding() {
     assert_eq!(run(), run());
 }
 
-/// `test_pacmap_nondeterministic_default`.
+/// From `test_pacmap_nondeterministic_default`
+/// (<https://github.com/YingfanWang/PaCMAP/blob/v0.9.1/test/test_general.py>):
+/// without `random_state` the reference gives different embeddings each time.
+/// raso is intentionally deterministic by default; vary `random_state` to get
+/// the reference's behaviour.
 #[test]
-#[ignore = "divergence: raso's default seed is fixed; the reference is nondeterministic without random_state"]
-fn pacmap_default_is_nondeterministic() {
+fn pacmap_is_deterministic_without_a_seed() {
     let x = normal(200, 20, 113);
-    let run = || Pacmap::new().fit_transform(x.view()).unwrap();
-    assert_ne!(run(), run());
+    let run = |model: Pacmap| {
+        let mut model = model;
+        model.fit_transform(x.view()).unwrap()
+    };
+    assert_eq!(run(Pacmap::new()), run(Pacmap::new()));
+    assert_ne!(run(Pacmap::new()), run(Pacmap::new().random_state(1)));
 }
 
 /// `test_pacmap_small_dataset`: more dimensions than samples.

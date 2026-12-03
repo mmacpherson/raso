@@ -85,10 +85,18 @@ macro_rules! golden {
                 covariance_matches(&input, &load(JULIA), ratio(&input));
             }
 
+            /// Intended: raso is maximum likelihood (divisor n). MultivariateStats
+            /// 0.10.5 `ppcaml`
+            /// (<https://github.com/JuliaStats/MultivariateStats.jl/blob/v0.10.5/src/ppca.jl>)
+            /// and scikit-learn use n - 1; multiply theirs by (n - 1) / n.
             #[test]
-            #[ignore = "divergence: raso is maximum likelihood (divisor n); sklearn and MultivariateStats use n - 1"]
-            fn matches_multivariatestats_unscaled() {
-                noise_matches(&load(INPUT), &load(JULIA), 1.0);
+            fn noise_variance_uses_divisor_n() {
+                let input = load(INPUT);
+                let julia = load(JULIA);
+                let (noise, ..) = fit(&input);
+                let theirs = real(&julia, "noise_variance");
+                close("converted", noise, theirs * ratio(&input), EM_TOL * theirs);
+                assert!((noise - theirs).abs() > 100.0 * EM_TOL * theirs);
             }
         }
     };
@@ -96,7 +104,7 @@ macro_rules! golden {
 
 golden!(
     tall,
-    #[ignore = "divergence: EM stalls 1.1e-6 to 1.9e-6 (relative) from the closed-form covariance"]
+    #[ignore = "being fixed: EM stalls 1.1e-6 to 1.9e-6 (relative) from the closed-form covariance"]
 );
 golden!(wider);
 golden!(one_factor);
@@ -106,7 +114,7 @@ golden!(one_factor);
 /// <https://github.com/JuliaStats/MultivariateStats.jl/blob/v0.10.5/test/ppca.jl>.
 /// Reconstructing PPCA scores equals reconstructing PCA scores.
 #[test]
-#[ignore = "divergence: raso's inverse_transform keeps posterior shrinkage; MultivariateStats removes it"]
+#[ignore = "undecided: inverse_transform keeps posterior shrinkage; MultivariateStats removes it"]
 fn multivariatestats_reconstruction_equals_pca_reconstruction() {
     let x = normal(1000, 5, 81) * &ndarray::array![0.7, 0.55, 0.3, 0.22, 0.22];
     let mut ppca = Ppca::new().n_components(4).tol(1e-15).max_iter(200_000);

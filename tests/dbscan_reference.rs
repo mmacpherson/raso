@@ -127,11 +127,16 @@ fn cosine_matches_sklearn() {
     exact(sk, sk);
 }
 
-/// Clustering.jl 0.15.8 also adds the neighbours of non-core points to a
-/// cluster, so it clusters points that scikit-learn, R and raso call noise.
+/// Reference fault: Clustering.jl 0.15.8 marks the neighbours of every explored
+/// point, core or not, as members
+/// (<https://github.com/JuliaStats/Clustering.jl/blob/v0.15.8/src/dbscan.jl>), so
+/// it clusters points with no core sample within `eps`. raso, scikit-learn and R
+/// call those noise. Every disagreement is one of those; a border point within
+/// reach of two clusters, which the two assign differently; or a border point
+/// that Clustering.jl moves to a cluster with no core sample within reach.
 #[test]
-#[ignore = "divergence: Clustering.jl assigns border/noise points differently from raso, sklearn and R"]
-fn clustering_jl_borders() {
+fn clustering_jl_differs_only_on_border_and_unreachable_points() {
+    let (mut unreachable, mut shared, mut stolen) = (0, 0, 0);
     for (input, reference) in [
         (
             include_str!("fixtures/dbscan/blobs.json"),
@@ -141,16 +146,86 @@ fn clustering_jl_borders() {
             include_str!("fixtures/dbscan/moons.json"),
             include_str!("fixtures/dbscan/moons.jl.json"),
         ),
+        (
+            include_str!("fixtures/dbscan/tied_grid.json"),
+            include_str!("fixtures/dbscan/tied_grid.jl.json"),
+        ),
+        (
+            include_str!("fixtures/dbscan/duplicates.json"),
+            include_str!("fixtures/dbscan/duplicates.jl.json"),
+        ),
+        (
+            include_str!("fixtures/dbscan/shared_border.json"),
+            include_str!("fixtures/dbscan/shared_border.jl.json"),
+        ),
+        (
+            include_str!("fixtures/dbscan/shared_border_reversed.json"),
+            include_str!("fixtures/dbscan/shared_border_reversed.jl.json"),
+        ),
     ] {
         let (input, reference) = (load(input), load(reference));
-        for (labels, _, expected, id) in runs(&input, &reference) {
-            assert_eq!(
-                noise(&labels),
-                noise(&integers(&expected["labels"])),
-                "{id}: noise"
-            );
+        let x = matrix(&input["data"]);
+        for (labels, core, expected, id) in runs(&input, &reference) {
+            let theirs = integers(&expected["labels"]);
+            let (eps, kind) = (real(expected, "eps"), metric(text(expected, "metric")));
+            // Our cluster label of each of their clusters, read off core points.
+            let ours_of = |their: i64| {
+                core.iter()
+                    .find(|&&c| theirs[c as usize] == their)
+                    .map(|&c| labels[c as usize])
+            };
+            for i in 0..labels.len() {
+                let mapped = if theirs[i] < 0 {
+                    Some(-1)
+                } else {
+                    ours_of(theirs[i])
+                };
+                if mapped == Some(labels[i]) {
+                    continue;
+                }
+                assert!(!core.contains(&(i as i64)), "{id}: core point {i} differs");
+                let near: std::collections::BTreeSet<i64> = core
+                    .iter()
+                    .filter(|&&c| {
+                        let d = &x.row(i) - &x.row(c as usize);
+                        let distance = match kind {
+                            DistanceMetric::Manhattan => d.mapv(f64::abs).sum(),
+                            _ => d.dot(&d).sqrt(),
+                        };
+                        distance <= eps
+                    })
+                    .map(|&c| labels[c as usize])
+                    .collect();
+                if labels[i] < 0 {
+                    assert!(near.is_empty() && theirs[i] >= 0, "{id}: point {i}");
+                    unreachable += 1;
+                    continue;
+                }
+                // Both cluster the point, in different clusters.
+                let claimed = mapped.unwrap_or_else(|| panic!("{id}: point {i} unmatched"));
+                assert!(near.contains(&labels[i]) && claimed >= 0, "{id}: point {i}");
+                if near.contains(&claimed) {
+                    shared += 1;
+                } else {
+                    stolen += 1;
+                }
+            }
         }
     }
+    assert!(
+        unreachable > 0 && shared > 0 && stolen > 0,
+        "{unreachable} unreachable, {shared} shared, {stolen} claimed from out of reach"
+    );
+}
+
+/// Intended: DBSCAN's `min_samples` counts the point itself (as scikit-learn and
+/// R do), and zero vectors have the shared cosine convention.
+#[test]
+fn cosine_zero_vectors_cluster_together() {
+    let x = array![[0.0, 0.0], [0.0, 0.0], [1.0, 2.0]];
+    let (labels, core) = run(&x, DistanceMetric::Cosine, 0.5, 2);
+    assert_eq!(labels, [0, 0, -1]);
+    assert_eq!(core, [0, 1]);
 }
 
 // ---------------------------------------------------------------- ported cases
@@ -220,13 +295,19 @@ fn clustering_jl_simple_2d() {
     assert_eq!([n(1, 20.0), n(1, 1.0)], [1, 1]);
 }
 
-/// Ported from the `n=0 samples` case of the same test set.
+/// From the `n=0 samples` case of the same test set, where Clustering.jl returns
+/// zero clusters. raso intentionally rejects an empty matrix; there is no
+/// conversion, callers handle the empty case.
 #[test]
-#[ignore = "divergence: raso rejects an empty matrix; Clustering.jl returns zero clusters"]
-fn clustering_jl_empty_input_has_no_clusters() {
+fn empty_input_is_rejected() {
     let x = Array2::<f64>::zeros((0, 2));
-    let mut model = Dbscan::new().eps(20.0).min_samples(1);
-    assert_eq!(model.fit_predict(x.view()).expect("fit").len(), 0);
+    assert!(
+        Dbscan::new()
+            .eps(20.0)
+            .min_samples(1)
+            .fit(x.view())
+            .is_err()
+    );
 }
 
 /// Ported from `"detecting outliers (#190)"` (Clustering.jl, MIT). raso has no
