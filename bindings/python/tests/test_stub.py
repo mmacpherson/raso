@@ -1,0 +1,54 @@
+"""The type stub of the compiled module names what the module really has.
+
+Parameter names and which of them have defaults are compared; types cannot be
+read from a PyO3 module and are checked by hand against ``src``.
+"""
+
+import ast
+import inspect
+from collections.abc import Callable
+from pathlib import Path
+
+import raso._raso as compiled
+
+STUB = Path(compiled.__file__).parent / "_raso.pyi"
+
+
+def _stub_parameters(node: ast.FunctionDef) -> list[tuple[str, bool]]:
+    arguments = node.args.args
+    first_default = len(arguments) - len(node.args.defaults)
+    return [
+        (argument.arg, index >= first_default)
+        for index, argument in enumerate(arguments)
+        if argument.arg not in ("self", "cls")
+    ]
+
+
+def _runtime_parameters(target: Callable[..., object]) -> list[tuple[str, bool]]:
+    return [
+        (parameter.name, parameter.default is not inspect.Parameter.empty)
+        for parameter in inspect.signature(target).parameters.values()
+        if parameter.name not in ("self", "cls")
+    ]
+
+
+def test_stub_matches_the_compiled_module() -> None:
+    tree = ast.parse(STUB.read_text())
+    classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
+    functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    exported = {name for name in dir(compiled) if not name.startswith("__")}
+    assert set(classes) | set(functions) == exported
+
+    for name, node in functions.items():
+        assert _stub_parameters(node) == _runtime_parameters(getattr(compiled, name))
+
+    for name, node in classes.items():
+        runtime = getattr(compiled, name)
+        methods = {n.name: n for n in node.body if isinstance(n, ast.FunctionDef)}
+        constructor = methods.pop("__new__")
+        assert _stub_parameters(constructor) == _runtime_parameters(runtime), name
+        assert set(methods) == {m for m in dir(runtime) if not m.startswith("__")}, name
+        for method, definition in methods.items():
+            assert _stub_parameters(definition) == _runtime_parameters(
+                getattr(runtime, method)
+            ), f"{name}.{method}"

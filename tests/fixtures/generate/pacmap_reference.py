@@ -2,7 +2,8 @@
 
     uv run --no-project --python 3.12 --with scikit-learn==1.9.1 \
         --with scipy==1.18.1 --with numpy==2.5.5 --with pacmap==0.9.1 \
-        --with faiss-cpu==1.16.0 --with numba==0.68.1 python tests/fixtures/generate/pacmap_reference.py
+        --with faiss-cpu==1.16.0 --with numba==0.68.1 \
+        python tests/fixtures/generate/pacmap_reference.py
 
 (This file must not be named pacmap.py: it would shadow the package.)
 
@@ -21,7 +22,10 @@ from scipy.spatial.distance import cdist
 from _common import write
 from quality_data import NEIGHBORS, SEEDS, datasets, measure, summarise
 
-packages = {name: version(name) for name in ["pacmap", "faiss-cpu", "numba", "numpy", "scikit-learn"]}
+packages = {
+    name: version(name)
+    for name in ["pacmap", "faiss-cpu", "numba", "numpy", "scikit-learn"]
+}
 
 
 def schedule(num_iters):
@@ -37,7 +41,20 @@ def pair_values():
     empty = np.empty((0, 2), dtype=np.int32)
     pair = np.array([[0, 1]], dtype=np.int32)
     # Separations that are exact in float32, as are their squares.
-    separations = [0.0, 2.0**-10, 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 8.0, 16.0, 100.0, 1024.0]
+    separations = [
+        0.0,
+        2.0**-10,
+        0.25,
+        0.5,
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        8.0,
+        16.0,
+        100.0,
+        1024.0,
+    ]
     for kind, slot in [("neighbor", 0), ("mid_near", 1), ("further", 2)]:
         for weight in [1.0, 3.0, 502.0, 1000.0]:
             for s in separations:
@@ -79,26 +96,31 @@ def main():
         "pacmap_reference.py",
         packages,
         {
-            "schedules": [schedule(n) for n in [(100, 100, 250), (7, 3, 5), (0, 4, 4), (5, 0, 5), (4, 4, 0)]],
+            "schedules": [
+                schedule(n)
+                for n in [(100, 100, 250), (7, 3, 5), (0, 4, 4), (5, 0, 5), (4, 4, 0)]
+            ],
             "pairs": pair_values(),
         },
     )
-
 
     def pair_cases():
         rng = np.random.default_rng(7)
         yield "gaussian", rng.normal(size=(80, 4)), 10
         scales = np.repeat([0.1, 1.0, 5.0], 40)[:, None]
-        yield "varying_density", rng.normal(size=(120, 3)) * scales + np.repeat([0.0, 4.0, 20.0], 40)[:, None], 8
+        yield (
+            "varying_density",
+            rng.normal(size=(120, 3)) * scales
+            + np.repeat([0.0, 4.0, 20.0], 40)[:, None],
+            8,
+        )
         yield "blobs", dict(datasets())["blobs"], 10
         # Few samples: the reference rebalances all three pair counts.
         yield "tiny", rng.normal(size=(20, 3)), 10
 
-
     for name, x, k in pair_cases():
         model = pacmap.PaCMAP(n_neighbors=k, random_state=0, apply_pca=False)
         model.fit(x.astype(np.float32).copy())
-        n = len(x)
         write(
             f"pacmap/pairs_{name}.json",
             "pacmap_reference.py",
@@ -107,7 +129,9 @@ def main():
                 "n_neighbors": k,
                 "data": x.tolist(),
                 "counts": [int(model.n_neighbors), int(model.n_MN), int(model.n_FP)],
-                "exact_neighbors": exact_neighbor_pairs(x, int(model.n_neighbors)).tolist(),
+                "exact_neighbors": exact_neighbor_pairs(
+                    x, int(model.n_neighbors)
+                ).tolist(),
                 "default_fit_neighbors": np.asarray(model.pair_neighbors).tolist(),
             },
         )

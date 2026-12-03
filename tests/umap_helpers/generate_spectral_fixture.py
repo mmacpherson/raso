@@ -21,11 +21,11 @@ meta layout (component_layout / the +-unit vectors) is also stored.
 
 import json
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
 import scipy.sparse.csgraph
-import umap
 from umap.spectral import component_layout, spectral_layout
 from umap.umap_ import fuzzy_simplicial_set, noisy_scale_coords
 
@@ -72,7 +72,9 @@ def case(name, x, n_neighbors, dim=2):
         out["eigenvalues"] = np.linalg.eigvalsh(lap)[: dim + 2].tolist()
         # Legacy init after noise and the final min-max (umap_.py:1890-1893,
         # 1994-1999), with RandomState(42) for the noise.
-        noisy = noisy_scale_coords(layout, np.random.RandomState(42), max_coord=10, noise=0.0001)
+        noisy = noisy_scale_coords(
+            layout, np.random.RandomState(42), max_coord=10, noise=0.0001
+        )
         rescaled = 10.0 * (noisy - noisy.min(0)) / (noisy.max(0) - noisy.min(0))
         out["init_rescaled"] = np.asarray(rescaled, dtype=float).tolist()
     if n_comp > 2 * dim:
@@ -100,8 +102,10 @@ def main():
     ]
     payload = {
         "generator": "tests/umap_helpers/generate_spectral_fixture.py",
-        "umap_learn": umap.__version__,
-        "numpy": np.__version__,
+        "packages": {
+            name: version(name)
+            for name in ["umap-learn", "numba", "numpy", "scipy", "scikit-learn"]
+        },
         "python": sys.version.split()[0],
         "cases": cases,
     }

@@ -17,14 +17,19 @@ import numpy as np
 import sklearn
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.mixture import GaussianMixture
-from sklearn.mixture._gaussian_mixture import _compute_precision_cholesky_from_precisions
+from sklearn.mixture._gaussian_mixture import (
+    _compute_precision_cholesky_from_precisions,
+)
 from sklearn.mixture.tests.test_gaussian_mixture import RandomData
 
 from _common import write
 
 
 def mixture(rng, sizes, means, scales):
-    parts = [rng.normal(size=(n, len(m))) @ np.array(a) + m for n, m, a in zip(sizes, means, scales)]
+    parts = [
+        rng.normal(size=(n, len(m))) @ np.array(a) + m
+        for n, m, a in zip(sizes, means, scales, strict=True)
+    ]
     return np.vstack(parts)
 
 
@@ -40,9 +45,16 @@ def cases():
     )
     yield "separated", x, 3, 0.0
     # Overlapping enough that responsibilities are fractional.
-    x = mixture(rng, [60, 50], [[0, 0, 0], [3.5, 1, 0]], [np.eye(3).tolist(), (0.8 * np.eye(3)).tolist()])
+    x = mixture(
+        rng,
+        [60, 50],
+        [[0, 0, 0], [3.5, 1, 0]],
+        [np.eye(3).tolist(), (0.8 * np.eye(3)).tolist()],
+    )
     yield "overlapping", x, 2, 0.0
-    x = mixture(rng, [25, 25], [[0, 0], [15, 15]], [np.eye(2).tolist(), np.eye(2).tolist()])
+    x = mixture(
+        rng, [25, 25], [[0, 0], [15, 15]], [np.eye(2).tolist(), np.eye(2).tolist()]
+    )
     yield "regularised", x, 2, 0.25
 
 
@@ -96,8 +108,14 @@ def initial(x, k, covariance_type):
 def trace(x, k, covariance_type, max_iter, tol):
     weights, means, precisions = initial(x, k, covariance_type)
     model = GaussianMixture(
-        n_components=k, covariance_type=covariance_type, reg_covar=0, tol=tol, max_iter=max_iter,
-        weights_init=weights, means_init=means, precisions_init=precisions,
+        n_components=k,
+        covariance_type=covariance_type,
+        reg_covar=0,
+        tol=tol,
+        max_iter=max_iter,
+        weights_init=weights,
+        means_init=means,
+        precisions_init=precisions,
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
@@ -115,11 +133,21 @@ for name in ["overlapping", "separated"]:
         # from them.
         start = trace(x, k, covariance_type, 1, 0.0)
         start.weights_, start.means_ = weights, means
-        start.precisions_cholesky_ = _compute_precision_cholesky_from_precisions(precisions, covariance_type, xp=np)
+        start.precisions_cholesky_ = _compute_precision_cholesky_from_precisions(
+            precisions, covariance_type, xp=np
+        )
         states = []
         # The first three are also compared with mclust (two) and by position;
         # the rest vary where a tolerance or the iteration cap stops EM.
-        for max_iter, tol in [(1, 0.0), (5, 0.0), (500, 1e-6), (500, 1e-2), (500, 1e-3), (500, 10.0), (3, 1e-6)]:
+        for max_iter, tol in [
+            (1, 0.0),
+            (5, 0.0),
+            (500, 1e-6),
+            (500, 1e-2),
+            (500, 1e-3),
+            (500, 10.0),
+            (3, 1e-6),
+        ]:
             model = trace(x, k, covariance_type, max_iter, tol)
             states.append(
                 {
@@ -164,7 +192,10 @@ write(
         "means": random_data.means.tolist(),
         "truth": random_data.Y.tolist(),
         "types": {
-            kind: {"data": random_data.X[kind].tolist(), "precisions": random_data.precisions[kind].tolist()}
+            kind: {
+                "data": random_data.X[kind].tolist(),
+                "precisions": random_data.precisions[kind].tolist(),
+            }
             for kind in ["full", "diag", "spherical", "tied"]
         },
     },

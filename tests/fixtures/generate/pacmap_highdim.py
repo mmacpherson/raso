@@ -37,7 +37,10 @@ from _common import write
 from pacmap_reference import exact_neighbor_pairs
 from quality_data import NEIGHBORS, SEEDS, measure, summarise
 
-packages = {name: version(name) for name in ["pacmap", "faiss-cpu", "numba", "numpy", "scikit-learn"]}
+packages = {
+    name: version(name)
+    for name in ["pacmap", "faiss-cpu", "numba", "numpy", "scikit-learn"]
+}
 MASK = 2**64 - 1
 
 
@@ -55,7 +58,10 @@ def build(n, d, clusters, latent, amplitude, seed):
     loadings = [[draw(3, k, j, 7) - 3 for j in range(d)] for k in range(latent)]
     x = np.zeros((n, d))
     for i in range(n):
-        scores = [(draw(1, i % clusters, k, 9) - 4) * 2 + (draw(2, i, k, 3) - 1) for k in range(latent)]
+        scores = [
+            (draw(1, i % clusters, k, 9) - 4) * 2 + (draw(2, i, k, 3) - 1)
+            for k in range(latent)
+        ]
         for j in range(d):
             signal = sum(s * loadings[k][j] for k, s in enumerate(scores))
             x[i, j] = float(signal) + amplitude * (draw(4, i, j, 2001) - 1000) / 1000.0
@@ -83,14 +89,21 @@ CONFIGS = {
     "no_pca_random_init": dict(apply_pca=False, init="random"),
 }
 
-for name, d in [("below_99", 99), ("at_100", 100), ("above_101", 101), ("far_above_300", 300)]:
+for name, d in [
+    ("below_99", 99),
+    ("at_100", 100),
+    ("above_101", 101),
+    ("far_above_300", 300),
+]:
     recipe = dict(n=150, d=d, clusters=6, latent=8, amplitude=20, seed=20261202)
     x = build(**recipe)
     reference, pairs, reduced = {}, {}, d > 100
     for config, settings in CONFIGS.items():
         runs = []
         for seed in SEEDS:
-            model = pacmap.PaCMAP(n_neighbors=10, random_state=seed, apply_pca=settings["apply_pca"])
+            model = pacmap.PaCMAP(
+                n_neighbors=10, random_state=seed, apply_pca=settings["apply_pca"]
+            )
             y = model.fit_transform(x.astype(np.float32).copy(), init=settings["init"])
             runs.append(measure(x, y))
             if settings["init"] == "pca":
@@ -104,7 +117,9 @@ for name, d in [("below_99", 99), ("at_100", 100), ("above_101", 101), ("far_abo
     exact = lists(exact_neighbor_pairs(svd_scores(x) if reduced else x, 10), len(x))
 
     def overlap(a, b):
-        return float(np.mean([len(set(p) & set(q)) / len(p) for p, q in zip(a, b)]))
+        return float(
+            np.mean([len(set(p) & set(q)) / len(p) for p, q in zip(a, b, strict=True)])
+        )
 
     if reduced:
         start = 0.01 * svd_scores(x)[:, :2]
@@ -128,7 +143,9 @@ for name, d in [("below_99", 99), ("at_100", 100), ("above_101", 101), ("far_abo
             "exact_default_neighbors": exact,
             "unseeded_default_neighbors": lists(unseeded.pair_neighbors, len(x)),
             "no_pca_neighbors": pairs["no_pca"][0],
-            "default_overlap_with_exact_by_seed": [overlap(p, exact) for p in pairs["default"]],
+            "default_overlap_with_exact_by_seed": [
+                overlap(p, exact) for p in pairs["default"]
+            ],
             # PCA start of the default configuration with an exact decomposition;
             # each column is determined up to sign.
             "exact_default_start": start.tolist(),
@@ -140,8 +157,14 @@ for name, d in [("below_99", 99), ("at_100", 100), ("above_101", 101), ("far_abo
     print(
         name,
         "overlap default-vs-exact",
-        round(min(map(lambda p: overlap(p, exact), pairs["default"])), 4),
+        round(min(overlap(p, exact) for p in pairs["default"]), 4),
         "no_pca-vs-exact",
         round(overlap(pairs["no_pca"][0], exact), 4),
-        {c: (round(r["trustworthiness"]["mean"], 4), round(r["preservation"]["mean"], 4)) for c, r in reference.items()},
+        {
+            c: (
+                round(r["trustworthiness"]["mean"], 4),
+                round(r["preservation"]["mean"], 4),
+            )
+            for c, r in reference.items()
+        },
     )

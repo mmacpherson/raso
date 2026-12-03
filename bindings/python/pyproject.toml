@@ -1,16 +1,13 @@
 [build-system]
-requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"
+requires = ["maturin>=1.7,<2"]
+
+[dependency-groups]
+# What the type check needs to resolve (`make lint-python`, the ty hook).
+dev = ["numpy>=1.24", "pytest>=7", "scikit-learn>=1.6", "ty>=1.0.0"]
 
 [project]
-name = "raso"
-version = "0.3.0"
-description = "Pure-Rust dimensionality reduction and clustering"
-readme = "README.md"
-license = { text = "MIT" }
 authors = [{ name = "Mike Macpherson" }]
-requires-python = ">=3.11"
-dependencies = ["numpy>=1.24"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -22,14 +19,48 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
-  "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: 3.15"
 ]
+dependencies = ["numpy>=1.24"]
+description = "Pure-Rust dimensionality reduction and clustering"
+license = { text = "MIT" }
+name = "raso"
+readme = "README.md"
+requires-python = ">=3.11"
+version = "0.3.0"
 
 [project.urls]
 Homepage = "https://github.com/mmacpherson/raso"
 Repository = "https://github.com/mmacpherson/raso"
 
 [tool.maturin]
-python-source = "python"
-module-name = "raso._raso"
 features = ["pyo3/extension-module"]
+module-name = "raso._raso"
+python-source = "python"
+
+[tool.ty.analysis]
+# Suppressions are `ty: ignore[rule]` only.
+respect-type-ignore-comments = false
+
+# ty checks the package and its tests. The fixture generators under
+# tests/fixtures/generate lie outside this project and are not checked: their
+# imports need the whole reference stack (hdbscan, pacmap, umap-learn, openTSNE,
+# fastcluster), which this project does not install.
+[tool.ty.environment]
+python-version = "3.11"
+root = ["python"]
+
+# Every default rule stays at its default level. Enabled in addition:
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+missing-type-argument = "error"  # a bare generic would leak Unknown from py.typed
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+truthiness-test-of-none-union = "error"  # random_state=0 is not "no seed"
+
+[tool.ty.src]
+include = ["python", "tests"]
+
+[tool.ty.terminal]
+error-on-warning = true

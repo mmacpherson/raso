@@ -573,8 +573,9 @@ fn unpruned_start(x: &Array2<f64>, components: usize) -> (Array2<f64>, UmapInit)
 
 /// By the rotational symmetry, each of the lowest `2 * highest` nontrivial modes
 /// takes, at any one position within a segment, a sinusoid in the segment number
-/// of frequency at most `highest`; and being a mode of whole segments, its
-/// amplitude there has one phase at all six positions.
+/// of frequency at most `highest`. This is checked position by position and the
+/// energies summed; the phases at the six positions are not compared with each
+/// other (the uneven ring below checks whole columns against a dense solution).
 fn start_follows_the_segments(gap: f64, components: usize) {
     let x = segmented_ring(gap);
     // Weak, but above the pruning threshold of 1 / EPOCHS = 5e-5.

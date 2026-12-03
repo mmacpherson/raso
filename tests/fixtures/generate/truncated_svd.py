@@ -51,12 +51,19 @@ for name, train, test, k in cases():
     )
 
 # Input of the ported scikit-learn tests (the X_sparse fixture), as triplets.
-x = _sparse_random_array((60, 55), density=0.2, format="csr", rng=check_random_state(42))
+x = _sparse_random_array(
+    (60, 55), density=0.2, format="csr", rng=check_random_state(42)
+)
 x.data[:] = 1 + np.log(x.data)
 c = x.tocoo()
 write(
     "truncated_svd/sklearn_sparse_input.json",
     "truncated_svd.py",
     packages,
-    {"shape": list(x.shape), "rows": c.row.tolist(), "cols": c.col.tolist(), "values": c.data.tolist()},
+    {
+        "shape": list(x.shape),
+        "rows": c.row.tolist(),
+        "cols": c.col.tolist(),
+        "values": c.data.tolist(),
+    },
 )

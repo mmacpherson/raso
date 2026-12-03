@@ -1,0 +1,92 @@
+# Lint and format settings for every Python file in the repository: the package
+# and its tests under bindings/python, and the fixture generators.
+
+# ruff would also reformat code blocks in Markdown; these settings are for code.
+extend-exclude = ["tests/fixtures/**/*.json", "*.md"]
+line-length = 88
+target-version = "py311"
+
+[format]
+docstring-code-format = true
+indent-style = "space"
+line-ending = "lf"
+quote-style = "double"
+
+[lint]
+ignore = [
+  "ANN401",  # Any is a deliberate choice where it appears
+  "D203",  # conflicts with D211 (no blank line before a class docstring)
+  "D213",  # conflicts with D212 (summary starts on the first line)
+  "PLR0913"  # estimators take one argument per hyperparameter, as scikit-learn's do
+]
+select = [
+  "ANN",  # flake8-annotations: ty checks annotations, this requires them
+  "E",  # pycodestyle errors
+  "F",  # pyflakes
+  "I",  # isort
+  "N",  # pep8-naming
+  "UP",  # pyupgrade
+  "B",  # flake8-bugbear
+  "C4",  # flake8-comprehensions
+  "SIM",  # flake8-simplify
+  "ARG",  # flake8-unused-arguments
+  "ERA",  # eradicate: commented-out code
+  "PL",  # pylint
+  "RET",  # flake8-return
+  "SLF",  # flake8-self
+  "RUF",  # ruff-specific rules
+  "D"  # pydocstyle
+]
+unfixable = [
+  "F401",  # don't remove unused imports automatically
+  "F841"  # don't remove unused variables automatically
+]
+
+[lint.isort]
+known-first-party = ["raso", "_common", "quality_data", "pacmap_reference", "hdbscan_definitional"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+
+[lint.pep8-naming]
+# X, Y and Z are the scikit-learn names for data, targets and latent points.
+extend-ignore-names = ["X", "Y", "Z"]
+
+[lint.per-file-ignores]
+"**/__init__.py" = ["F401"]
+# scikit-learn's protocol fixes these signatures: estimators accept and ignore
+# `y` (and `deep`).
+"bindings/python/python/raso/_cluster.py" = ["ARG002"]
+"bindings/python/python/raso/_dr.py" = ["ARG002"]
+# Tests: names say what they check; private access and literal expectations are
+# their business.
+"bindings/python/tests/**/*.py" = ["ANN", "ARG005", "D", "PLR2004", "SLF001"]
+# Fixture generators are one-off scripts that reach into reference libraries;
+# PLR0917: their helpers take recipe parameters positionally.
+"tests/fixtures/generate/**/*.py" = [
+  "ANN",
+  "C408",
+  "D",
+  "E741",
+  "ERA001",
+  "PLC0415",
+  "PLR0915",
+  "PLR0917",
+  "PLR2004",
+  "SLF001"
+]
+"tests/umap_helpers/**/*.py" = [
+  "ANN",
+  "C408",
+  "D",
+  "E741",
+  "ERA001",
+  "PLC0415",
+  "PLR0915",
+  "PLR0917",
+  "PLR2004",
+  "SLF001"
+]
+
+[lint.pydocstyle]
+# Docstrings are required on the public API; the convention's own exemptions
+# apply (no D107: constructor parameters are described on the class).
+convention = "numpy"

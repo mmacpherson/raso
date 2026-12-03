@@ -37,7 +37,6 @@ def sklearn_affinity(x, k):
 
 
 def cases():
-    global raw
     x, _ = make_swiss_roll(n_samples=36, noise=0.05, random_state=7)
     yield "knn_swiss_roll", x, 7, knn_affinity(x, 7), 3
     x, _ = make_moons(n_samples=34, noise=0.05, random_state=8)
@@ -48,17 +47,20 @@ def cases():
     a = rbf_kernel(x, gamma=0.3)
     np.fill_diagonal(a, 0)
     # rbf_kernel is symmetric only to rounding; raso requires exact symmetry.
-    raw = a
+    as_computed["weighted_rbf"] = a
     a = 0.5 * (a + a.T)
     yield "weighted_rbf", None, None, a, 3
 
 
-raw = None
+# The weighted affinity before symmetrising, recorded alongside it.
+as_computed = {}
 for name, x, neighbors, affinity, k in cases():
     degrees = affinity.sum(1)
     laplacian = np.eye(len(affinity)) - affinity / np.sqrt(np.outer(degrees, degrees))
     values = eigh(laplacian, eigvals_only=True)
-    embedding = spectral_embedding(affinity, n_components=k, eigen_solver="arpack", random_state=0)
+    embedding = spectral_embedding(
+        affinity, n_components=k, eigen_solver="arpack", random_state=0
+    )
     payload = {
         "n_components": k,
         "affinity": affinity.tolist(),
@@ -72,10 +74,14 @@ for name, x, neighbors, affinity, k in cases():
         payload["affinity_same_k"] = sklearn_affinity(x, neighbors).tolist()
         payload["affinity_k_plus_one"] = sklearn_affinity(x, neighbors + 1).tolist()
     if x is None:
-        payload["affinity_as_computed"] = raw.tolist()
+        payload["affinity_as_computed"] = as_computed[name].tolist()
     write(
         f"spectral/{name}.json",
         "spectral.py",
-        {"scikit-learn": sklearn.__version__, "scipy": scipy.__version__, "numpy": np.__version__},
+        {
+            "scikit-learn": sklearn.__version__,
+            "scipy": scipy.__version__,
+            "numpy": np.__version__,
+        },
         payload,
     )

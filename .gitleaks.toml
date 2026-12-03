@@ -1,8 +1,9 @@
 # Secret-scanning configuration for gitleaks: the default rules, minus one
 # known false positive.
-[extend]
-useDefault = true
 
 [[allowlists]]
 description = "Julia Manifest.toml files list public package UUIDs, which the generic-api-key rule mistakes for secrets"
 paths = ['''^tests/fixtures/generate/julia/(manifold/)?Manifest\.toml$''']
+
+[extend]
+useDefault = true

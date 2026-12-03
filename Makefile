@@ -1,11 +1,33 @@
 default: test
 
-.PHONY: lint test test-wasm test-python check-dist release-check \
+.PHONY: lint lint-python lint-msrv test test-wasm test-python check-dist release-check \
 	fixtures fixtures-deps fixtures-check test-deep
 
-lint:
+lint: lint-python lint-msrv
 	cargo fmt --all -- --check
 	cargo clippy --all-targets -- -D warnings
+
+# The check CI's MSRV job runs, with the rust-version of Cargo.toml.
+MSRV = $(shell sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml)
+lint-msrv:
+	@if [ -z "$(MSRV)" ]; then echo "no rust-version in Cargo.toml" >&2; exit 1; fi
+	@toolchain=$$(rustup toolchain list 2>/dev/null | grep -E "^$(MSRV)(\.0)?-" | head -n 1 | cut -d' ' -f1); \
+	if [ -n "$$toolchain" ]; then \
+		echo "cargo +$$toolchain check --workspace --locked"; \
+		cargo "+$$toolchain" check --workspace --locked; \
+	else \
+		echo "SKIPPED lint-msrv: Rust $(MSRV) is not installed (rustup toolchain install $(MSRV))"; \
+	fi
+
+# ruff (ruff.toml) lints and checks the format of every Python file; ty checks
+# the package's annotations, which ruff's ANN rules require. ty needs the
+# third-party packages, so it is pointed at the throwaway environment's
+# site-packages.
+PY_TYPES = uv run --isolated --no-project --with ty==1.0.0 --with numpy --with pytest --with scikit-learn
+lint-python:
+	uvx ruff@0.17.6 check .
+	uvx ruff@0.17.6 format --check .
+	cd bindings/python && $(PY_TYPES) sh -c 'ty check --extra-search-path "$$(python -c "import numpy, pathlib; print(pathlib.Path(numpy.__file__).parents[1])")"'
 
 test:
 	cargo test
