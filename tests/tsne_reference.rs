@@ -212,11 +212,25 @@ entries!(
     #[ignore = "divergence: on duplicated rows sklearn is 8% of max P from the converged solution; raso is not"]
 );
 entries!(
-    opentsne_entries_perplexity_2,
+    opentsne_entries_euclidean_perplexity_2,
     gaussian_euclidean,
     "opentsne",
     |p| p == 2.0,
-    #[ignore = "divergence: at perplexity 2 openTSNE is up to 14% of max P from the converged solution; raso is not"]
+    #[ignore = "divergence: at perplexity 2 openTSNE is far from the converged solution; raso is not"]
+);
+entries!(
+    opentsne_entries_manhattan_perplexity_2,
+    gaussian_manhattan,
+    "opentsne",
+    |p| p == 2.0,
+    #[ignore = "divergence: at perplexity 2 openTSNE is far from the converged solution; raso is not"]
+);
+entries!(
+    opentsne_entries_cosine_perplexity_2,
+    gaussian_cosine,
+    "opentsne",
+    |p| p == 2.0,
+    #[ignore = "divergence: at perplexity 2 openTSNE is far from the converged solution; raso is not"]
 );
 entries!(
     opentsne_entries_duplicates_perplexity_3,
