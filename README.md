@@ -18,7 +18,12 @@
 
 **High dimensions, low profile.**
 
-Pure-Rust dimensionality reduction and clustering with Python `cp311-abi3` wheels (Python 3.11–3.15), WebAssembly bindings, and an [interactive comparison demo](https://mmacpherson.github.io/raso/). Methods include PCA, PPCA, truncated SVD, kernel PCA, classical MDS, spectral embedding, Isomap, PaCMAP, UMAP, t-SNE, HDBSCAN, k-means, DBSCAN, agglomerative clustering, and Gaussian mixtures—with no Numba, LLVM, or native BLAS/LAPACK dependencies.
+Pure-Rust dimensionality reduction and clustering, available as a Rust crate, a Python package, and a WebAssembly module, with an [interactive demo](https://mmacpherson.github.io/raso/) for comparing methods side by side.
+
+- **Projection:** PCA, truncated SVD, probabilistic PCA, kernel PCA, classical MDS, Isomap, spectral embedding, t-SNE, UMAP, PaCMAP
+- **Clustering:** k-means, Gaussian mixtures, agglomerative, DBSCAN, HDBSCAN
+
+No Numba, LLVM, or native BLAS/LAPACK dependencies.
 
 *Raso* (Spanish: flat, level, open, unobstructed) is about flattening high-dimensional embeddings into a 2D/3D plane where structure and clusters become legible.
 
@@ -29,6 +34,8 @@ Pure-Rust dimensionality reduction and clustering with Python `cp311-abi3` wheel
 ```bash
 pip install raso
 ```
+
+One `abi3` wheel per platform covers Python 3.11 and later.
 
 ```python
 import numpy as np
@@ -168,9 +175,9 @@ let pairwise = Pacmap::new().n_neighbors(10).random_state(42).fit_transform(x.vi
 
 ### t-SNE, UMAP, and HDBSCAN
 
-- **t-SNE** (`raso-tsne`) implements exact t-distributed stochastic neighbor embedding with perplexity-matched Gaussian affinities (row-normalized before squaring for scale invariance across extreme unit scales), early exaggeration, adaptive gains, and momentum.
-- **UMAP** (`raso-umap`) uses exact brute-force $O(n^2)$ k-NN search (fast and exact for small-to-medium datasets up to ~10k points), smooth k-NN fuzzy simplicial sets, curve-fitted $(a, b)$ parameters, negative-sampling SGD layout optimization, and out-of-sample `transform` via weighted k-NN initialization + SGD refinement.
-- **HDBSCAN** (`raso-hdbscan`) implements core distances, mutual-reachability MST, condensed tree construction, EOM/Leaf cluster extraction, soft membership probabilities, and cluster persistence.
+- **t-SNE** (`raso::projection::tsne`) implements exact t-distributed stochastic neighbor embedding with perplexity-matched Gaussian affinities (row-normalized before squaring for scale invariance across extreme unit scales), early exaggeration, adaptive gains, and momentum.
+- **UMAP** (`raso::projection::umap`) uses exact brute-force $O(n^2)$ k-NN search (fast and exact for small-to-medium datasets up to ~10k points), smooth k-NN fuzzy simplicial sets, curve-fitted $(a, b)$ parameters, negative-sampling SGD layout optimization, and out-of-sample `transform` via weighted k-NN initialization + SGD refinement.
+- **HDBSCAN** (`raso::cluster::hdbscan`) implements core distances, mutual-reachability MST, condensed tree construction, EOM/Leaf cluster extraction, soft membership probabilities, and cluster persistence.
 
 Reference provenance and numerical fixtures live in [docs/](docs/) (`tests-pca.md`, `tests-ppca.md`, `tests-mds.md`, `tests-svd-kernel.md`, `tests-manifold.md`, `tests-pacmap.md`).
 
@@ -186,7 +193,7 @@ cargo check --no-default-features --features projection,cluster --target wasm32-
 
 ## Roadmap
 
-- Approximate k-NN (NN-Descent) for larger datasets in `raso-umap`
+- Approximate k-NN (NN-Descent) for larger datasets in UMAP
 
 ## License
 
@@ -202,8 +209,7 @@ probabilities = mixture.predict_proba(X)
 ```
 
 Rust exposes these methods under `raso::cluster` (feature `cluster`, enabled by
- default), or directly through `raso-cluster`. The new crate is serial and has an
- empty `parallel` feature for workspace compatibility; it requires no Rayon or
+ default). These methods are serial and require no Rayon or
  native numerical libraries. K-means uses multiple k-means++ restarts and exposes
  Euclidean distances via `transform`. DBSCAN's radius includes boundary points
  and the point itself; cosine distance between two zero vectors is zero, and
