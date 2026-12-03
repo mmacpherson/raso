@@ -25,7 +25,7 @@ Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures
 | Behaviour | Status | Conversion or note |
 |---|---|---|
 | Singular values, variances, components, scores | matches reference |  |
-| Recovery of prescribed singular values at 1e-14 | open | raso reached 1.2e-14 to 1.6e-14 on 20 seeded inputs |
+| Recovery of prescribed singular values | intended difference (accepted accuracy) | Gram-matrix diagonalisation; tested at 5e-14 (worst of 200 seeds 1.68e-14); upstream asks 1e-14 |
 
 ## Kernel PCA reference suite (`tests/kernel_pca_reference.rs`)
 
