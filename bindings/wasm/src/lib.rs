@@ -143,7 +143,9 @@ pub fn pca_fit_transform(
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
-/// Probabilistic PCA EM; returns posterior latent means, not PCA scores.
+/// Probabilistic PCA (closed-form maximum likelihood); returns posterior latent
+/// means, not PCA scores. `max_iter` and `tol` are validated but only used by
+/// the EM solver, which this binding does not select; `seed` is unused.
 /// Requires 0 < n_components < n_features and n_components < n_samples.
 #[wasm_bindgen]
 pub fn ppca_fit_transform(

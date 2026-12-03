@@ -1,5 +1,7 @@
-//! Probabilistic PCA via Tipping–Bishop expectation maximization.
+//! Probabilistic PCA (Tipping & Bishop 1999): closed-form maximum likelihood
+//! by default, expectation maximization on request.
 
+use crate::linalg::symmetric_eigen_descending;
 use ndarray::{Array1, Array2, ArrayView2};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -23,6 +25,39 @@ pub enum PpcaError {
     DimensionMismatch { expected: usize, got: usize },
     #[error("PPCA exceeded the representable numerical range")]
     NumericalFailure,
+    #[error("symmetric eigensolver did not converge")]
+    NoConvergence,
+}
+
+/// How [`Ppca`] estimates its parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum PpcaSolver {
+    /// Exact maximum likelihood from an eigendecomposition (Tipping & Bishop
+    /// 1999, equations 7–8). Diagonalizes a `min(n, d)`-square matrix:
+    /// `O(n*d*min(n, d))` work to form it, `O(min(n, d)^2)` extra storage and
+    /// `O(min(n, d)^3)` per Jacobi sweep. Ignores `max_iter`, `tol` and
+    /// `random_state`.
+    #[default]
+    ClosedForm,
+    /// Expectation maximization (Appendix B, equations 25–28). Never forms a
+    /// square matrix larger than `k × k`: an iteration costs
+    /// `O(n*d*k + (n+d)*k*k + k*k*k)`. Prefer it when both `n` and `d` are large.
+    Em,
+}
+
+/// Why a fit stopped. The closed-form solver always reports `Converged`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PpcaStop {
+    /// The parameters are within `tol` of their limit (see [`Ppca::tol`]).
+    Converged,
+    /// EM stopped making progress at rounding level before reaching `tol`,
+    /// or a rounding error produced a likelihood decrease. The last accepted
+    /// iterate is kept; it is as accurate as EM can make it in `f64`.
+    Stalled,
+    /// `max_iter` EM iterations ran without reaching `tol`.
+    MaxIter,
 }
 
 struct FittedState {
@@ -32,30 +67,38 @@ struct FittedState {
     scale: f64,
     noise_variance: f64,
     history: Vec<f64>,
+    solver: PpcaSolver,
+    stop: PpcaStop,
+    n_iter: usize,
 }
 
 /// Probabilistic PCA with an isotropic Gaussian observation-noise model.
 ///
-/// EM uses only data-by-latent and latent-by-latent matrices: no feature
-/// covariance matrix is materialized. An iteration costs
-/// `O(n*d*k + (n+d)*k*k + k*k*k)` and stores `O(n*d + (n+d)*k + k*k)` values.
-/// Initialization is reproducible and does not require operating-system entropy.
+/// By default the maximum-likelihood parameters are computed in closed form
+/// from the eigendecomposition of the sample covariance with divisor `n`
+/// ([`PpcaSolver::ClosedForm`]). [`PpcaSolver::Em`] fits the same model by
+/// expectation maximization without forming any feature-by-feature or
+/// sample-by-sample matrix, for inputs where both dimensions are large;
+/// its initialization is reproducible and does not require operating-system
+/// entropy.
 ///
 /// `components()` contains loading vectors as rows, not orthonormal PCA axes.
 /// `transform()` returns posterior latent means; `inverse_transform()` returns
 /// their generative reconstruction (which includes posterior shrinkage).
 ///
 /// To keep constant/rank-deficient data well-defined, noise variance has a
-/// floor of `1e-10 * max_abs_centered_input^2` (or `1e-10` for constant data).
-/// The iteration limit returns the last accepted model, even if the tolerance
-/// has not yet been reached; inspect the likelihood history for convergence.
+/// floor of `1e-10 * max_abs_centered_input^2` (or `1e-10` for constant data)
+/// in both solvers. EM's iteration limit returns the last accepted model even
+/// if the tolerance has not been reached; [`Ppca::stop_reason`] and
+/// [`Ppca::converged`] report which happened.
 ///
-/// Reference: Tipping & Bishop (1999), Appendix B, equations 25–28.
+/// Reference: Tipping & Bishop (1999), section 3.2 and Appendix B.
 pub struct Ppca {
     n_components: usize,
     max_iter: usize,
     tol: f64,
     seed: u64,
+    solver: PpcaSolver,
     state: Option<FittedState>,
 }
 
@@ -65,6 +108,14 @@ impl Default for Ppca {
     }
 }
 
+/// Consecutive EM iterations without a new smallest parameter step, once
+/// steps are at rounding level, before EM is declared stalled.
+const STALL_WINDOW: usize = 20;
+/// Relative parameter steps below this are treated as rounding level.
+const STALL_STEP: f64 = 1e-8;
+/// Relative likelihood decrease tolerated as rounding error in an EM update.
+const LIKELIHOOD_SLACK: f64 = 1e-10;
+
 impl Ppca {
     pub fn new() -> Self {
         Self {
@@ -72,6 +123,7 @@ impl Ppca {
             max_iter: 500,
             tol: 1e-6,
             seed: 0,
+            solver: PpcaSolver::ClosedForm,
             state: None,
         }
     }
@@ -81,20 +133,34 @@ impl Ppca {
         self
     }
 
+    /// Parameter estimation method; [`PpcaSolver::ClosedForm`] by default.
+    pub fn solver(mut self, value: PpcaSolver) -> Self {
+        self.solver = value;
+        self
+    }
+
+    /// EM iteration limit. Validated (must be positive) for every solver,
+    /// but only EM uses it.
     pub fn max_iter(mut self, value: usize) -> Self {
         self.max_iter = value;
         self
     }
 
-    /// Relative tolerance on successive log likelihoods of scale-normalized data.
+    /// EM bound on the remaining relative parameter error.
     ///
-    /// Normalization makes the stopping criterion independent of input units;
-    /// the stored history is converted back to original-data log likelihoods.
+    /// Each iteration's step is the larger of
+    /// `||W_new - W_old||_F / sqrt(||W_new||_F^2 + d * noise_new)` and
+    /// `|noise_new - noise_old| / noise_new`. With `r` the ratio of the last two
+    /// steps, EM converges once `r < 1` and `step * max(1, r / (1 - r)) <= tol`:
+    /// the step itself and the geometric-series estimate of the distance still
+    /// to travel are both within `tol`. Validated (finite and positive) for
+    /// every solver, but only EM uses it.
     pub fn tol(mut self, value: f64) -> Self {
         self.tol = value;
         self
     }
 
+    /// Seed for EM's random initial loadings; unused by the closed form.
     pub fn random_state(mut self, value: u64) -> Self {
         self.seed = value;
         self
@@ -105,6 +171,10 @@ impl Ppca {
     }
 
     /// Loading vectors as `(n_components, n_features)` rows.
+    ///
+    /// The closed form returns `U (L - noise I)^(1/2)` with `U` the leading
+    /// covariance eigenvectors, each signed so its largest-magnitude entry is
+    /// positive. EM's loadings are that up to an arbitrary latent rotation.
     pub fn components(&self) -> Option<&Array2<f64>> {
         self.state.as_ref().map(|s| &s.components)
     }
@@ -113,9 +183,31 @@ impl Ppca {
         self.state.as_ref().map(|s| s.noise_variance)
     }
 
-    /// Total log likelihood, including initialization and accepted EM updates.
+    /// Total log likelihood. For EM: at initialization, then after each
+    /// accepted update (non-decreasing up to rounding). For the closed form:
+    /// one entry, the maximized likelihood.
     pub fn log_likelihood_history(&self) -> Option<&[f64]> {
         self.state.as_ref().map(|s| s.history.as_slice())
+    }
+
+    /// The solver that produced the fitted model.
+    pub fn solver_used(&self) -> Option<PpcaSolver> {
+        self.state.as_ref().map(|s| s.solver)
+    }
+
+    /// Why the fit stopped.
+    pub fn stop_reason(&self) -> Option<PpcaStop> {
+        self.state.as_ref().map(|s| s.stop)
+    }
+
+    /// Whether the fit reached its tolerance (always for the closed form).
+    pub fn converged(&self) -> Option<bool> {
+        self.stop_reason().map(|s| s == PpcaStop::Converged)
+    }
+
+    /// Accepted EM updates; zero for the closed form.
+    pub fn n_iter(&self) -> Option<usize> {
+        self.state.as_ref().map(|s| s.n_iter)
     }
 
     pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
@@ -137,49 +229,31 @@ impl Ppca {
         }
         check_finite(data)?;
         let (mean, centered, scale) = center_scaled(data)?;
-        let total: f64 = centered.iter().map(|v| v * v).sum();
+        // Noise floor in scaled units: 1e-10 * max_abs_centered_input^2.
         let floor = 1e-10;
-        let mut noise = (total / (n * d) as f64 * 0.5).max(floor);
-        let init_scale = (total / (n * d * k) as f64).sqrt();
-        let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
-        let mut w = Array2::from_shape_fn((d, k), |_| (rng.random::<f64>() - 0.5) * init_scale);
         let jacobian = n as f64 * d as f64 * scale.ln();
-        let mut current = likelihood(&centered, &w, noise)?;
-        let mut history = vec![current - jacobian];
-        for _ in 0..self.max_iter {
-            let (inv_m, _) = inverse_spd(&latent_covariance(&w, noise))?;
-            let z = centered.dot(&w).dot(&inv_m);
-            let mut second = z.t().dot(&z);
-            second.scaled_add(n as f64 * noise, &inv_m);
-            let (inverse_second, _) = inverse_spd(&second)?;
-            let next_w = centered.t().dot(&z).dot(&inverse_second);
-
-            // Eq. 28 written as residual SSE plus posterior covariance trace.
-            // This avoids subtracting two almost equal large squared norms.
-            let residual = &centered - &z.dot(&next_w.t());
-            let residual_ss: f64 = residual.iter().map(|v| v * v).sum();
-            let gram = next_w.t().dot(&next_w);
-            let uncertainty = (&gram * &inv_m).sum() * n as f64 * noise;
-            let next_noise = ((residual_ss + uncertainty) / (n * d) as f64).max(floor);
-            let next = likelihood(&centered, &next_w, next_noise)?;
-            // An EM update cannot lower the objective. Near numerical limits,
-            // retain the last accepted model rather than expose a regression.
-            if next < current {
-                if history.len() == 1 {
-                    history.push(current - jacobian);
+        let fit = match self.solver {
+            PpcaSolver::ClosedForm => {
+                let (w, noise) = closed_form(&centered, k, floor)?;
+                let value = likelihood(&centered, &w, noise)?;
+                EmFit {
+                    w,
+                    noise,
+                    history: vec![value],
+                    stop: PpcaStop::Converged,
+                    n_iter: 0,
                 }
-                break;
             }
-            let delta = next - current;
-            w = next_w;
-            noise = next_noise;
-            history.push(next - jacobian);
-            let converged = delta <= self.tol * (1.0 + current.abs());
-            current = next;
-            if converged {
-                break;
-            }
-        }
+            PpcaSolver::Em => self.em(&centered, floor)?,
+        };
+        let EmFit {
+            w,
+            noise,
+            history,
+            stop,
+            n_iter,
+        } = fit;
+        let history: Vec<f64> = history.into_iter().map(|v| v - jacobian).collect();
         let (inv_m, _) = inverse_spd(&latent_covariance(&w, noise))?;
         let posterior = inv_m.dot(&w.t());
         let components = w.t().mapv(|v| v * scale);
@@ -199,8 +273,91 @@ impl Ppca {
             scale,
             noise_variance,
             history,
+            solver: self.solver,
+            stop,
+            n_iter,
         });
         Ok(self)
+    }
+
+    /// EM on scale-normalized centered data; history is in normalized units.
+    fn em(&self, centered: &Array2<f64>, floor: f64) -> Result<EmFit, PpcaError> {
+        let (n, d) = centered.dim();
+        let k = self.n_components;
+        let total: f64 = centered.iter().map(|v| v * v).sum();
+        let mut noise = (total / (n * d) as f64 * 0.5).max(floor);
+        let init_scale = (total / (n * d * k) as f64).sqrt();
+        let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
+        let mut w = Array2::from_shape_fn((d, k), |_| (rng.random::<f64>() - 0.5) * init_scale);
+        let mut current = likelihood(centered, &w, noise)?;
+        let mut history = vec![current];
+        let mut stop = PpcaStop::MaxIter;
+        let mut n_iter = 0;
+        let mut previous_step = f64::NAN;
+        let mut smallest_step = f64::INFINITY;
+        let mut without_progress = 0;
+        for _ in 0..self.max_iter {
+            let (inv_m, _) = inverse_spd(&latent_covariance(&w, noise))?;
+            let z = centered.dot(&w).dot(&inv_m);
+            let mut second = z.t().dot(&z);
+            second.scaled_add(n as f64 * noise, &inv_m);
+            let (inverse_second, _) = inverse_spd(&second)?;
+            let next_w = centered.t().dot(&z).dot(&inverse_second);
+
+            // Eq. 28 written as residual SSE plus posterior covariance trace.
+            // This avoids subtracting two almost equal large squared norms.
+            let residual = centered - &z.dot(&next_w.t());
+            let residual_ss: f64 = residual.iter().map(|v| v * v).sum();
+            let gram = next_w.t().dot(&next_w);
+            let uncertainty = (&gram * &inv_m).sum() * n as f64 * noise;
+            let next_noise = ((residual_ss + uncertainty) / (n * d) as f64).max(floor);
+            let next = likelihood(centered, &next_w, next_noise)?;
+            // An EM update cannot lower the likelihood; a decrease beyond
+            // rounding means f64 can no longer resolve the update.
+            if next < current - LIKELIHOOD_SLACK * (1.0 + current.abs()) {
+                stop = PpcaStop::Stalled;
+                break;
+            }
+            let w_change = (&next_w - &w).iter().map(|v| v * v).sum::<f64>().sqrt();
+            let w_size = (gram.diag().sum() + d as f64 * next_noise).sqrt();
+            let step = (w_change / w_size).max((next_noise - noise).abs() / next_noise);
+            w = next_w;
+            noise = next_noise;
+            current = next;
+            history.push(current);
+            n_iter += 1;
+
+            // The ratio of successive steps estimates EM's linear rate; the
+            // first step has no predecessor and cannot converge on its own.
+            let rate = step / previous_step;
+            previous_step = step;
+            if step == 0.0
+                || (n_iter > 1 && rate < 1.0 && step * (rate / (1.0 - rate)).max(1.0) <= self.tol)
+            {
+                stop = PpcaStop::Converged;
+                break;
+            }
+            if step < smallest_step {
+                smallest_step = step;
+                without_progress = 0;
+            } else if smallest_step <= STALL_STEP {
+                without_progress += 1;
+                if without_progress >= STALL_WINDOW {
+                    stop = PpcaStop::Stalled;
+                    break;
+                }
+            }
+        }
+        if history.len() == 1 {
+            history.push(current);
+        }
+        Ok(EmFit {
+            w,
+            noise,
+            history,
+            stop,
+            n_iter,
+        })
     }
 
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
@@ -360,4 +517,58 @@ fn likelihood(data: &Array2<f64>, w: &Array2<f64>, noise: f64) -> Result<f64, Pp
     } else {
         Err(PpcaError::NumericalFailure)
     }
+}
+
+struct EmFit {
+    w: Array2<f64>,
+    noise: f64,
+    history: Vec<f64>,
+    stop: PpcaStop,
+    n_iter: usize,
+}
+
+/// Tipping & Bishop (1999) equations 7–8 with divisor `n` on centered data:
+/// `noise` is the mean discarded covariance eigenvalue (floored) and
+/// `W = U_k (L_k - noise I)^(1/2)`, with columns whose eigenvalue does not
+/// exceed the noise set to zero. When `n < d` the nonzero spectrum comes from
+/// the `n × n` Gram matrix and `U` from `X' V`.
+fn closed_form(x: &Array2<f64>, k: usize, floor: f64) -> Result<(Array2<f64>, f64), PpcaError> {
+    let (n, d) = x.dim();
+    let use_gram = n < d;
+    let square = if use_gram {
+        x.dot(&x.t())
+    } else {
+        x.t().dot(x)
+    } / n as f64;
+    let (values, vectors) =
+        symmetric_eigen_descending(square).map_err(|_| PpcaError::NoConvergence)?;
+    // Eigenvalues of a Gram matrix are nonnegative; clip rounding below zero.
+    // With the Gram matrix the d - n remaining covariance eigenvalues are zero.
+    let discarded: f64 = values.iter().skip(k).map(|v| v.max(0.0)).sum();
+    let noise = (discarded / (d - k) as f64).max(floor);
+    let mut w = Array2::<f64>::zeros((d, k));
+    for j in 0..k {
+        let excess = values[j] - noise;
+        if excess <= 0.0 {
+            continue;
+        }
+        let mut axis = if use_gram {
+            x.t().dot(&vectors.column(j))
+        } else {
+            vectors.column(j).to_owned()
+        };
+        let norm = axis.dot(&axis).sqrt();
+        if norm == 0.0 || !norm.is_finite() {
+            continue;
+        }
+        let pivot = axis
+            .iter()
+            .copied()
+            .reduce(|a, b| if b.abs() > a.abs() { b } else { a })
+            .unwrap_or(1.0);
+        let factor = excess.sqrt() / norm * pivot.signum();
+        axis.mapv_inplace(|v| v * factor);
+        w.column_mut(j).assign(&axis);
+    }
+    Ok((w, noise))
 }

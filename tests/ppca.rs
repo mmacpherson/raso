@@ -2,7 +2,7 @@
 //! Numerical fixtures and provenance are documented in docs/tests-ppca.md.
 use ndarray::{Array2, array, s};
 use proptest::prelude::*;
-use raso::projection::pca::Ppca;
+use raso::projection::pca::{Ppca, PpcaSolver, PpcaStop};
 
 fn diagonal_fixture() -> Array2<f64> {
     // Eight centered samples have ML covariance diag(9, 4, 1, 1/2).
@@ -20,6 +20,10 @@ fn model(k: usize) -> Ppca {
         .max_iter(3000)
         .tol(1e-11)
         .random_state(13)
+}
+
+fn em_model(k: usize) -> Ppca {
+    model(k).solver(PpcaSolver::Em)
 }
 
 fn marginal_covariance(model: &Ppca) -> Array2<f64> {
@@ -61,7 +65,7 @@ fn assert_likelihood_ascent(model: &Ppca) {
 #[test]
 fn em_matches_closed_form_ml_covariance_and_noise() {
     let x = diagonal_fixture();
-    let mut ppca = model(2);
+    let mut ppca = em_model(2);
     ppca.fit(x.view()).unwrap();
     assert!((ppca.noise_variance().unwrap() - 0.75).abs() < 2e-4);
     let expected = Array2::from_diag(&array![9.0, 4.0, 0.75, 0.75]);
@@ -76,7 +80,7 @@ fn em_matches_closed_form_ml_covariance_and_noise() {
 
 #[test]
 fn likelihood_improves_from_initialization() {
-    let mut ppca = model(2);
+    let mut ppca = em_model(2);
     ppca.fit(diagonal_fixture().view()).unwrap();
     assert_likelihood_ascent(&ppca);
     let history = ppca.log_likelihood_history().unwrap();
@@ -330,6 +334,110 @@ fn representable_variation_survives_large_nonconstant_offset() {
     );
 }
 
+/// Deterministic structured data: `n` rows, three strong directions plus
+/// small per-feature variation (no RNG dependency).
+fn structured(n: usize, d: usize) -> Array2<f64> {
+    Array2::from_shape_fn((n, d), |(i, j)| {
+        let t = i as f64;
+        let f = j as f64;
+        3.0 * (0.7 * t + 0.3).sin() * (0.5 + 0.2 * f).cos()
+            + 2.0 * (1.3 * t + 1.1).cos() * (0.4 * f - 0.6).sin()
+            + 1.0 * (2.9 * t).sin() * (f * 1.7 + 0.2).cos()
+            + 0.3 * (t * 0.37 + f * 2.3).sin() * (t * 1.9 - f).cos()
+    })
+}
+
+fn max_relative_difference(a: &Array2<f64>, b: &Array2<f64>) -> f64 {
+    let scale = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+        / scale
+}
+
+#[test]
+fn closed_form_is_the_default_and_exact() {
+    let x = diagonal_fixture();
+    let mut ppca = Ppca::new().n_components(2);
+    ppca.fit(x.view()).unwrap();
+    assert_eq!(ppca.solver_used(), Some(PpcaSolver::ClosedForm));
+    assert_eq!(ppca.stop_reason(), Some(PpcaStop::Converged));
+    assert_eq!(ppca.converged(), Some(true));
+    assert_eq!(ppca.n_iter(), Some(0));
+    assert!((ppca.noise_variance().unwrap() - 0.75).abs() < 1e-13);
+    let expected = Array2::from_diag(&array![9.0, 4.0, 0.75, 0.75]);
+    close(&marginal_covariance(&ppca), &expected, 1e-12);
+    let exact =
+        -4.0 * (4.0 * (2.0 * std::f64::consts::PI).ln() + (9.0_f64 * 4.0 * 0.75 * 0.75).ln() + 4.0);
+    let history = ppca.log_likelihood_history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert!((history[0] - exact).abs() < 1e-12 * exact.abs());
+    // Loadings are signed eigenvectors scaled by sqrt(eigenvalue - noise).
+    close(
+        ppca.components().unwrap(),
+        &array![
+            [8.25_f64.sqrt(), 0.0, 0.0, 0.0],
+            [0.0, 3.25_f64.sqrt(), 0.0, 0.0]
+        ],
+        1e-12,
+    );
+}
+
+#[test]
+fn em_tolerance_bounds_parameter_error_against_closed_form() {
+    let x = structured(120, 7);
+    let mut exact = Ppca::new().n_components(3);
+    exact.fit(x.view()).unwrap();
+    let want = marginal_covariance(&exact);
+    for (tol, bound) in [(1e-4, 1e-3), (1e-6, 1e-5), (1e-9, 1e-8)] {
+        let mut em = em_model(3).tol(tol).max_iter(100_000);
+        em.fit(x.view()).unwrap();
+        assert_eq!(em.stop_reason(), Some(PpcaStop::Converged), "tol {tol}");
+        assert_eq!(em.solver_used(), Some(PpcaSolver::Em));
+        assert!(em.n_iter().unwrap() > 1);
+        let error = max_relative_difference(&marginal_covariance(&em), &want);
+        assert!(error <= bound, "tol {tol}: covariance error {error}");
+        assert_likelihood_ascent(&em);
+    }
+}
+
+#[test]
+fn em_below_rounding_tolerance_stalls_near_the_optimum() {
+    let x = structured(120, 7);
+    let mut exact = Ppca::new().n_components(3);
+    exact.fit(x.view()).unwrap();
+    let mut em = em_model(3).tol(1e-300).max_iter(1_000_000);
+    em.fit(x.view()).unwrap();
+    assert_eq!(em.stop_reason(), Some(PpcaStop::Stalled));
+    assert_eq!(em.converged(), Some(false));
+    let error = max_relative_difference(&marginal_covariance(&em), &marginal_covariance(&exact));
+    assert!(error <= 1e-10, "covariance error {error}");
+}
+
+#[test]
+fn em_iteration_cap_is_reported() {
+    let mut em = em_model(2).max_iter(2);
+    em.fit(structured(50, 6).view()).unwrap();
+    assert_eq!(em.stop_reason(), Some(PpcaStop::MaxIter));
+    assert_eq!(em.converged(), Some(false));
+    assert_eq!(em.n_iter(), Some(2));
+    assert_eq!(em.log_likelihood_history().unwrap().len(), 3);
+}
+
+#[test]
+fn closed_form_with_fewer_samples_than_features_matches_em() {
+    let x = structured(6, 15);
+    let mut exact = Ppca::new().n_components(2);
+    exact.fit(x.view()).unwrap();
+    let mut em = em_model(2).tol(1e-12).max_iter(1_000_000);
+    em.fit(x.view()).unwrap();
+    let error = max_relative_difference(&marginal_covariance(&em), &marginal_covariance(&exact));
+    assert!(error <= 1e-9, "covariance error {error}");
+    let em_likelihood = *em.log_likelihood_history().unwrap().last().unwrap();
+    let exact_likelihood = exact.log_likelihood_history().unwrap()[0];
+    assert!(exact_likelihood >= em_likelihood - 1e-9 * exact_likelihood.abs());
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
     #[test]
@@ -338,14 +446,21 @@ proptest! {
         seed in any::<u64>(),
     ) {
         let x = Array2::from_shape_vec((8,4),values).unwrap();
-        let mut ppca = Ppca::new().n_components(2).max_iter(100).tol(1e-7).random_state(seed);
-        let z = ppca.fit_transform(x.view()).unwrap();
-        let reconstructed = ppca.inverse_transform(z.view()).unwrap();
-        let baseline = x.indexed_iter().map(|((_,j),v)| (v-ppca.mean().unwrap()[j]).powi(2)).sum::<f64>();
-        let error = x.iter().zip(reconstructed.iter()).map(|(a,b)|(a-b).powi(2)).sum::<f64>();
-        prop_assert!(error <= baseline + 1e-7*(1.0+baseline));
-        prop_assert!(z.iter().all(|v|v.is_finite()));
-        prop_assert!(ppca.noise_variance().unwrap()>0.0);
-        assert_likelihood_ascent(&ppca);
+        for solver in [PpcaSolver::ClosedForm, PpcaSolver::Em] {
+            let mut ppca = Ppca::new().n_components(2).max_iter(100).tol(1e-7).random_state(seed).solver(solver);
+            let z = ppca.fit_transform(x.view()).unwrap();
+            let reconstructed = ppca.inverse_transform(z.view()).unwrap();
+            let baseline = x.indexed_iter().map(|((_,j),v)| (v-ppca.mean().unwrap()[j]).powi(2)).sum::<f64>();
+            let error = x.iter().zip(reconstructed.iter()).map(|(a,b)|(a-b).powi(2)).sum::<f64>();
+            prop_assert!(error <= baseline + 1e-7*(1.0+baseline));
+            prop_assert!(z.iter().all(|v|v.is_finite()));
+            prop_assert!(ppca.noise_variance().unwrap()>0.0);
+            prop_assert_eq!(ppca.solver_used(), Some(solver));
+            if solver == PpcaSolver::Em {
+                assert_likelihood_ascent(&ppca);
+            } else {
+                prop_assert_eq!(ppca.log_likelihood_history().unwrap().len(), 1);
+            }
+        }
     }
 }
