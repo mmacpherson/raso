@@ -134,3 +134,7 @@ required-features = ["dbscan"]
 [[test]]
 name = "hdbscan_reference"
 required-features = ["hdbscan"]
+
+[[test]]
+name = "mds_reference"
+required-features = ["mds"]

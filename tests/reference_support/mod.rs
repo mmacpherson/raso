@@ -76,3 +76,46 @@ pub fn noise(labels: &[i64]) -> Vec<usize> {
 pub fn wide(labels: impl IntoIterator<Item = i32>) -> Vec<i64> {
     labels.into_iter().map(i64::from).collect()
 }
+
+/// Default relative tolerance for deterministic linear algebra.
+pub const TOL: f64 = 1e-9;
+
+/// Compare columns, letting each differ by an overall sign. `scale` of `None`
+/// means each expected column's own largest magnitude.
+pub fn columns_up_to_sign(
+    label: &str,
+    actual: &Array2<f64>,
+    expected: &Array2<f64>,
+    tol: f64,
+    scale: Option<f64>,
+) {
+    assert_eq!(actual.dim(), expected.dim(), "{label}: shape");
+    for (j, (a, e)) in actual
+        .columns()
+        .into_iter()
+        .zip(expected.columns())
+        .enumerate()
+    {
+        let sign = if a.dot(&e) < 0.0 { -1.0 } else { 1.0 };
+        let scale = scale.unwrap_or_else(|| e.iter().fold(0.0_f64, |m, x| m.max(x.abs())));
+        for (i, (&a, &e)) in a.iter().zip(e).enumerate() {
+            close(&format!("{label}[{i},{j}]"), sign * a, e, tol * scale);
+        }
+    }
+}
+
+/// Each value within `tol` of the expected one, relative to `scale`.
+pub fn values_close(label: &str, actual: &[f64], expected: &[f64], tol: f64, scale: f64) {
+    assert_eq!(actual.len(), expected.len(), "{label}: length");
+    for (i, (&a, &e)) in actual.iter().zip(expected).enumerate() {
+        close(&format!("{label}[{i}]"), a, e, tol * scale);
+    }
+}
+
+/// Each value within `tol` relative to its own expected magnitude.
+pub fn relative(label: &str, actual: &[f64], expected: &[f64], tol: f64) {
+    assert_eq!(actual.len(), expected.len(), "{label}: length");
+    for (i, (&a, &e)) in actual.iter().zip(expected).enumerate() {
+        close(&format!("{label}[{i}]"), a, e, tol * e.abs());
+    }
+}
