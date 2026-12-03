@@ -1,11 +1,23 @@
 default: test
 
-.PHONY: lint lint-python test test-wasm test-python check-dist release-check \
+.PHONY: lint lint-python lint-msrv test test-wasm test-python check-dist release-check \
 	fixtures fixtures-deps fixtures-check test-deep
 
-lint: lint-python
+lint: lint-python lint-msrv
 	cargo fmt --all -- --check
 	cargo clippy --all-targets -- -D warnings
+
+# The check CI's MSRV job runs, with the rust-version of Cargo.toml.
+MSRV = $(shell sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml)
+lint-msrv:
+	@if [ -z "$(MSRV)" ]; then echo "no rust-version in Cargo.toml" >&2; exit 1; fi
+	@toolchain=$$(rustup toolchain list 2>/dev/null | grep -E "^$(MSRV)(\.0)?-" | head -n 1 | cut -d' ' -f1); \
+	if [ -n "$$toolchain" ]; then \
+		echo "cargo +$$toolchain check --workspace --locked"; \
+		cargo "+$$toolchain" check --workspace --locked; \
+	else \
+		echo "SKIPPED lint-msrv: Rust $(MSRV) is not installed (rustup toolchain install $(MSRV))"; \
+	fi
 
 # ruff (ruff.toml) lints and checks the format of every Python file; ty checks
 # the package's annotations, which ruff's ANN rules require. ty needs the
