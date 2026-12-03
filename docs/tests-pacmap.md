@@ -35,3 +35,15 @@ Quality margin rule, fixed before raso values were computed: the mean of 10 raso
 | Input above 100 dimensions; PCA initialisation | open | Reference applies truncated SVD and starts from PCA |
 
 Not covered: non-Euclidean distances, transform, persistence.
+
+## High-dimensional inputs (`tests/pacmap_highdim_reference.rs`)
+
+Fixtures in `tests/fixtures/pacmap_highdim/` come from pacmap 0.9.1 on 150 rows with 99, 100, 101 and 300 features, rebuilt in both languages from an integer recipe. What the reference does, with source lines at tag v0.9.1, is recorded at the top of `tests/fixtures/generate/pacmap_highdim.py`: above 100 features (strictly) and with `apply_pca` (the default) it centres the columns and replaces the data by scikit-learn's randomized `TruncatedSVD(100)` scores, starting the layout from 0.01 times the first two; otherwise it min-max scales, centres, and starts from PCA. Each fixture stores neighbour lists from the reference's rules on an exact decomposition (the target), from the unseeded default fit and without the reduction, the exact PCA start, and quality over 20 seeds for default/no-PCA crossed with PCA/random start.
+
+Measured on the merged branch before the change (not asserted): at 300 features raso's neighbour sets overlap the reference default's by 0.938 (the exact reduction's by 0.940, the unreduced reference's by 1.000); at 101 and below all overlaps are 1.000. Trustworthiness and neighbour preservation are within the reference spread at every size on this recipe.
+
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Neighbour sets up to 101 features; without reduction at any size; quality | matches reference | |
+| Reduction to 100 dimensions above 100 features | open (being fixed) | Neighbour sets differ at 300 features |
+| PCA start | open (being fixed) | Not observable through the public API; `exact_default_start` holds the target |

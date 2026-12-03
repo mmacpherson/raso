@@ -19,6 +19,7 @@ tests/fixtures/ are numbers produced by running reference software.
   tests/gmm_reference.rs            scikit-learn 1.9.1
   tests/tsne_reference.rs           scikit-learn 1.9.1, openTSNE 1.0.4
   tests/pacmap_reference.rs         pacmap 0.9.1 (cases rewritten in Rust)
+  tests/pacmap_highdim_reference.rs pacmap 0.9.1 (fixtures only)
   tests/agglomerative_reference.rs  scikit-learn 1.9.1, SciPy 1.18.1,
                                     fastcluster 1.3.0
 
