@@ -80,8 +80,11 @@ pub fn pair_objective_gradient(squared_distance: f64, kind: PairKind, weight: f6
     }
 }
 
-/// Seeded exact-neighbor PaCMAP. Ratios round to nearest integers; requested
-/// neighbor and sampled-pair counts clamp to available distinct candidates.
+/// Seeded exact-neighbor PaCMAP. Pair counts follow pacmap 0.9.1: ratios
+/// scale the requested `n_neighbors` and round half to even, counts clamp to
+/// the available distinct candidates, and when neighbour, mid-near and further
+/// counts together reach the sample count all three are rebalanced from the
+/// ratios (`n = 20` with the defaults gives 5/2/11; see `pair_counts`).
 /// For fewer than six candidates a mid-near draw uses all available candidates
 /// and takes the second closest (the only candidate if just one remains).
 ///
@@ -287,6 +290,61 @@ impl Adam {
     }
 }
 
+/// Per-sample pair counts for `n` samples, as pacmap 0.9.1 decides them.
+///
+/// Returns `(neighbors, candidates, mid_near, further)`, where `candidates`
+/// is how many nearest samples are rescored when choosing neighbours.
+///
+/// 1. Clamp: `k = min(requested, n-1)`;
+///    `mn = min(round(requested·mn_ratio), n-1)`;
+///    `fp = min(round(requested·fp_ratio), n-1-k)`, rounding half to even like
+///    Python's `round` (`PaCMAP.decide_num_pairs`). The ratios scale the
+///    requested count, before it is clamped to `n-1`.
+/// 2. Rebalance: if `k + mn + fp >= n`, recompute all three from the ratios
+///    with truncation: `s = 1 + mn_ratio + fp_ratio`, `k = ⌊n/s⌋`,
+///    `mn = ⌊n/s·mn_ratio⌋`, `fp = ⌊n/s·fp_ratio⌋` (so `n = 20` with the
+///    defaults gives 5/2/11).
+/// 3. Candidates: `min(k + 50, n-1)` with this `k` (`generate_pair`).
+/// 4. If the sum still reaches `n` (only possible with equality), rebalance
+///    once more using the ratios implied by the counts, `mn/k` and `fp/k`, as
+///    `generate_pair` does.
+///
+/// Where the reference raises an error because rebalancing leaves no
+/// neighbour (`n < 1 + mn_ratio + fp_ratio`, such as `n <= 3` with the
+/// defaults), this keeps the clamped counts of step 1 instead. A further
+/// count of zero is accepted, as `fp_ratio = 0` is.
+fn pair_counts(
+    n: usize,
+    requested: usize,
+    mn_ratio: f64,
+    fp_ratio: f64,
+) -> (usize, usize, usize, usize) {
+    let scaled = |ratio: f64| (requested as f64 * ratio).round_ties_even() as usize;
+    let k = requested.min(n - 1);
+    let mn = scaled(mn_ratio).min(n - 1);
+    let fp = scaled(fp_ratio).min(n - 1 - k);
+    let base = n as f64 / (1.0 + mn_ratio + fp_ratio);
+    if k + mn + fp < n || (base as usize) == 0 {
+        return (k, k.saturating_add(50).min(n - 1), mn, fp);
+    }
+    let (k, mn, fp) = (
+        base as usize,
+        (base * mn_ratio) as usize,
+        (base * fp_ratio) as usize,
+    );
+    let candidates = k.saturating_add(50).min(n - 1);
+    let (k, mn, fp) = if k + mn + fp >= n {
+        let (mn_r, fp_r) = (mn as f64 / k as f64, fp as f64 / k as f64);
+        let k = (n as f64 / (1.0 + mn_r + fp_r)) as usize;
+        (k, (k as f64 * mn_r) as usize, (k as f64 * fp_r) as usize)
+    } else {
+        (k, mn, fp)
+    };
+    // The rebalanced sum is at most n, so fp < n - k unless mn_ratio is zero,
+    // which never triggers rebalancing; the clamp only guards the slice below.
+    (k, candidates, mn, fp.min(n - 1 - k))
+}
+
 fn sample_pairs(
     data: ArrayView2<'_, f64>,
     requested: usize,
@@ -295,7 +353,7 @@ fn sample_pairs(
     rng: &mut ChaCha8Rng,
 ) -> Result<PairSet, PacmapError> {
     let n = data.nrows();
-    let k = requested.min(n - 1);
+    let (k, candidate_count, mn_count, fp_count) = pair_counts(n, requested, mn_ratio, fp_ratio);
     // Compute differences per pair before scaling. A shared origin can erase
     // local geometry if that origin is a very distant outlier; scaling raw
     // coordinates can also erase variation beside a huge constant column.
@@ -338,10 +396,8 @@ fn sample_pairs(
         mid_near: Vec::new(),
         further: Vec::new(),
     };
-    let mn_count = ((k as f64 * mn_ratio).round() as usize).min(n - 1);
-    let fp_count = ((k as f64 * fp_ratio).round() as usize).min(n - 1 - k);
     for i in 0..n {
-        let mut candidates = sorted[i][..k.saturating_add(50).min(n - 1)].to_vec();
+        let mut candidates = sorted[i][..candidate_count].to_vec();
         candidates.sort_by(|&a, &b| {
             let score = |j| distance[[i, j]] / sigma[i].sqrt() / sigma[j].sqrt();
             nearest_first((score(a), a), (score(b), b))
