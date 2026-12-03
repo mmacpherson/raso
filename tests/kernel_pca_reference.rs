@@ -106,11 +106,11 @@ const LINEAR: Kernel = Kernel::Polynomial {
     coef0: 0.0,
 };
 
-fn absolute_close(a: &Array2<f64>, e: &Array2<f64>, atol: f64) {
-    assert_eq!(a.dim(), e.dim());
-    for (&a, &e) in a.iter().zip(e) {
-        close("magnitude", a.abs(), e.abs(), atol);
-    }
+/// Entries within `atol`, each column free to differ by one overall sign.
+/// (Upstream compares magnitudes element by element, which also passes a sign
+/// flipped on single rows.)
+fn columns_close(a: &Array2<f64>, e: &Array2<f64>, atol: f64) {
+    columns_up_to_sign("score", a, e, atol, Some(1.0));
 }
 
 /// `test_kernel_pca`: raso's kernels, without inverse transform.
@@ -129,7 +129,7 @@ fn sklearn_fit_transform_agrees_with_fit_then_transform() {
         let mut model = KernelPca::new().kernel(k).n_components(4);
         let first = model.fit_transform(x.view()).unwrap();
         let second = model.fit(x.view()).unwrap().transform(x.view()).unwrap();
-        absolute_close(&first, &second, 1.5e-6);
+        columns_close(&first, &second, 1.5e-6);
         assert_eq!(model.transform(held_out.view()).unwrap().dim(), (2, 4));
     }
 }
@@ -153,7 +153,7 @@ fn sklearn_linear_kernel_is_pca() {
         kpca.fit(x.view()).unwrap();
         let mut pca = raso::projection::Pca::new().n_components(4);
         pca.fit(x.view()).unwrap();
-        absolute_close(
+        columns_close(
             &kpca.transform(held_out.view()).unwrap(),
             &pca.transform(held_out.view()).unwrap(),
             1.5e-6,
@@ -179,7 +179,7 @@ fn sklearn_null_modes_project_consistently() {
     let together = model.fit_transform(x.view()).unwrap();
     let separate = model.transform(x.view()).unwrap();
     assert!(separate.iter().all(|v| v.is_finite()));
-    absolute_close(&separate, &together, 1.5e-6);
+    columns_close(&separate, &together, 1.5e-6);
 }
 
 /// `test_kernel_conditioning`: a tiny eigenvalue is reported as exactly zero.
