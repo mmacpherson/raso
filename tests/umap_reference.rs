@@ -285,8 +285,9 @@ fn umap_n_neighbors_at_or_above_sample_count_is_rejected() {
 
 // ------------------------------------------ spectral start on symmetric input
 // Inputs whose wanted eigenvectors an iterative solver can miss. The expected
-// answers are exact consequences of symmetry; a dense NumPy decomposition of
-// umap-learn's fuzzy graph agrees (`fixtures/umap/symmetric_starts.json`).
+// answers are exact consequences of symmetry, and a dense NumPy decomposition of
+// umap-learn's fuzzy graph agrees. They do not come from umap-learn's own start,
+// which misses these modes (`fixtures/umap/symmetric_starts.json` records both).
 
 /// `n_epochs(0)` leaves the initialisation as the embedding.
 fn start(x: &Array2<f64>, neighbours: usize, components: usize) -> Array2<f64> {
@@ -350,7 +351,6 @@ fn spectral_start_of_a_small_circle() {
 }
 
 #[test]
-#[ignore = "divergence: from n = 101 the second column is in the second frequency (first-frequency fraction 4e-12 at 101, 1e-13 at 1000)"]
 fn spectral_start_of_a_large_circle() {
     circle_start_is_the_first_frequency(&[101, 102, 128, 200, 400, 1000]);
 }
@@ -406,7 +406,6 @@ fn spectral_start_separates_short_mirrored_chains() {
 }
 
 #[test]
-#[ignore = "divergence: at 120, 160 and 200 points the separating mode is missing (antisymmetric fraction 0 to four decimals)"]
 fn spectral_start_separates_long_mirrored_chains() {
     chain_start_separates_the_chains(&[120, 160, 200]);
 }
@@ -432,10 +431,66 @@ fn spectral_start_with_nearly_as_many_dimensions_as_points() {
     circle_start_stays_in_low_frequencies(100, 49);
 }
 
-/// Above the dense solver's size. Seen from outside, the failure is only that
-/// the start looks like noise; which initialisation was used is not reported.
+/// Above the dense solver's size: 51 dimensions of a 102-cycle exhaust the
+/// space the solver searches. The spectral start must be used, not a fallback.
 #[test]
-#[ignore = "divergence: n = 102 with 51 dimensions starts from noise: least low-frequency fraction 0.37"]
 fn spectral_start_when_the_basis_exhausts_the_space() {
     circle_start_stays_in_low_frequencies(102, 51);
+    let mut model = Umap::new()
+        .n_neighbors(2)
+        .n_components(51)
+        .n_epochs(0)
+        .random_state(0);
+    model.fit(circle(102).view()).expect("fit");
+    assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+}
+
+fn used(x: &Array2<f64>, neighbours: usize, components: usize, init: UmapInit) -> UmapInit {
+    let mut model = Umap::new()
+        .n_neighbors(neighbours)
+        .n_components(components)
+        .init(init)
+        .n_epochs(5)
+        .random_state(0);
+    assert_eq!(model.init_used(), None, "before fitting");
+    model.fit(x.view()).expect("fit");
+    model.init_used().expect("fitted")
+}
+
+/// `init_used` is `Random` when a spectral start was impossible: here a
+/// connected graph with fewer vertices than the eigenvectors needed, where
+/// umap-learn 0.6.0 likewise falls back
+/// (<https://github.com/lmcinnes/umap/blob/release-0.6.0/umap/spectral.py>).
+#[test]
+fn init_used_reports_a_fallback_for_too_many_dimensions() {
+    let x = normal(5, 3, 131);
+    assert_eq!(used(&x, 4, 4, UmapInit::Spectral), UmapInit::Spectral);
+    assert_eq!(used(&x, 4, 5, UmapInit::Spectral), UmapInit::Random);
+}
+
+/// Two components under `n_neighbors = 2`: a circle of twenty points and three
+/// points far away.
+fn circle_and_a_distant_triple() -> Array2<f64> {
+    let ring = circle(20);
+    let far = array![[100.0, 100.0], [101.0, 100.0], [100.0, 101.5]];
+    ndarray::concatenate(Axis(0), &[ring.view(), far.view()]).expect("two columns")
+}
+
+/// The three-point component is too small for a spectral layout and gets uniform
+/// random coordinates (as in umap-learn, spectral.py's multi-component layout).
+/// `UmapInit::Spectral` documents that a graph with too few vertices falls back,
+/// possibly for one component only, and that `init_used` then reports `Random`.
+#[test]
+#[ignore = "divergence: a 3-point component gets random coordinates in 2 dimensions, but init_used reports Spectral"]
+fn init_used_reports_random_coordinates_in_one_component() {
+    let x = circle_and_a_distant_triple();
+    assert_eq!(used(&x, 2, 2, UmapInit::Spectral), UmapInit::Random);
+}
+
+#[test]
+fn init_used_reports_the_requested_random_start() {
+    assert_eq!(
+        used(&normal(20, 3, 132), 5, 2, UmapInit::Random),
+        UmapInit::Random
+    );
 }
