@@ -3,11 +3,14 @@
 //! scikit-learn and fastcluster. See docs/tests-density-hierarchy.md and
 //! THIRD_PARTY_NOTICES.
 
+mod reference_support;
+
 use ndarray::{Array1, Array2, array};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal};
 use raso::cluster::{Agglomerative, DistanceMetric, Linkage};
+use reference_support::{matrix, numbers};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -39,19 +42,6 @@ fn metric(name: &str) -> DistanceMetric {
         "cosine" => DistanceMetric::Cosine,
         other => panic!("unknown metric {other}"),
     }
-}
-
-fn numbers(v: &Value) -> Vec<f64> {
-    v.as_array()
-        .expect("array")
-        .iter()
-        .map(|x| x.as_f64().expect("number"))
-        .collect()
-}
-
-fn matrix(v: &Value) -> Array2<f64> {
-    let rows: Vec<Vec<f64>> = v.as_array().expect("rows").iter().map(numbers).collect();
-    Array2::from_shape_fn((rows.len(), rows[0].len()), |(i, j)| rows[i][j])
 }
 
 #[derive(Debug)]
