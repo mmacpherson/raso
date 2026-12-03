@@ -20,6 +20,13 @@ pub enum UmapInit {
     /// Eigenvectors of the normalized Laplacian of the (pruned) fuzzy graph,
     /// scaled to max |coordinate| 10 plus N(0, 1e-4) noise. Disconnected graphs
     /// get umap-learn's multi-component layout. umap-learn's default.
+    ///
+    /// Falls back to uniform random coordinates, as umap-learn does (with a
+    /// warning), where an eigensolver fails or does not converge or a graph has
+    /// too few vertices for the requested dimensions; for a disconnected graph
+    /// the fallback can apply to one component's part of the layout.
+    /// [`Umap::init_used`](super::Umap::init_used) reports `Random` when any
+    /// fallback happened.
     #[default]
     Spectral,
     /// Uniform on `[-10, 10]` per coordinate.
@@ -83,7 +90,9 @@ fn prune_threshold(graph: &FuzzyGraph, n_epochs: usize, default_epochs: usize) -
     max_w / divisor as f64
 }
 
-/// Build the initial embedding, drawing all randomness from `rng`.
+/// Build the initial embedding, drawing all randomness from `rng`. Also
+/// returns the initialisation actually used: `Random` if a spectral layout
+/// fell back to random coordinates anywhere.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn initial_embedding(
     init: UmapInit,
@@ -94,21 +103,34 @@ pub(crate) fn initial_embedding(
     n_epochs: usize,
     default_epochs: usize,
     rng: &mut ChaCha8Rng,
-) -> Array2<f64> {
+) -> (Array2<f64>, UmapInit) {
     let n = graph.n_vertices;
-    let mut embedding = match init {
-        UmapInit::Random => {
-            Array2::from_shape_simple_fn((n, n_components), || uniform(rng, -10.0, 10.0))
-        }
+    let (mut embedding, used) = match init {
+        UmapInit::Random => (
+            Array2::from_shape_simple_fn((n, n_components), || uniform(rng, -10.0, 10.0)),
+            UmapInit::Random,
+        ),
         UmapInit::Spectral => {
             let csr = Csr::from_graph(graph, prune_threshold(graph, n_epochs, default_epochs));
-            let mut emb = spectral_layout(Some((data, metric)), &csr, n_components, rng);
+            let mut fell_back = false;
+            let mut emb = spectral_layout(
+                Some((data, metric)),
+                &csr,
+                n_components,
+                rng,
+                &mut fell_back,
+            );
             noisy_scale_coords(&mut emb, rng, 10.0, 0.0001);
-            emb
+            let used = if fell_back {
+                UmapInit::Random
+            } else {
+                UmapInit::Spectral
+            };
+            (emb, used)
         }
     };
     rescale_to_box(&mut embedding);
-    embedding
+    (embedding, used)
 }
 
 #[cfg(test)]

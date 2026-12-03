@@ -234,6 +234,12 @@ class UMAP:
 
     Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
     vector and 0 from another zero vector.
+
+    The embedding starts from umap-learn's spectral layout. Where an
+    eigensolver fails or does not converge, or a graph is too small, that part
+    of the start falls back to uniform random coordinates, as umap-learn does;
+    after fitting, ``init_used_`` is ``"spectral"`` or, if any fallback
+    happened, ``"random"``.
     """
 
     def __init__(
@@ -270,12 +276,14 @@ class UMAP:
             random_state=random_state,
         )
         self.embedding_: NDArray[np.float64] | None = None
+        self.init_used_: str | None = None
 
     def fit(self, X: ArrayLike) -> UMAP:
         """Fit the UMAP model to ``X``."""
         arr = _as_2d_f64(X)
         self._model.fit(arr)
         self.embedding_ = self._model.embedding()
+        self.init_used_ = self._model.init_used()
         return self
 
     def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
@@ -283,6 +291,7 @@ class UMAP:
         arr = _as_2d_f64(X)
         emb: NDArray[np.float64] = self._model.fit_transform(arr)
         self.embedding_ = emb
+        self.init_used_ = self._model.init_used()
         return emb
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
