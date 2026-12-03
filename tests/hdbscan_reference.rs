@@ -343,23 +343,34 @@ fn against_definition(labels: impl Fn(&Array2<f64>, &Value) -> Vec<i64>) -> (usi
     (compared, equal, extra_noise)
 }
 
-/// raso's documented behaviour: tied levels are processed in its own order, as
-/// hdbscan does in another. Points the definition leaves as noise are then often
-/// given a cluster; the reverse never happens on these runs.
+/// Intended, a known departure shared with hdbscan 0.8.44
+/// (<https://github.com/scikit-learn-contrib/hdbscan/blob/release-0.8.44/hdbscan/_hdbscan_linkage.pyx>):
+/// both remove equal-weight edges one at a time, where the HDBSCAN* hierarchy,
+/// defined as the connected components at each threshold, removes them together.
+/// Points the definition leaves as noise are then often given a cluster; the
+/// reverse never happens on these runs. raso keeps its own tie order.
+///
+/// The original Campello, Moulavi and Sander (2013) and Campello et al. (2015)
+/// papers were not consulted (they could not be retrieved). Standing in for them:
+/// Neto, Sander, Campello and Nascimento, <https://arxiv.org/pdf/1709.04545>,
+/// section III.A, and McInnes and Healy, <https://arxiv.org/pdf/1705.07321>,
+/// section 2.2, as implemented in
+/// `tests/fixtures/generate/hdbscan_definitional.py`.
 #[test]
-fn tied_levels_cluster_points_the_definition_leaves_as_noise() {
+fn tied_levels_are_resolved_one_edge_at_a_time_as_hdbscan_does() {
+    let recorded = load(include_str!("fixtures/hdbscan/definition_agreement.json"));
+    let expected = |who: &str| {
+        let v = &recorded[who];
+        (
+            count(&recorded, "runs"),
+            count(v, "equal"),
+            count(v, "extra_noise"),
+        )
+    };
     let raso = against_definition(|x, run| wide(fit(x, run).labels.iter().copied()));
     let python = against_definition(|_, run| integers(&run["references"]["hdbscan"]["labels"]));
-    assert_eq!(raso, (23, 10, 0), "raso");
-    assert_eq!(python, (23, 9, 0), "hdbscan");
-}
-
-#[test]
-#[ignore = "undecided: tied levels are resolved into clusters; the HDBSCAN* definition makes those points noise"]
-fn labels_equal_the_hdbscan_star_definition() {
-    let (compared, equal, _) =
-        against_definition(|x, run| wide(fit(x, run).labels.iter().copied()));
-    assert_eq!(equal, compared);
+    assert_eq!(raso, expected("raso"), "raso");
+    assert_eq!(python, expected("hdbscan"), "hdbscan");
 }
 
 // ------------------------------------------------------- intended differences

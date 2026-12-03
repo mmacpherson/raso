@@ -73,7 +73,7 @@ Reference conventions and disagreements:
 | scikit-learn `TypeError` in `epsilon_search` | intended difference (reference fault) | raso agrees with hdbscan on those runs |
 | R `dbscan::hdbscan` on `blobs` 1, 2, 5 and `moons` 2, 5 | intended difference | Tie order; raso follows hdbscan |
 | R `dbscan::hdbscan` on `duplicates` 3 | intended difference (reference departs from the definition) | R keeps small pieces' identity and gives identical-point leaves a NaN stability |
-| Points tied between clusters at a splitting level | open (undecided) | The HDBSCAN* definition makes them noise; raso equals it on 10 of 23 runs, hdbscan on 9 |
+| Points tied between clusters at a splitting level | intended: known departure from the HDBSCAN* definition, shared with hdbscan | Equal edges are removed one at a time; the definition makes such points noise. raso equals it on 10 of 23 runs, hdbscan on 9, never with extra noise |
 
 The identical-tree claims were checked once with a throwaway instrumented copy of the crate, replaying hdbscan's `label`, `condense_tree` and `get_clusters` over 1500 random inputs: all label differences were root-selected `allow_single_cluster` cases, probabilities never differed otherwise, and persistence differed only for EOM with epsilon.
 

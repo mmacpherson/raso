@@ -24,7 +24,7 @@ from sklearn.cluster import HDBSCAN
 from sklearn.datasets import make_blobs, make_moons
 
 from _common import write
-from hdbscan_definitional import check_without_ties, hdbscan_star
+from hdbscan_definitional import check_without_ties, hdbscan_star, partition
 
 CITYBLOCK = {"euclidean": "euclidean", "manhattan": "manhattan"}
 
@@ -187,3 +187,36 @@ write(
     packages,
     {"data": np.random.rand(150, 2).tolist()},
 )
+
+
+def agreement():
+    """How often hdbscan and raso (its tie-order runs read from the snapshot that
+    `tie_order_is_deterministic_and_pinned` writes) equal the definition."""
+    import json
+
+    from _common import FIXTURES
+
+    snapshot = json.loads((FIXTURES / "hdbscan/raso_tie_order.json").read_text())
+    pinned = {(r["dataset"], r["run"]): r["labels"] for r in snapshot["runs"]}
+    totals = {who: {"equal": 0, "extra_noise": 0} for who in ["hdbscan", "raso"]}
+    compared = 0
+    for name in ["blobs", "moons", "nested", "uniform", "duplicates"]:
+        fixture = json.loads((FIXTURES / f"hdbscan/{name}.json").read_text())
+        for i, run in enumerate(fixture["runs"]):
+            if "definitional" not in run:
+                continue
+            compared += 1
+            theirs = run["references"]["hdbscan"]["labels"]
+            for who, labels in [("hdbscan", theirs), ("raso", pinned.get((name, i), theirs))]:
+                totals[who]["equal"] += partition(labels) == partition(run["definitional"])
+                # Runs calling noise a point that the definition clusters.
+                totals[who]["extra_noise"] += any(a < 0 <= d for a, d in zip(labels, run["definitional"]))
+    write(
+        "hdbscan/definition_agreement.json",
+        "hdbscan_reference.py",
+        {"hdbscan": version("hdbscan")},
+        {"runs": compared, **totals},
+    )
+
+
+agreement()

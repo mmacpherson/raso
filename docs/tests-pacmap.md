@@ -31,7 +31,7 @@ Quality margin rule, fixed before raso values were computed: the mean of 10 raso
 |---|---|---|
 | Weight schedule, pair loss and gradient, neighbour pairs, quality (up to 12 dimensions) | matches reference |  |
 | Pair counts with few samples | open (being fixed) | raso is to match the reference's rebalancing |
-| Default seed | open (undecided) | raso's is fixed; the reference is nondeterministic |
+| Default seed | intended difference | raso is deterministic; vary `random_state` for the reference's behaviour |
 | Input above 100 dimensions; PCA initialisation | open | Reference applies truncated SVD and starts from PCA |
 
 Not covered: non-Euclidean distances, transform, persistence.

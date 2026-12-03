@@ -19,7 +19,7 @@ Embedding quality (`tests/fixtures/quality/`): trustworthiness, 10-nearest-neigh
 | Embedding quality and KL divergence | matches reference |  |
 | openTSNE at perplexity 2; scikit-learn on duplicates at unattainable perplexity | intended difference (reference fault) | raso follows the converged solution |
 | Zero vector under cosine distance | intended difference | Shared convention |
-| Elementwise 1e-4 relative on small entries | open (undecided) | Consequence of the 1e-5 entropy stop |
+| Small entries against the references elementwise | intended difference | Both raso and scikit-learn stop at 1e-5 in entropy; raso is held to 1e-3 relative against the converged solution (worst measured 3.1e-4) |
 | Early-exaggeration length | open (being fixed) | Becomes a parameter defaulting to 250; raso used min(n_iter/4, 250) |
 
 Not ported: Barnes-Hut and FFT gradients, internal gradient and bandwidth-search cases, precomputed and sparse input, initial embeddings, verbosity, transform.
