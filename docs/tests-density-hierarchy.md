@@ -22,3 +22,18 @@ Property tests verify DBSCAN reflection/translation/scale invariance and hierarc
 DBSCAN precomputes exact neighborhoods, then expands core points in input order. Agglomerative clustering maintains a deterministic minimum-pair heap with obsolete-node pruning, a triangular distance cache, and Lance–Williams updates; this takes O(n²) storage and O(n² log n) heap work. Average linkage uses bounded interpolation; Ward scales distances before squaring. Failed fits retain the previous successful model, consistent with the other estimators.
 
 All 11 density/hierarchy tests pass with default features and `--no-default-features`; `cargo clippy -p raso-cluster --all-targets -- -D warnings` passed. Rotation and tie-free row permutation fixtures exercise partition invariance without assuming stable numeric label IDs.
+
+## Agglomerative reference suite (`tests/agglomerative_reference.rs`)
+
+Unlike the tests above, these include cases ported from SciPy 1.18.1 and scikit-learn 1.9.1 (BSD-3-Clause) and translated from fastcluster 1.3.0 (BSD-2-Clause); see `THIRD_PARTY_NOTICES`.
+
+Fixtures in `tests/fixtures/agglomerative/` cover blobs, uniform 2-D, high-dimensional, tied-grid and duplicate-point inputs over single, complete, average and Ward linkage with Euclidean, Manhattan and cosine distances (Ward: Euclidean; no cosine on the tied inputs, where ties would differ only by rounding). `<name>.json` holds scikit-learn 1.9.1, SciPy 1.18.1 and fastcluster 1.3.0; `<name>.r.json` holds R 4.6.2 `hclust` (`ward.D2`) and R fastcluster 1.3.0 (R code is only run). scikit-learn calls SciPy for some linkages, so these are not five independent implementations. Merge heights are compared at 1e-9 relative (absolute floor 1e-12 near zero), merge sequence exactly on tie-free inputs, and the tree and 2-, 3- and 5-cluster cuts everywhere.
+
+Known divergences, kept as ignored tests:
+
+- Tied grid: raso breaks ties by ascending node IDs and disagrees with all the references, which agree among themselves on trees and cuts. Single linkage (Euclidean and Manhattan) has matching heights but a different tree among equal-height merges. Manhattan complete and average linkage reach different heights. raso's merges still pass the fastcluster greedy-minimum replay on tied data.
+- Zero vectors under cosine distance: raso defines a distance; scikit-learn raises.
+
+R `hclust` lists some equal-height merges on the tied grid in a different order from the others, with the same tree.
+
+Not ported: connectivity constraints, distance thresholds, precomputed distances, weighted/centroid/median linkage, leaf ordering and dendrogram utilities.

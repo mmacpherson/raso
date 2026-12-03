@@ -122,3 +122,7 @@ required-features = ["dbscan", "agglomerative"]
 [[test]]
 name = "pca_reference"
 required-features = ["pca"]
+
+[[test]]
+name = "agglomerative_reference"
+required-features = ["agglomerative"]
