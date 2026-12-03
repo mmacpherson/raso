@@ -138,3 +138,11 @@ required-features = ["hdbscan"]
 [[test]]
 name = "mds_reference"
 required-features = ["mds"]
+
+[[test]]
+name = "truncated_svd_reference"
+required-features = ["svd"]
+
+[[test]]
+name = "kernel_pca_reference"
+required-features = ["kernel-pca"]

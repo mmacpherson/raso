@@ -17,3 +17,13 @@ The initial implementation targets dense ndarray input with exact bounded Jacobi
 Independent review and follow-up regressions cover near-constant RBF kernels (coordinate scales 1e-4 through 1e-8), large polynomial constant terms (coef0=1e12), constant RBF kernels with seven rows, and SVD variance atop a 1e16 offset. Each regression failed before its numerical fix. RBF uses expm1 and polynomial evaluation subtracts its common constant term before centering; these changes retain the same centered kernel while preserving small genuine modes. SVD subtracts an origin before scaling only for variance reporting, without centering fitted singular axes or transformed scores.
 
 A final near-constant cosine regression covers rows [1, t*s] for t=[0,1,3,7], s=1e-4 through 1e-8, including held-out and zero-vector queries. The initial implementation failed with IndefiniteKernel; cosine now evaluates the common-shifted kernel through negative half squared distance between unit vectors. Zero vectors keep actual cosine zero, represented as -1 after the uniform shift. This preserves the same centered geometry without rounding tiny angular separations away.
+
+## Truncated SVD reference suite (`tests/truncated_svd_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/truncated_svd/` come from scikit-learn `TruncatedSVD(algorithm="arpack")` and R `svd` (only run). Singular values, variances and ratios are compared at 1e-9 relative, components and scores up to sign at 1e-9; component signs also match scikit-learn. No disagreement between references.
+
+Ignored divergence: upstream's recovery of prescribed singular values at 1e-14 relative; raso reaches 1.2e-14 to 1.6e-14 on 20 seeded inputs.
+
+## Kernel PCA reference suite (`tests/kernel_pca_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/kernel_pca/` come from scikit-learn `KernelPCA(eigen_solver="dense")` and MultivariateStats.jl: RBF (including a nearly constant Gram matrix), polynomial degree 2 and 3, and cosine. Eigenvalues are compared at 1e-9 relative, training and held-out scores up to sign at 1e-9 of the column's magnitude. No divergence or disagreement. Not ported: precomputed and callable kernels, inverse transform, solver selection, sparse input.
