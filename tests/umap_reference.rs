@@ -6,8 +6,10 @@
 mod reference_support;
 
 use ndarray::{Array2, Axis, array};
-use raso::projection::umap::UmapError;
-use raso::projection::{Umap, UmapInit};
+use raso::projection::umap::graph::fuzzy_simplicial_set;
+use raso::projection::umap::nn::knn_search;
+use raso::projection::umap::{DistanceMetric, UmapError};
+use raso::projection::{SpectralEmbedding, Umap, UmapInit};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;
@@ -515,4 +517,188 @@ fn init_used_reports_the_requested_random_start() {
         used(&normal(20, 3, 132), 5, 2, UmapInit::Random),
         UmapInit::Random
     );
+}
+
+// ------------------------------------------ nearly decomposed graphs
+// Twenty six-point segments around a circle, joined only weakly. The graph's
+// twenty smallest eigenvalues are tightly clustered, which an iterative solver
+// has to separate within its budget.
+
+/// Gaps between segments giving strongest joins of 8.2e-4 and 7e-5 of the largest
+/// edge weight.
+const GAPS: [f64; 2] = [20.0, 26.0];
+const SEGMENTS: usize = 20;
+const PER_SEGMENT: usize = 6;
+
+/// Segments of six points at unit spacing, `gap` apart, around a circle. Exactly
+/// symmetric under rotation by one segment, up to rounding.
+fn segmented_ring(gap: f64) -> Array2<f64> {
+    let period = (PER_SEGMENT - 1) as f64 + gap;
+    let radius = SEGMENTS as f64 * period / std::f64::consts::TAU;
+    Array2::from_shape_fn((SEGMENTS * PER_SEGMENT, 2), |(p, axis)| {
+        let arc = (p / PER_SEGMENT) as f64 * period + (p % PER_SEGMENT) as f64;
+        let angle = arc / radius;
+        radius * if axis == 0 { angle.cos() } else { angle.sin() }
+    })
+}
+
+/// The strongest edge between segments, relative to the strongest edge of the
+/// fuzzy graph.
+fn strongest_join(x: &Array2<f64>) -> f64 {
+    let neighbours = knn_search(x.view(), PER_SEGMENT, DistanceMetric::Euclidean);
+    let graph = fuzzy_simplicial_set(&neighbours, PER_SEGMENT);
+    let largest = graph.edges.iter().fold(0.0_f64, |m, e| m.max(e.2));
+    graph
+        .edges
+        .iter()
+        .filter(|(i, j, _)| i / PER_SEGMENT != j / PER_SEGMENT)
+        .fold(0.0_f64, |m, &(_, _, w)| m.max(w / largest))
+}
+
+const EPOCHS: usize = 20_000;
+
+/// The spectral start itself. Edges below `max / n_epochs` are pruned first, so
+/// many epochs keep the weak joins, and a learning rate of zero leaves the start
+/// where it is.
+fn unpruned_start(x: &Array2<f64>, components: usize) -> (Array2<f64>, UmapInit) {
+    let mut model = Umap::new()
+        .n_neighbors(PER_SEGMENT)
+        .n_components(components)
+        .n_epochs(EPOCHS)
+        .learning_rate(0.0)
+        .random_state(0);
+    let y = model.fit_transform(x.view()).expect("fit");
+    (y, model.init_used().expect("fitted"))
+}
+
+/// By the rotational symmetry, each of the lowest `2 * highest` nontrivial modes
+/// takes, at any one position within a segment, a sinusoid in the segment number
+/// of frequency at most `highest`; and being a mode of whole segments, its
+/// amplitude there has one phase at all six positions.
+fn start_follows_the_segments(gap: f64, components: usize) {
+    let x = segmented_ring(gap);
+    // Weak, but above the pruning threshold of 1 / EPOCHS = 5e-5.
+    let join = strongest_join(&x);
+    assert!(
+        (5e-5..=1e-3).contains(&join),
+        "strongest join {join:e} does not test the regime"
+    );
+    let (y, used) = unpruned_start(&x, components);
+    assert_eq!(used, UmapInit::Spectral);
+    let highest = components / 2;
+    for (c, column) in y.columns().into_iter().enumerate() {
+        let centred = &column - column.mean().unwrap();
+        let mut kept = 0.0;
+        for position in 0..PER_SEGMENT {
+            let around: ndarray::Array1<f64> = (0..SEGMENTS)
+                .map(|s| centred[s * PER_SEGMENT + position])
+                .collect();
+            let spread = &around - around.mean().unwrap();
+            kept += low_frequency_fraction(around.view(), highest) * spread.dot(&spread);
+        }
+        let fraction = kept / centred.dot(&centred);
+        assert!(
+            fraction > 0.999,
+            "gap {gap}, column {c}: {fraction} of the energy follows the segments"
+        );
+    }
+}
+
+#[test]
+fn spectral_start_of_a_ring_of_weakly_joined_segments() {
+    for gap in GAPS {
+        start_follows_the_segments(gap, 2);
+    }
+}
+
+#[test]
+fn spectral_start_with_many_clustered_eigenvalues() {
+    for gap in GAPS {
+        start_follows_the_segments(gap, 10);
+    }
+}
+
+/// The ring with its segments pushed progressively along the circle, so that no
+/// two joins are quite alike (after Codex's direct solver probe, a 120-cycle of
+/// twenty segments with weak, unequal joins).
+fn uneven_ring(gap: f64) -> Array2<f64> {
+    let period = (PER_SEGMENT - 1) as f64 + gap;
+    let radius = SEGMENTS as f64 * period / std::f64::consts::TAU;
+    Array2::from_shape_fn((SEGMENTS * PER_SEGMENT, 2), |(p, axis)| {
+        let segment = p / PER_SEGMENT;
+        let shift = 0.001 * gap * (segment * segment) as f64 / SEGMENTS as f64;
+        let arc = segment as f64 * period + (p % PER_SEGMENT) as f64 + shift;
+        let angle = arc / radius;
+        radius * if axis == 0 { angle.cos() } else { angle.sin() }
+    })
+}
+
+/// An orthonormal basis of the constant and the `components` lowest nontrivial
+/// eigenvectors of the normalized Laplacian of the pruned fuzzy graph, from the
+/// crate's dense Jacobi path (`SpectralEmbedding` on a given affinity), which
+/// shares no iteration with the UMAP solver.
+fn dense_modes(x: &Array2<f64>, components: usize) -> Vec<ndarray::Array1<f64>> {
+    let n = x.nrows();
+    let neighbours = knn_search(x.view(), PER_SEGMENT, DistanceMetric::Euclidean);
+    let graph = fuzzy_simplicial_set(&neighbours, PER_SEGMENT);
+    let largest = graph.edges.iter().fold(0.0_f64, |m, e| m.max(e.2));
+    let mut affinity = Array2::<f64>::zeros((n, n));
+    for &(i, j, w) in &graph.edges {
+        if w >= largest / EPOCHS as f64 {
+            affinity[[i, j]] = w;
+        }
+    }
+    let degrees = affinity.sum_axis(Axis(1));
+    let scores = SpectralEmbedding::new()
+        .n_components(components)
+        .fit_transform_affinity(affinity.view())
+        .expect("connected graph");
+    // `SpectralEmbedding` divides each eigenvector by the root degrees.
+    let mut vectors = vec![ndarray::Array1::<f64>::ones(n)];
+    vectors.extend(
+        scores
+            .columns()
+            .into_iter()
+            .map(|c| &c * &degrees.mapv(f64::sqrt)),
+    );
+    let mut basis: Vec<ndarray::Array1<f64>> = Vec::new();
+    for mut v in vectors {
+        for _ in 0..2 {
+            for b in &basis {
+                let overlap = v.dot(b);
+                v.scaled_add(-overlap, b);
+            }
+        }
+        let norm = v.dot(&v).sqrt();
+        basis.push(v / norm);
+    }
+    basis
+}
+
+/// Where the solver's restart budget used to run out and the start fell back to
+/// noise. The start must be spectral, and each column (an affine image of one
+/// eigenvector plus the small start noise) must lie in the dense solution's span.
+#[test]
+fn spectral_start_of_an_uneven_ring_matches_a_dense_solution() {
+    for (gap, components) in [(22.0, 3), (22.0, 5), (26.0, 3)] {
+        let x = uneven_ring(gap);
+        let join = strongest_join(&x);
+        assert!((5e-5..=1e-3).contains(&join), "strongest join {join:e}");
+        let (y, used) = unpruned_start(&x, components);
+        assert_eq!(used, UmapInit::Spectral, "gap {gap}, {components} columns");
+        let basis = dense_modes(&x, components);
+        for (c, column) in y.columns().into_iter().enumerate() {
+            let centred = &column - column.mean().unwrap();
+            let mut rest = centred.clone();
+            for b in &basis {
+                let overlap = rest.dot(b);
+                rest.scaled_add(-overlap, b);
+            }
+            let outside = rest.dot(&rest) / centred.dot(&centred);
+            assert!(
+                outside < 1e-4,
+                "gap {gap}, column {c}: {outside:e} of the energy is outside the lowest modes"
+            );
+        }
+    }
 }

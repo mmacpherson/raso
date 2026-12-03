@@ -185,4 +185,4 @@ required-features = ["pacmap"]
 
 [[test]]
 name = "umap_reference"
-required-features = ["umap"]
+required-features = ["umap", "spectral"]

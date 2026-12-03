@@ -16,6 +16,7 @@ Embedding quality: trustworthiness and 10-nearest-neighbour preservation on blob
 | Spectral start on a large circle, long mirrored chains, and nearly as many dimensions as points | intended difference from umap-learn (reference fault) | raso finds the wanted modes; umap-learn 0.6.0's own start misses them (`symmetric_starts.json`). Expected answers follow from symmetry and a dense eigendecomposition |
 | `init_used()` after a connected graph falls back to random coordinates | raso addition | Reports `Random` |
 | `init_used()` when a component too small for a spectral layout is placed at random | raso contract | Reports `Spectral`: umap-learn's designed placement, not a solver failure |
+| Spectral start on nearly decomposed graphs (twenty weakly joined segments) | matches the definition | Symmetric rings: the lowest modes follow the segments by symmetry. Uneven ring: each start column lies in the span of a dense decomposition of the same graph. The solver before its restart-budget rule fell back to random on the uneven ring |
 | Spectral initialisation | matches reference | Checked by the crate's own unit tests against `tests/umap_helpers/spectral_layout.json` (not part of this suite; regenerated and verified by `make fixtures` and `make fixtures-check`); the quality measures here do not distinguish the two starts |
 
 Not ported: sparse, precomputed and callable metrics, supervised and semi-supervised modes, densMAP, parametric and aligned UMAP, `unique`, initial-embedding input, warnings, the new 0.6 pipeline, internal smooth-kNN and graph cases.
