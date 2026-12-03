@@ -14,17 +14,19 @@ itself, scikit-learn includes it. Each run therefore records scikit-learn twice,
 with the same number and with that number plus one.
 """
 
+import json
 from importlib.metadata import version
 
 import hdbscan
 import numpy as np
 import sklearn
-from hdbscan._hdbscan_tree import compute_stability
+from hdbscan._hdbscan_linkage import label
+from hdbscan._hdbscan_tree import compute_stability, condense_tree, get_clusters
 from sklearn.cluster import HDBSCAN
 from sklearn.datasets import make_blobs, make_moons
 
-from _common import write
-from hdbscan_definitional import check_without_ties, hdbscan_star, partition
+from _common import FIXTURES, write
+from hdbscan_definitional import check_without_ties, hdbscan_star, mutual_reachability, partition
 
 CITYBLOCK = {"euclidean": "euclidean", "manhattan": "manhattan"}
 
@@ -189,15 +191,61 @@ write(
 )
 
 
-def agreement():
-    """How often hdbscan and raso (its tie-order runs read from the snapshot that
-    `tie_order_is_deterministic_and_pinned` writes) equal the definition."""
-    import json
+# Runs where tied mutual-reachability distances make raso differ from hdbscan.
+TIE_RUNS = [
+    ("moons", 0), ("moons", 4), ("moons", 5), ("uniform", 0), ("uniform", 3),
+    ("duplicates", 0), ("duplicates", 1), ("duplicates", 2), ("nested", 3),
+]
 
-    from _common import FIXTURES
 
-    snapshot = json.loads((FIXTURES / "hdbscan/raso_tie_order.json").read_text())
-    pinned = {(r["dataset"], r["run"]): r["labels"] for r in snapshot["runs"]}
+def raso_spanning_tree(x, ms, metric):
+    """raso's documented tie order, written out independently of its code: Prim
+    from point 0; among equally near points the lowest index joins first; a
+    point's parent changes only for a strictly shorter edge; edges are then
+    sorted by weight, equal weights keeping the order in which they joined."""
+    m, _ = mutual_reachability(x, ms, metric)
+    n = len(x)
+    outside = list(range(1, n))
+    nearest, parent = m[0].copy(), [0] * n
+    edges = []
+    while outside:
+        j = min(outside, key=lambda i: (nearest[i], i))
+        outside.remove(j)
+        edges.append((parent[j], j, nearest[j]))
+        for i in outside:
+            if m[j, i] < nearest[i]:
+                nearest[i], parent[i] = m[j, i], j
+    return np.array(sorted(edges, key=lambda e: e[2]), dtype=float)
+
+
+def on_raso_tree():
+    """hdbscan's own linkage, condensing and extraction, run on raso's tree."""
+    records = []
+    for name, i in TIE_RUNS:
+        fixture = json.loads((FIXTURES / f"hdbscan/{name}.json").read_text())
+        x, run = np.array(fixture["data"]), fixture["runs"][i]
+        edges = raso_spanning_tree(x, run["min_samples"], run["metric"])
+        reference = hdbscan.HDBSCAN(
+            min_cluster_size=run["min_cluster_size"], min_samples=run["min_samples"],
+            metric=CITYBLOCK[run["metric"]], algorithm="generic",
+            approx_min_span_tree=False, gen_min_span_tree=True,
+        ).fit(x)
+        theirs = np.sort(reference.minimum_spanning_tree_.to_numpy()[:, 2])
+        # A different tree, but a minimum one: the same weights.
+        np.testing.assert_allclose(edges[:, 2], theirs, rtol=1e-12, atol=1e-12)
+        tree = condense_tree(label(edges), run["min_cluster_size"])
+        labels, probabilities, persistence = get_clusters(
+            tree, compute_stability(tree), run["method"], run["allow_single_cluster"],
+            False, float(run["epsilon"]), 0, float("inf"),
+        )
+        records.append({"dataset": name, "run": i, **record(labels, probabilities, np.asarray(persistence))})
+    write("hdbscan/on_raso_tree.json", "hdbscan_reference.py", {"hdbscan": version("hdbscan"), "numpy": np.__version__}, {"runs": records})
+    return {(r["dataset"], r["run"]): r["labels"] for r in records}
+
+
+def agreement(raso_labels):
+    """How often hdbscan, and hdbscan on raso's tree for the tie-order runs,
+    equal the definition. Elsewhere raso's labels are hdbscan's."""
     totals = {who: {"equal": 0, "extra_noise": 0} for who in ["hdbscan", "raso"]}
     compared = 0
     for name in ["blobs", "moons", "nested", "uniform", "duplicates"]:
@@ -207,7 +255,7 @@ def agreement():
                 continue
             compared += 1
             theirs = run["references"]["hdbscan"]["labels"]
-            for who, labels in [("hdbscan", theirs), ("raso", pinned.get((name, i), theirs))]:
+            for who, labels in [("hdbscan", theirs), ("raso", raso_labels.get((name, i), theirs))]:
                 totals[who]["equal"] += partition(labels) == partition(run["definitional"])
                 # Runs calling noise a point that the definition clusters.
                 totals[who]["extra_noise"] += any(a < 0 <= d for a, d in zip(labels, run["definitional"]))
@@ -219,4 +267,4 @@ def agreement():
     )
 
 
-agreement()
+agreement(on_raso_tree())

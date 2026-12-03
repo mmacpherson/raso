@@ -398,60 +398,37 @@ fn run_of(dataset: &str, i: usize) -> (Array2<f64>, Value) {
 /// orders them differently, so some points change cluster or noise status; there
 /// is no parameter conversion. hdbscan's values stay in the fixtures.
 ///
-/// `raso_tie_order.json` is a snapshot of raso's own output, so it pins the
-/// order against regressions; it is not independent evidence. Regenerate with
-/// `RASO_BLESS=1 cargo test --test hdbscan_reference tie_order`.
+/// The expected values here are hdbscan's own linkage, condensing and extraction
+/// run on a spanning tree built with raso's tie order, which
+/// `tests/fixtures/generate/hdbscan_reference.py` writes out independently of
+/// raso's code. So labels, probabilities and persistence of these runs differ
+/// from hdbscan's for the tree alone.
 #[test]
-fn tie_order_is_deterministic_and_pinned() {
-    let results: Vec<Value> = TIE_RUNS
-        .iter()
-        .map(|&(dataset, i)| {
-            let (x, run) = run_of(dataset, i);
-            let first = fit(&x, &run);
-            let again = fit(&x, &run);
-            assert_eq!(first.labels, again.labels);
-            assert_eq!(first.probabilities, again.probabilities);
-            // The difference from hdbscan is still there to be measured.
-            assert!(
-                !compare(&first, &run["references"]["hdbscan"]).is_empty(),
-                "{dataset} run {i} now matches hdbscan; remove it from the tie list"
-            );
-            serde_json::json!({
-                "dataset": dataset,
-                "run": i,
-                "labels": first.labels,
-                "probabilities": first.probabilities,
-            })
-        })
-        .collect();
-    if std::env::var_os("RASO_BLESS").is_some() {
-        let snapshot = serde_json::json!({
-            "generator": "raso itself: RASO_BLESS=1 cargo test --test hdbscan_reference tie_order",
-            "runs": results,
-        });
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/hdbscan/raso_tie_order.json"
-        );
-        std::fs::write(path, format!("{snapshot}\n")).expect("write snapshot");
-        return;
-    }
-    let snapshot = load(include_str!("fixtures/hdbscan/raso_tie_order.json"));
-    for (ours, pinned) in results
-        .iter()
-        .zip(snapshot["runs"].as_array().expect("runs"))
-    {
-        let id = format!("{} run {}", ours["dataset"], ours["run"]);
+fn tie_order_runs_equal_hdbscan_on_rasos_spanning_tree() {
+    let fixture = load(include_str!("fixtures/hdbscan/on_raso_tree.json"));
+    let records = fixture["runs"].as_array().expect("runs");
+    assert_eq!(records.len(), TIE_RUNS.len());
+    for (&(dataset, i), expected) in TIE_RUNS.iter().zip(records) {
         assert_eq!(
-            integers(&ours["labels"]),
-            integers(&pinned["labels"]),
-            "{id}"
+            (text(expected, "dataset"), count(expected, "run")),
+            (dataset, i)
         );
-        let (a, e) = (
-            numbers(&ours["probabilities"]),
-            numbers(&pinned["probabilities"]),
+        let (x, run) = run_of(dataset, i);
+        let result = fit(&x, &run);
+        assert_eq!(
+            compare(&result, expected),
+            Vec::<&str>::new(),
+            "{dataset} {}",
+            describe(i, &run)
         );
-        values_close(&id, &a, &e, TOL, 1.0);
+        // The difference from plain hdbscan is still there to be measured.
+        assert!(
+            !compare(&result, &run["references"]["hdbscan"]).is_empty(),
+            "{dataset} run {i} now matches hdbscan; remove it from the tie list"
+        );
+        let again = fit(&x, &run);
+        assert_eq!(result.labels, again.labels);
+        assert_eq!(result.probabilities, again.probabilities);
     }
 }
 
