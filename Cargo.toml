@@ -166,3 +166,11 @@ required-features = ["kmeans"]
 [[test]]
 name = "gmm_reference"
 required-features = ["gmm"]
+
+[[test]]
+name = "tsne_reference"
+required-features = ["tsne"]
+
+[[test]]
+name = "pacmap_reference"
+required-features = ["pacmap"]

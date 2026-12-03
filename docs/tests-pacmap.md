@@ -15,3 +15,16 @@ This suite does not claim bitwise equivalence to the Python implementation: Pyth
 Post-scaffold numerical audit added a scalar Adam recurrence fixture (positions 1.3000014757264633, 0.9422839615438492, 0.6100780986545803 from initial position 2, gradients 1.5/-0.3/0.2, learning rate .7, betas .9/.999 and epsilon 1e-7). It preceded extracting the tested optimizer state, which persists across phase boundaries. A failing huge-constant-column regression preceded origin-relative input scaling, preventing a constant 1e308 feature from erasing meaningful 1e-100 distances elsewhere. A locally scaled neighbor fixture independently evaluates fourth–sixth distance sigmas and distinguishes scaled selection from ordinary nearest neighbors.
 
 Independent cross-review added failing fixtures before fixes for local-distance squaring underflow and large weighted attraction-loss overflow. Ranking now uses the equivalent square-root scaled distance, and attraction loss forms its bounded ratio before multiplying by weight. Further failing regressions caught choosing a distant first sample as a shared origin: distances are now computed pairwise with hypot before global normalization. Unrepresentable normalized distance dynamic ranges return a numerical error rather than false duplicate ties. The huge constant-column regression remains satisfied.
+
+## PaCMAP reference suite (`tests/pacmap_reference.rs`)
+
+Cases ported from pacmap 0.9.1 (Apache-2.0), rewritten in Rust; see `THIRD_PARTY_NOTICES`. Fixtures come from the reference package through `tests/fixtures/generate/pacmap_reference.py`:
+
+- the phase-weight schedule at every iteration for five `num_iters` settings (1e-12 relative);
+- loss and gradient multiplier per pair kind, weight and distance (1e-6 relative: the reference computes in float32);
+- neighbour pairs, in order, from the reference's own scaling and selection functions on exact neighbours and from a default faiss fit; both agree with raso;
+- embedding quality: trustworthiness and 10-nearest-neighbour preservation on three datasets, against the package default (PCA start) and a random start.
+
+Quality margin rule, fixed before raso values were computed: the mean of 10 raso seeds must lie within one observed range (max minus min over 20 reference seeds) of the reference mean.
+
+Ignored divergences: with few samples the reference rebalances all three pair counts, raso only clamps further pairs; raso's default seed is fixed, the reference is nondeterministic by default. Not covered: inputs above 100 dimensions (the reference applies truncated SVD first, raso does not), PCA initialisation, non-Euclidean distances, transform, persistence.

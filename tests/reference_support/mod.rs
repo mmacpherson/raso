@@ -1,6 +1,8 @@
 //! Helpers shared by the `*_reference` test targets.
 #![allow(dead_code)]
 
+pub mod quality;
+
 use ndarray::{Array1, Array2};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
