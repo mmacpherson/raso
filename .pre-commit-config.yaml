@@ -1,0 +1,67 @@
+ci:
+  # pre-commit.ci hooks have no network and no Rust toolchain: the ty hook
+  # downloads through uv, and cargo fmt needs cargo. ci.yml runs both.
+  skip: [ty, cargo-fmt]
+# Written by tools, never reformatted: fixtures from the generators, cargo's,
+# uv's and bun's lockfiles, and the Julia manifests Pkg resolves.
+exclude: ^tests/fixtures/.*\.json$|^tests/umap_helpers/spectral_layout\.json$|(^|/)Manifest\.toml$|(^|/)Cargo\.lock$|(^|/)uv\.lock$|(^|/)bun\.lock$
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v6.0.0
+  hooks:
+  - id: check-merge-conflict
+  - id: check-toml
+  - id: check-yaml
+  - id: detect-aws-credentials
+    args: [--allow-missing-credentials]
+  - id: detect-private-key
+  - id: end-of-file-fixer
+  - id: mixed-line-ending
+    args: [--fix=lf]
+  - id: name-tests-test
+    args: [--pytest-test-first]
+    files: ^bindings/python/tests/
+  - id: trailing-whitespace
+- repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
+  rev: v2.16.0
+  hooks:
+  - id: pretty-format-toml
+    args: [--autofix, --indent, '2']
+    # Pin the formatter: an unpinned one varies with when each machine's hook
+    # environment was built.
+    additional_dependencies: [toml-sort==0.26.0]
+    exclude: (^|/)Cargo\.toml$
+  - id: pretty-format-toml
+    name: Pretty format TOML (Cargo.toml, order kept)
+    # Cargo's convention puts [package] first, then features and dependencies;
+    # --no-sort keeps tables and keys where they are.
+    args: [--autofix, --indent, '2', --no-sort]
+    additional_dependencies: [toml-sort==0.26.0]
+    files: (^|/)Cargo\.toml$
+  - id: pretty-format-yaml
+    args: [--autofix, --indent, '2']
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: v0.17.6
+  hooks:
+  - id: ruff-check
+    args: [--fix, --exit-non-zero-on-fix]
+    types_or: [python, pyi]
+    files: ^(bindings/python|tests)/
+  - id: ruff-format
+    types_or: [python, pyi]
+    files: ^(bindings/python|tests)/
+- repo: https://github.com/astral-sh/ty-pre-commit
+  rev: v1.0.0
+  hooks:
+  - id: ty
+    # The Python project is not at the repository root. Isolated, so the hook
+    # leaves no lockfile or environment behind.
+    args: [--project, bindings/python, --isolated, --no-install-project]
+- repo: local
+  hooks:
+  - id: cargo-fmt
+    name: cargo fmt --check
+    entry: cargo fmt --all -- --check
+    language: system
+    types: [rust]
+    pass_filenames: false
