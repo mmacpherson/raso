@@ -33,7 +33,7 @@
     "#a5d6ff",
   ];
 
-  let comparisonMode = $state(false);
+  let comparisonMode = $state(true);
   let wasmReady = $state(false);
   let errorMsg = $state<string | null>(null);
 
@@ -305,15 +305,14 @@
       </nav>
     </div>
     <p class="subtitle">
-      Pure-Rust <strong>linear and nonlinear projections</strong> and <strong>HDBSCAN</strong> compiled to
-      WebAssembly — running 100% locally in your browser with no server and no
-      <code>SharedArrayBuffer</code> headers.
+      Pure-Rust <strong>linear and nonlinear projections</strong> and
+      <strong>density clustering</strong> — running 100% in your browser.
     </p>
   </header>
 
   <div class="mode-switch" aria-label="Demo mode">
-    <button aria-pressed={!comparisonMode} class:active={!comparisonMode} onclick={() => { comparisonMode = false; setTimeout(runPipeline, 0); }}>Explore UMAP + HDBSCAN</button>
-    <button aria-pressed={comparisonMode} class:active={comparisonMode} onclick={() => { comparisonMode = true; }}>Who wore it better? A vs. B</button>
+    <button aria-pressed={comparisonMode} class:active={comparisonMode} onclick={() => { comparisonMode = true; }}>Compare two methods</button>
+    <button aria-pressed={!comparisonMode} class:active={!comparisonMode} onclick={() => { comparisonMode = false; setTimeout(runPipeline, 0); }}>UMAP + HDBSCAN</button>
   </div>
   <section class="playground" class:comparing={comparisonMode}>
     <aside class="controls">
@@ -548,18 +547,13 @@
     <p class="projection-guide">Start with PCA for a deterministic view of variance and global linear structure. PPCA adds a linear latent-variable model with isotropic noise, fitted by EM without a full feature covariance matrix. Classical MDS starts from distances; with Euclidean feature distances it matches PCA up to rotation/reflection. Uncentered SVD retains the mean direction; kernel PCA adds nonlinear feature similarities. Spectral embedding preserves graph neighborhoods, Isomap approximates geodesic distances, and PaCMAP balances nearby and distant pairs. Use UMAP or t-SNE to inspect nonlinear neighborhoods, but do not read their cluster gaps as original distances. A visually cleaner separation alone does not establish better preservation.</p>
     <div class="cards">
       <article>
-        <h3>1. UMAP — Flattening high-D structure</h3>
+        <h3>1. Projections — Flattening high-D structure</h3>
         <p>
-          High-dimensional embeddings are hard to inspect directly. UMAP builds a
-          local neighborhood graph where each point's distance scale adapts to
-          its local density, then lays that fuzzy graph out in 2D using
-          stochastic gradient descent so nearby points stay together while
-          unrelated points are pushed apart.
-        </p>
-        <p class="note">
-          <strong>80/20 note:</strong> <code>raso-umap</code> uses exact
-          brute-force k-NN (fast and exact up to ~10k points, zero NN-Descent
-          complexity) with smooth k-NN weights and negative-sampling SGD.
+          High-dimensional embeddings are hard to inspect directly. Linear
+          methods (PCA, PPCA, SVD, MDS) preserve global geometry and variance,
+          while nonlinear methods (Kernel PCA, Spectral Embedding, Isomap,
+          PaCMAP, t-SNE, UMAP) unfold curved manifolds and local neighborhoods
+          into 2D.
         </p>
       </article>
       <article>

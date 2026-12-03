@@ -56,13 +56,15 @@ ndarray = "0.16"
 ```rust
 use ndarray::array;
 use raso::hdbscan::{DistanceMetric as HdbscanMetric, Hdbscan};
+use raso::pca::Pca;
 use raso::umap::{DistanceMetric as UmapMetric, Umap};
 
 let data = array![
-    [0.0, 0.0], [0.2, 0.1], [0.1, 0.3],
-    [10.0, 10.0], [10.2, 10.1], [10.1, 10.3],
+    [0.0, 0.0, 0.1], [0.2, 0.1, 0.0], [0.1, 0.3, 0.2],
+    [10.0, 10.0, 9.9], [10.2, 10.1, 10.0], [10.1, 10.3, 9.8],
 ];
 
+let linear = Pca::new().n_components(2).fit_transform(data.view())?;
 let coords = Umap::new()
     .n_neighbors(2)
     .n_components(2)
@@ -70,7 +72,6 @@ let coords = Umap::new()
     .metric(UmapMetric::Euclidean)
     .random_state(42)
     .fit_transform(data.view())?;
-
 let clusters = Hdbscan::new()
     .min_cluster_size(2)
     .metric(HdbscanMetric::Euclidean)
@@ -101,7 +102,7 @@ raso = { version = "0.2", default-features = false, features = ["pca", "mds", "u
 
 ## Browser comparison
 
-The [Pages demo](https://mmacpherson.github.io/raso/) includes **Who wore it better? A vs. B** running all projection methods in WebAssembly. Both panels receive the same source data, share source-space HDBSCAN colors and linked point highlighting, and display independent projection timings. Axis aspect ratios are preserved within each view; each view fits its own scale. PPCA on a 2D input uses one latent dimension (the vertical display coordinate is zero).
+The [Pages demo](https://mmacpherson.github.io/raso/) opens directly on **Compare two methods**, running all projection methods in the browser. Both panels receive the same source data, share source-space HDBSCAN colors and linked point highlighting, and display independent projection timings. Axis aspect ratios are preserved within each view; each view fits its own scale. PPCA on a 2D input uses one latent dimension (the vertical display coordinate is zero).
 
 ```bash
 wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
@@ -155,15 +156,11 @@ let pairwise = Pacmap::new().n_neighbors(10).random_state(42).fit_transform(x.vi
 - **Isomap** uses a union kNN distance graph, exact all-pairs shortest paths, and classical MDS. Out-of-sample `transform` extends geodesics through nearest training neighbors and projects into the fitted MDS axes. Spectral embedding and Isomap both reject disconnected graphs: increase neighbors or analyze components separately. Both use dense `O(n²)` storage and bounded `O(n³)` work.
 - **PaCMAP** uses exact locally scaled nearest neighbors, second-of-six mid-near sampling, and non-neighbor further pairs with the original three-phase rational losses and Adam (`[100, 100, 250]` default iterations; Python/WASM total `n_iter` scales in the `100:100:250` ratio). Seeded Gaussian initialization and `f64` arithmetic are deterministic.
 
-### UMAP & HDBSCAN scope
+### t-SNE, UMAP, and HDBSCAN
 
-`raso-umap` currently implements a clean, intentionally simple **80/20 UMAP**:
-- Exact brute-force $O(n^2)$ k-NN search (fast and exact for small-to-medium datasets up to ~10k points; avoids NN-Descent complexity for now)
-- Smooth k-NN fuzzy simplicial set construction
-- Curve-fitted $(a, b)$ parameters and negative-sampling SGD layout optimization
-- Out-of-sample `transform` via weighted k-NN initialization + SGD refinement
-
-`raso-hdbscan` implements core distances, mutual-reachability MST, condensed tree construction, EOM/Leaf cluster extraction, soft membership probabilities, and cluster persistence.
+- **t-SNE** (`raso-tsne`) implements exact t-distributed stochastic neighbor embedding with perplexity-matched Gaussian affinities (row-normalized before squaring for scale invariance across extreme unit scales), early exaggeration, adaptive gains, and momentum.
+- **UMAP** (`raso-umap`) uses exact brute-force $O(n^2)$ k-NN search (fast and exact for small-to-medium datasets up to ~10k points), smooth k-NN fuzzy simplicial sets, curve-fitted $(a, b)$ parameters, negative-sampling SGD layout optimization, and out-of-sample `transform` via weighted k-NN initialization + SGD refinement.
+- **HDBSCAN** (`raso-hdbscan`) implements core distances, mutual-reachability MST, condensed tree construction, EOM/Leaf cluster extraction, soft membership probabilities, and cluster persistence.
 
 Reference provenance and numerical fixtures live in [docs/](docs/) (`tests-pca.md`, `tests-ppca.md`, `tests-mds.md`, `tests-svd-kernel.md`, `tests-manifold.md`, `tests-pacmap.md`).
 

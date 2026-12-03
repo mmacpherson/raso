@@ -47,8 +47,8 @@
   });
 </script>
 <section aria-label="Projection comparison" class="comparison" aria-busy={busy}>
-  <h2>Who wore it better?</h2>
-  <p>Same {dataset.nSamples} points, two ways to flatten them. Choose A and B, then hover a point to find it in both views.</p>
+  <h2>Compare two methods</h2>
+  <p>Same {dataset.nSamples} points, two projections side by side. Choose A and B, then hover a point to find it in both views.</p>
   <div class="selectors">
     <label>A
       <select aria-label="Method A" value={methodA} onchange={(e) => { methodA = e.currentTarget.value as ProjectionMethod; }}>
@@ -78,7 +78,7 @@
       </label>
     {/if}
   </div>
-  <p class="status" role="status">{!ready ? "Loading WebAssembly…" : busy ? "Computing both projections…" : highlighted !== null ? `Point #${highlighted} highlighted in both views` : "Each view fits its own scale; axis aspect ratio is preserved."}</p>
+  <p class="status" role="status">{!ready ? "Loading…" : busy ? "Computing both projections…" : highlighted !== null ? `Point #${highlighted} highlighted in both views` : "Each view fits its own scale; axis aspect ratio is preserved."}</p>
   {#if error || (!ready && initializationError)}<p role="alert" class="error">{error ?? initializationError}</p>{/if}
   {#if result}
     <div class="panels" class:busy>
