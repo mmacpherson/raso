@@ -1,7 +1,13 @@
 """umap-learn 0.6.0 legacy spectral-layout fixtures for src/projection/umap/spectral.rs.
 
-    uv run --no-project --python 3.12 --with umap-learn==0.6.0 \
+    uv run --no-project --python 3.12 --with scikit-learn==1.9.1 \
+        --with scipy==1.18.1 --with numpy==2.5.5 --with numba==0.68.1 \
+        --with umap-learn==0.6.0 \
         python -I tests/umap_helpers/generate_spectral_fixture.py
+
+`make fixtures` runs this with the other generators and `make fixtures-check`
+verifies the result. The file lives beside this script because the crate's unit
+tests in src/projection/umap/spectral.rs include it by that path.
 
 For each case: the input X, umap-learn's fuzzy graph pruned as
 simplicial_set_embedding does for the legacy pipeline with 500 epochs

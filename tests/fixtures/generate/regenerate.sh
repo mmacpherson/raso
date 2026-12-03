@@ -35,6 +35,13 @@ for release in 0.6.0 0.5.12; do
     py umap_reference.py --with numba==0.68.1 --with "umap-learn==$release"
 done
 
+# The spectral-layout fixture of the crate's own UMAP tests; `-I` because it
+# writes beside itself.
+echo "== umap_helpers/generate_spectral_fixture.py"
+uv run --no-project --python 3.12 --with scikit-learn==1.9.1 \
+    --with scipy==1.18.1 --with numpy==2.5.5 --with numba==0.68.1 \
+    --with umap-learn==0.6.0 python -I tests/umap_helpers/generate_spectral_fixture.py
+
 for script in pca truncated_svd mds kmeans gmm dbscan agglomerative hdbscan; do
     echo "== $script.R"
     Rscript "$generate/$script.R"

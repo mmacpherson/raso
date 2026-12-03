@@ -11,6 +11,6 @@ Embedding quality: trustworthiness and 10-nearest-neighbour preservation on blob
 | Embedding quality; iris trustworthiness and transform; transform stability; uniform and blob cases | matches reference | |
 | `min_dist` above `spread`; negative learning rate | matches reference | Both rejected |
 | `n_neighbors >= n_samples` | intended difference | raso errors; umap-learn truncates to n - 1 with a warning. Pass n - 1 |
-| Spectral initialisation | matches reference | Checked by the crate's own unit tests against `tests/umap_helpers/spectral_layout.json` (not part of this suite); the quality measures here do not distinguish the two starts |
+| Spectral initialisation | matches reference | Checked by the crate's own unit tests against `tests/umap_helpers/spectral_layout.json` (not part of this suite; regenerated and verified by `make fixtures` and `make fixtures-check`); the quality measures here do not distinguish the two starts |
 
 Not ported: sparse, precomputed and callable metrics, supervised and semi-supervised modes, densMAP, parametric and aligned UMAP, `unique`, initial-embedding input, warnings, the new 0.6 pipeline, internal smooth-kNN and graph cases.
