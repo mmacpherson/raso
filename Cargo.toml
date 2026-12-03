@@ -50,6 +50,11 @@ rand = { version = "0.9", features = ["std_rng"] }
 rand_distr = "0.5"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
+[profile.test]
+# The reference tests run full t-SNE and PaCMAP fits; unoptimised they take
+# about 15 minutes. Debug assertions and overflow checks stay on.
+opt-level = 2
+
 [[test]]
 name = "pca"
 required-features = ["pca"]
