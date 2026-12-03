@@ -9,7 +9,7 @@ Primary sources:
 
 Our eight-row fixture places a positive and negative point on each of four coordinate axes. Axis amplitudes are `2*sqrt([9,4,1,0.5])`; its centered maximum-likelihood covariance, divided by **n**, is exactly `diag(9,4,1,0.5)`. With two latent dimensions, the analytic optimum has noise variance `0.75` and marginal covariance `diag(9,4,0.75,0.75)`. This fixture checks likelihood and covariance numerically without an external runtime or sampled-data uncertainty. Loading directions are intentionally not compared: latent rotations and signs are unidentifiable.
 
-The API's `components()` stores loading vectors as rows, so marginal covariance is `components.T * components + noise_variance * I`. It does not promise orthonormal rows. `transform` is posterior latent mean; `inverse_transform` is the generative conditional mean `z * components + mean`, which shrinks toward the mean rather than promising exact PCA reconstruction. A one-factor algebraic oracle checks both operations independently of iterative convergence.
+The API's `components()` stores loading vectors as rows, so marginal covariance is `components.T * components + noise_variance * I`. It does not promise orthonormal rows. `transform` is posterior latent mean; `inverse_transform` is the optimal reconstruction from it (Tipping & Bishop section 3.4), the projection onto the principal subspace; `observation_mean` is the generative conditional mean `z * components + mean`, which on posterior means shrinks toward the mean. A one-factor algebraic oracle checks these independently of iterative convergence.
 
 `log_likelihood_history` contains total observed-data log likelihood, including initialization and subsequent accepted EM updates. Tests require ascent up to floating-point tolerance, exact seeded repeatability, and convergence to the analytic optimum on a well-separated fixture. Rank-deficient and constant inputs must use a documented positive noise floor so posterior transforms and likelihoods remain finite.
 
@@ -17,13 +17,16 @@ Coverage includes translation/sample permutation, rotation/reflection equivarian
 
 ## PPCA reference suite (`tests/ppca_reference.rs`)
 
-One case ported from MultivariateStats.jl 0.10.5 (MIT); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/ppca/` hold the Tipping & Bishop closed-form maximum-likelihood solution (NumPy), scikit-learn `PCA` noise variance and covariance, and MultivariateStats.jl `ppcaml`. Only rotation-invariant quantities are compared: noise variance and `W W' + noise I`. raso runs with `tol=1e-15`; EM then bounds parameters to about 1e-6, the tolerance used. The log likelihood is held to 1e-9.
+One case ported from MultivariateStats.jl 0.10.5 (MIT); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/ppca/` hold the Tipping & Bishop closed-form maximum-likelihood solution (NumPy), including the optimal reconstruction and generative mean of the first rows' posterior means, scikit-learn `PCA` noise variance and covariance, and MultivariateStats.jl `ppcaml`. Only rotation-invariant quantities are compared.
 
-raso matches the maximum-likelihood solution (divisor n). scikit-learn and MultivariateStats use n - 1 and match after multiplying by (n - 1)/n.
+At `Ppca::new()` defaults (closed form) noise variance, `W W' + noise I`, log likelihood, mean and the two latent mappings are held to 1e-9. EM (`solver(PpcaSolver::Em)`) at `tol=1e-15` is held to 1e-9 as well (worst measured 2.4e-12). At EM's default `tol=1e-6` and 500 iterations, `tall` and `wider` stop at the iteration cap (covariance 4.0e-2 and 3.3e-3 relative from maximum likelihood, measured with a throwaway probe) and say so through `stop_reason()`; `one_factor` converges (1.9e-6).
 
 | Behaviour | Status | Conversion or note |
 |---|---|---|
-| Mean, noise variance, log likelihood vs closed-form maximum likelihood | matches reference |  |
+| Closed form and tightly run EM vs maximum likelihood | matches reference |  |
+| `inverse_transform` and `observation_mean` | matches reference | Optimal reconstruction and generative mean of Tipping & Bishop |
+| Reconstruction vs PCA (ported) | matches reference |  |
 | Divisor | intended difference | raso uses n; multiply scikit-learn and MultivariateStats by (n - 1)/n |
-| Covariance on the `tall` input; accuracy at default `tol` | open (being fixed) | EM stalls 1.1e-6 to 1.9e-6 away; defaults were 0.4% to 4.4% away when measured before the fix |
-| `inverse_transform` keeps posterior shrinkage | open (being fixed) | To become the optimal reconstruction, as MultivariateStats computes; the generative mapping moves to its own method |
+| EM at default settings | intended difference | May stop at the cap; `stop_reason()` reports it. The closed form is the default |
+| Component variance equal to the noise variance, axis-aligned input | matches the definition | Zero loading; reconstruction uses the remaining span |
+| The same after rotating the input | open (defect) | Rounding leaves a tiny loading that can pass the pseudo-inverse cutoff; 622 of 2000 random rotations of `diag(9,4,4,4)`, k=2, reconstruct along an arbitrary noise direction |

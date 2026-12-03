@@ -7,7 +7,11 @@ variance and covariance (which use the divisor n - 1).
         python tests/fixtures/generate/ppca.py
 
 Then run julia/ppca.jl, which reads these inputs. Only rotation-invariant
-quantities are stored: noise variance and model covariance W W' + noise I.
+quantities are stored: noise variance, model covariance W W' + noise I, and for
+the first rows the two images of their posterior latent means: the optimal
+reconstruction (Tipping & Bishop section 3.4: projection on the principal
+subspace) and the generative mean W z + mean, which in principal coordinates
+shrinks component i by 1 - noise / lambda_i.
 """
 
 import numpy as np
@@ -26,6 +30,8 @@ def cases():
         yield name, x, k
 
 
+ROWS = 6
+
 for name, x, k in cases():
     mean = x.mean(0)
     values, vectors = np.linalg.eigh(np.cov(x, rowvar=False, bias=True))
@@ -33,6 +39,8 @@ for name, x, k in cases():
     sigma2 = values[k:].mean()
     covariance = (vectors[:, :k] * (values[:k] - sigma2)) @ vectors[:, :k].T + sigma2 * np.eye(x.shape[1])
     model = PCA(n_components=k, svd_solver="full").fit(x)
+    principal = vectors[:, :k]
+    coordinates = (x[:ROWS] - mean) @ principal
     write(
         f"ppca/{name}.json",
         "ppca.py",
@@ -45,6 +53,8 @@ for name, x, k in cases():
                 "noise_variance": sigma2,
                 "covariance": covariance.tolist(),
                 "log_likelihood": multivariate_normal(mean, covariance).logpdf(x).sum(),
+                "reconstruction": (mean + coordinates @ principal.T).tolist(),
+                "observation_mean": (mean + coordinates * (1 - sigma2 / values[:k]) @ principal.T).tolist(),
             },
             "sklearn": {
                 "noise_variance": model.noise_variance_,
