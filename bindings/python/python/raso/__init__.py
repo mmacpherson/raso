@@ -235,11 +235,19 @@ class UMAP:
     Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
     vector and 0 from another zero vector.
 
-    The embedding starts from umap-learn's spectral layout. Where an
-    eigensolver fails or does not converge, or a graph is too small, that part
-    of the start falls back to uniform random coordinates, as umap-learn does;
-    after fitting, ``init_used_`` is ``"spectral"`` or, if any fallback
-    happened, ``"random"``.
+    ``n_neighbors`` must be less than the number of samples; raso raises
+    ``ValueError`` where umap-learn warns and truncates it to
+    ``n_samples - 1``.
+
+    The embedding starts from umap-learn's spectral layout. After fitting,
+    ``init_used_`` is ``"spectral"``, or ``"random"`` if that layout fell back
+    to uniform random coordinates because an eigensolver failed or did not
+    converge (for the whole graph, a component large enough to need one, or
+    the component centroids) or the whole graph has fewer than
+    ``n_components + 1`` points. Components of a disconnected graph too small
+    for a spectral layout (fewer than ``2 * n_components`` points) are always
+    placed at random around their centre, as in umap-learn; that does not
+    change ``init_used_``.
     """
 
     def __init__(
@@ -306,6 +314,9 @@ class HDBSCAN:
 
     ``min_samples`` excludes the point itself, as in the ``hdbscan`` package;
     scikit-learn's ``HDBSCAN`` counts the point, so its value is raso's plus one.
+    An explicit ``min_samples`` must be less than the number of samples
+    (``hdbscan`` clamps it; raso raises ``ValueError``). When it is left as
+    ``None`` the default, ``min_cluster_size``, is clamped to ``n_samples - 1``.
     Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
     vector and 0 from another zero vector.
 
@@ -316,9 +327,23 @@ class HDBSCAN:
     on input row order and may place in a cluster a few points the definition
     leaves as noise (never the reverse).
 
-    ``cluster_persistence_`` for a cluster promoted by
-    ``cluster_selection_epsilon`` is that cluster's own stability; under EOM,
-    ``hdbscan`` 0.8.44 reports its children's propagated stability instead.
+    Differences from ``hdbscan`` 0.8.44, all deliberate:
+
+    - EOM: an exact stability tie keeps the parent in both, but raso sums in
+      float64 and ``hdbscan`` in float32, so a near tie that float32 rounding
+      makes exact keeps the parent there and selects the children here.
+    - Leaf selection with ``allow_single_cluster`` and no child clusters: raso
+      returns the single root cluster; ``hdbscan`` labels every point noise.
+    - Fewer points than ``min_cluster_size`` (EOM, ``allow_single_cluster``):
+      raso labels every point noise; ``hdbscan`` returns one cluster.
+    - ``cluster_selection_epsilon`` exactly equal to a birth distance: raso
+      stops merging at a cluster born exactly at epsilon; ``hdbscan`` merges
+      past it into its parent.
+    - ``cluster_persistence_`` is clamped to [0, 1] and is 0.0 for a cluster
+      left with no points; ``hdbscan`` can exceed 1 and reports 1.0 there. For
+      a cluster promoted by ``cluster_selection_epsilon`` it is that cluster's
+      own stability; under EOM ``hdbscan`` reports its children's propagated
+      stability instead.
     """
 
     def __init__(

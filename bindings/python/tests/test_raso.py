@@ -133,3 +133,12 @@ def test_tsne_initial_embedding():
         TSNE(perplexity=5.0, init=np.zeros((20, 3))).fit_transform(X)
     with pytest.raises(ValueError):
         TSNE(perplexity=5.0, init="pca").fit_transform(X)
+
+
+def test_hdbscan_explicit_min_samples_must_be_below_n_samples():
+    x = np.arange(8, dtype=float).reshape(4, 2)
+    HDBSCAN(min_cluster_size=2, min_samples=3).fit(x)
+    with pytest.raises(ValueError, match="min_samples"):
+        HDBSCAN(min_cluster_size=2, min_samples=4).fit(x)
+    labels = HDBSCAN(min_cluster_size=10).fit(x).labels_
+    assert np.all(labels == -1)

@@ -165,7 +165,9 @@ fn eom_select(
                 kids.iter().map(|k| *stability.get(k).unwrap_or(&0.0)).sum();
             let self_stability = *stability.get(&cluster).unwrap_or(&0.0);
 
-            if self_stability > child_stability_sum {
+            // HDBSCAN* (and hdbscan 0.8.44) keep the parent unless its
+            // descendants are strictly more stable: an exact tie keeps the parent.
+            if self_stability >= child_stability_sum {
                 selected.insert(cluster);
                 deselect_descendants(cluster, children_of, &mut selected);
             } else {
