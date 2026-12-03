@@ -210,6 +210,7 @@ fn sklearn_one_dimensional_single_component_bic_ignores_covariance_type() {
 }
 
 /// `test_gaussian_mixture_aic_bic`: close to the standard Gaussian entropy.
+/// Upstream bounds the difference from above only; here it is bounded both ways.
 #[test]
 fn sklearn_information_criteria_approach_gaussian_entropy() {
     let (n, d) = (50, 3);
@@ -233,9 +234,10 @@ fn sklearn_information_criteria_approach_gaussian_entropy() {
             };
         let bound = d as f64 / (n as f64).sqrt();
         let base = 2.0 * n as f64 * entropy;
-        assert!((gmm.aic(x.view()).unwrap() - base - 2.0 * parameters) / (n as f64) < bound);
+        let aic = base + 2.0 * parameters;
+        assert!((gmm.aic(x.view()).unwrap() - aic).abs() / (n as f64) < bound);
         let bic = base + (n as f64).ln() * parameters;
-        assert!((gmm.bic(x.view()).unwrap() - bic) / (n as f64) < bound);
+        assert!((gmm.bic(x.view()).unwrap() - bic).abs() / (n as f64) < bound);
     }
 }
 
