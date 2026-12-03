@@ -20,7 +20,8 @@ pub use spectral::SpectralEmbedding;
 use ndarray::ArrayView2;
 use thiserror::Error;
 
-#[derive(Debug, Error, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum ManifoldError {
     #[error("input must have at least two samples and one feature")]
     InvalidShape,

@@ -11,7 +11,8 @@ use ndarray::{Array1, Array2, ArrayView2};
 use thiserror::Error;
 
 /// Invalid input or a numerical failure while fitting classical MDS.
-#[derive(Debug, Error, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum MdsError {
     #[error("input has zero samples")]
     EmptyInput,

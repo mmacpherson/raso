@@ -3,7 +3,8 @@ use ndarray::{Array1, Array2, ArrayView2};
 use thiserror::Error;
 
 /// Errors from fitting or applying principal component analysis.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum PcaError {
     #[error("PCA needs at least two samples and one feature")]
     InvalidShape,

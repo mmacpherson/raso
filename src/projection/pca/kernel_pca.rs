@@ -22,7 +22,8 @@ impl Default for Kernel {
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum KernelPcaError {
     #[error("kernel PCA needs at least one sample and one feature")]
     InvalidShape,

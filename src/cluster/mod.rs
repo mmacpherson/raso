@@ -48,6 +48,7 @@ pub use gmm::{CovarianceType, Covariances, GaussianMixture};
     feature = "gmm"
 ))]
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ClusterError {
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
