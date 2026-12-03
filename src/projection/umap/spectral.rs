@@ -32,6 +32,16 @@ const DENSE_LIMIT: usize = 100;
 const MIN_BASIS: usize = 32;
 const MAX_BASIS: usize = 64;
 
+/// Bound for adaptive basis growth: when the wanted residuals stop shrinking
+/// (clustered small eigenvalues, e.g. clusters joined by a few weak edges),
+/// the basis doubles up to this size.
+const MAX_GROWN_BASIS: usize = 256;
+
+/// Restarts without the worst wanted residual halving before the basis grows.
+/// Long enough to clear the initial plateau of an ordinary solve (about 10
+/// restarts on a 15-NN swiss roll) before steady convergence.
+const STALL_RESTARTS: usize = 16;
+
 /// Compressed sparse row adjacency, symmetric, no self loops expected.
 #[derive(Debug, Clone)]
 pub(crate) struct Csr {
@@ -269,7 +279,16 @@ fn lanczos_smallest_nontrivial(graph: &Csr, dim: usize) -> Option<(Vec<f64>, Arr
 /// - Otherwise it restarts from the leading Ritz vectors (thick restart) and
 ///   expands from `A` times the leading block, i.e. from their residuals.
 /// - When the basis spans the whole (deflated) space, Rayleigh-Ritz is exact
-///   and the wanted pairs are returned without a residual test.
+///   and the wanted pairs are returned without a residual test. If expansion
+///   finds no new direction before that, the pairs must still pass the
+///   residual test, or the solver gives up (`None`).
+///
+/// The basis starts at `clamp(max(2 count + 1, sqrt n), 32, 64)` vectors (at
+/// least three blocks). If the worst wanted residual, relative to its
+/// threshold, has not halved in 16 restarts, the basis doubles, up to 256
+/// vectors: clustered small eigenvalues (clusters joined by a few weak edges)
+/// converge too slowly in a small Krylov space, while the common case keeps
+/// the small one.
 ///
 /// Gives up (`None`) after `5 n` restarts, ARPACK's `maxiter` (spectral.py:684).
 /// Deterministic: the random vectors come from a fixed seed.
@@ -289,14 +308,22 @@ fn block_largest(
         return None;
     }
     let block = (count + 2).min(available);
-    let m = (2 * (count + 1) + 1)
+    let mut m = (2 * (count + 1) + 1)
         .max((n as f64).sqrt() as usize)
         .clamp(MIN_BASIS, MAX_BASIS)
         .max(3 * block)
         .min(available);
-    let keep = (count + (m - count) / 2)
-        .min(m.saturating_sub(block))
-        .max(count);
+    let keep_for = |m: usize| {
+        (count + (m - count) / 2)
+            .min(m.saturating_sub(block))
+            .max(count)
+    };
+    let mut keep = keep_for(m);
+    let grown_limit = MAX_GROWN_BASIS.max(m).min(available);
+    // Progress tracking for growth: the worst wanted residual relative to its
+    // acceptance threshold, at the last checkpoint.
+    let mut checkpoint = f64::INFINITY;
+    let mut since_progress = 0;
     let tol = 1e-4;
     let eps23 = (f64::EPSILON / 2.0).powf(2.0 / 3.0);
     let max_restarts = 5 * n;
@@ -316,6 +343,10 @@ fn block_largest(
                 images: &mut Vec<Vec<f64>>,
                 rng: &mut ChaCha8Rng|
      -> bool {
+        #[cfg(test)]
+        if test_hooks::push_refused() {
+            return false;
+        }
         for attempt in 0..9 {
             if basis.len() >= available {
                 return false;
@@ -375,9 +406,11 @@ fn block_largest(
     }
 
     for _ in 0..max_restarts {
-        // Expand block by block until the basis holds m vectors.
-        let mut exhausted = basis.len() >= available;
-        while basis.len() < m && !exhausted {
+        // Expand block by block until the basis holds m vectors. `stalled`
+        // records an expansion that found no new direction before the basis
+        // spanned the space; it is not evidence of convergence.
+        let mut stalled = false;
+        while basis.len() < m && basis.len() < available && !stalled {
             let mut next = Vec::with_capacity(frontier.len());
             for &f in &frontier {
                 if basis.len() >= m {
@@ -388,17 +421,19 @@ fn block_largest(
                     extend(&mut h, &basis, &images);
                     next.push(basis.len() - 1);
                 } else {
-                    exhausted = true;
+                    stalled = true;
                     break;
                 }
             }
             if next.is_empty() {
-                exhausted = true;
+                stalled = true;
             }
             frontier = next;
         }
         let size = basis.len();
-        exhausted |= size >= available;
+        // Only a basis spanning the whole (deflated) space makes
+        // Rayleigh-Ritz exact; anything else must pass the residual test.
+        let full = size >= available;
         if size < count {
             return None;
         }
@@ -419,28 +454,53 @@ fn block_largest(
             .iter()
             .map(|&c| (theta[c], combine(&basis, c), combine(&images, c)))
             .collect();
-        let converged = exhausted
-            || wanted.iter().all(|(t, x, ax)| {
+        // Worst wanted residual relative to its acceptance threshold.
+        let worst = wanted
+            .iter()
+            .map(|(t, x, ax)| {
                 let r = ax
                     .iter()
                     .zip(x)
                     .map(|(a, v)| (a - t * v).powi(2))
                     .sum::<f64>()
                     .sqrt();
-                r.is_finite() && r <= (tol * eps23.max((1.0 - t).abs())).max(floor)
-            });
+                let ratio = r / (tol * eps23.max((1.0 - t).abs())).max(floor);
+                if ratio.is_finite() {
+                    ratio
+                } else {
+                    f64::INFINITY
+                }
+            })
+            .fold(0.0_f64, f64::max);
+        let converged = full || worst <= 1.0;
         if converged {
             let values = wanted.iter().map(|w| w.0).collect();
             let vectors = Array2::from_shape_fn((n, count), |(r, c)| wanted[c].1[r]);
             return Some((values, vectors));
         }
-        if exhausted {
+        if full || stalled {
             return None;
+        }
+
+        // Grow the basis when the residuals have stalled: the fast path keeps
+        // its size, and clustered eigenvalues get a wider Krylov space.
+        if worst < 0.5 * checkpoint {
+            checkpoint = worst;
+            since_progress = 0;
+        } else {
+            since_progress += 1;
+            if since_progress >= STALL_RESTARTS && m < grown_limit {
+                m = (2 * m).min(grown_limit);
+                keep = keep_for(m);
+                h = Array2::<f64>::zeros((m, m));
+                checkpoint = worst;
+                since_progress = 0;
+            }
         }
 
         // Thick restart: keep the leading Ritz vectors, expand from the
         // leading block.
-        let kept: Vec<usize> = order[..keep].to_vec();
+        let kept: Vec<usize> = order[..keep.min(size)].to_vec();
         let new_basis: Vec<Vec<f64>> = kept.iter().map(|&c| combine(&basis, c)).collect();
         let new_images: Vec<Vec<f64>> = kept.iter().map(|&c| combine(&images, c)).collect();
         basis = new_basis;
@@ -449,7 +509,7 @@ fn block_largest(
         for (i, &c) in kept.iter().enumerate() {
             h[[i, i]] = theta[c];
         }
-        frontier = (0..block.min(keep)).collect();
+        frontier = (0..block.min(kept.len())).collect();
     }
     None
 }
@@ -647,6 +707,32 @@ fn sklearn_spectral_embedding(affinity: &Array2<f64>, dim: usize) -> Option<Arra
         }
     }
     Some(out)
+}
+
+/// Test-only fault injection for the block solver.
+#[cfg(test)]
+mod test_hooks {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Pushes still allowed before `push` refuses every vector.
+        static PUSH_BUDGET: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn refuse_pushes_after(count: Option<usize>) {
+        PUSH_BUDGET.with(|b| b.set(count));
+    }
+
+    pub(super) fn push_refused() -> bool {
+        PUSH_BUDGET.with(|b| match b.get() {
+            Some(0) => true,
+            Some(k) => {
+                b.set(Some(k - 1));
+                false
+            }
+            None => false,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -851,6 +937,75 @@ mod tests {
         eprintln!(
             "24 graphs: worst eigenvalue error {worst_value:e}, worst subspace sine {worst_sine:e}"
         );
+    }
+
+    /// Codex's PR #19 re-check case: a 120-cycle whose every sixth edge is
+    /// weak (weight `eps * (1 + i / 1000)`), i.e. 20 chains joined by weak
+    /// links. Its smallest eigenvalues are tightly clustered; with a fixed
+    /// 32-vector basis the solver ran out of restarts. Against dense:
+    /// eigenvalues always, subspace where the next eigenvalue is separated.
+    #[test]
+    fn weakly_linked_chains_with_clustered_eigenvalues_converge() {
+        let n = 120;
+        for eps in [3e-3, 1e-3, 3e-4, 1e-4] {
+            let edges: Vec<(usize, usize, f64)> = (0..n)
+                .map(|i| {
+                    let w = if i % 6 == 5 {
+                        eps * (1.0 + i as f64 / 1000.0)
+                    } else {
+                        1.0
+                    };
+                    (i, (i + 1) % n, w)
+                })
+                .collect();
+            let g = weighted(n, &edges);
+            let (all_values, all_vectors) = dense_smallest_nontrivial(&g, 4).unwrap();
+            for count in [2, 3] {
+                let dense = (
+                    all_values[..count].to_vec(),
+                    all_vectors.slice(ndarray::s![.., ..count]).to_owned(),
+                );
+                let gap = all_values[count] - all_values[count - 1];
+                let angle_tol = if gap > 1e-2 * all_values[count] {
+                    // Davis-Kahan with the acceptance residual.
+                    (10.0 * 1e-4 * all_values[count - 1] / gap).max(1e-6)
+                } else {
+                    f64::INFINITY
+                };
+                let value_tol = 1e-6 * all_values[count - 1];
+                agrees_with(&g, &dense, value_tol, angle_tol);
+            }
+        }
+    }
+
+    /// A failed expansion on a partial basis is not convergence: with pushes
+    /// refused after the first restart's basis, the solver must return only a
+    /// result that passes the residual test, or none.
+    #[test]
+    fn failed_expansion_on_a_partial_basis_is_not_accepted_unverified() {
+        let g = twin_chains(60);
+        let lap = dense_laplacian(&g);
+        for budget in [4, 8, 20, 40] {
+            test_hooks::refuse_pushes_after(Some(budget));
+            let result = lanczos_smallest_nontrivial(&g, 2);
+            test_hooks::refuse_pushes_after(None);
+            if let Some((values, vectors)) = result {
+                for (c, &mu) in values.iter().enumerate() {
+                    let x = vectors.column(c);
+                    let r = (&lap.dot(&x) - &(&x * mu))
+                        .iter()
+                        .map(|v| v * v)
+                        .sum::<f64>()
+                        .sqrt();
+                    assert!(r <= 1e-4 * mu.max(1e-5), "budget {budget}: residual {r}");
+                }
+            }
+        }
+        // Small budgets cannot reach the twin chains' separation mode.
+        test_hooks::refuse_pushes_after(Some(8));
+        assert!(lanczos_smallest_nontrivial(&g, 2).is_none());
+        test_hooks::refuse_pushes_after(None);
+        assert!(lanczos_smallest_nontrivial(&g, 2).is_some());
     }
 
     #[test]
