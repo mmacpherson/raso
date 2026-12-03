@@ -131,7 +131,11 @@ pub fn pair_objective_gradient(squared_distance: f64, kind: PairKind, weight: f6
 ///
 /// The default start is [`PacmapInit::Pca`]. raso 0.3.0 always used the
 /// random start and never reduced: `apply_pca(false)` with
-/// `init(PacmapInit::Random)` reproduces those results.
+/// `init(PacmapInit::Random)` restores that preprocessing and start. It does
+/// not restore 0.3.0's results for every input, because the pair counts now
+/// follow pacmap 0.9.1 (half-to-even rounding of `n_neighbors * ratio`, and
+/// rebalancing when the counts reach `n`; with the defaults that changes
+/// every `n` from 3 to 34).
 ///
 /// Input distances are normalized globally before local density scaling, so
 /// changing input units does not change the effective sigma floor. Distances

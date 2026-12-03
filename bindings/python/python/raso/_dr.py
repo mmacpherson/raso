@@ -175,7 +175,10 @@ class PaCMAP(_Estimator):
         from the seeded stream.
 
     Changed after raso 0.3.0: the defaults were previously no reduction and a
-    random start; ``apply_pca=False, init="random"`` reproduces them.
+    random start; ``apply_pca=False, init="random"`` restores those choices.
+    Results still differ from 0.3.0 where the new pair counts apply: they
+    follow pacmap 0.9.1 (half-to-even rounding of ``n_neighbors * ratio`` and
+    rebalancing for small n; with the defaults, every n from 3 to 34).
     """
     def __init__(self, *, n_components=2, n_neighbors=10, n_iter=450, learning_rate=1.0, mn_ratio=0.5, fp_ratio=2.0, random_state=0, apply_pca=True, init="pca"):
         self.n_components = n_components
