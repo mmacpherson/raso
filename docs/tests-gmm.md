@@ -50,10 +50,11 @@ mixture log likelihood. Zero responsibility rows must not corrupt moments.
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/gmm/` come from scikit-learn (`tol=1e-14`, 10 restarts) and mclust 6.1.4 (GPL, only run) for single-component, separated, overlapping and (scikit-learn only) regularised data over all four covariance types. Means, weights, covariances and responsibilities use 1e-6 (EM stopping bound); log likelihood, AIC and BIC use 1e-9. mclust's BIC is negated and it reports no AIC. No divergence or disagreement.
 
-`trace_*.json` start EM from given weights, means and precisions without regularisation: parameters after 1 and 5 iterations against scikit-learn and mclust `me`, and scikit-learn's state at `tol=1e-6` against raso's after as many iterations, at 1e-10 relative (the references agree to about 1e-13). scikit-learn's predict case runs on its own `RandomData` from the true parameters. Not ported: warm start, sampling, `fit_predict`, sufficient-statistic internals.
+`trace_*.json` start EM from given weights, means and precisions without regularisation: parameters after 1 and 5 iterations against scikit-learn and mclust `me`, and scikit-learn's states at several `tol` against raso's after as many iterations, at 1e-10 relative (the references agree to about 1e-13). scikit-learn's predict case runs on its own `RandomData` from the true parameters. Not ported: warm start, sampling, `fit_predict`, sufficient-statistic internals.
 
 | Behaviour | Status | Conversion or note |
 |---|---|---|
 | Parameters, likelihood, information criteria; ported cases | matches reference |  |
 | EM traces from fixed initial parameters | matches reference |  |
-| Stopping iteration and `lower_bound` | open (undecided) | raso tests convergence after each M step, scikit-learn on the likelihood before it, so raso stops one iteration earlier at the same `tol` |
+| Stopping iteration | open (being fixed) | raso is to stop where scikit-learn does, at any `tol` and under the iteration cap |
+| `lower_bound` | intended difference from scikit-learn | That of the returned parameters; scikit-learn's `lower_bound_` is one step stale |

@@ -424,28 +424,61 @@ fn trace_separated() {
     trace(TRACES[1].0, TRACES[1].1);
 }
 
-/// scikit-learn 1.9.1 `BaseMixture.fit_predict`
-/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>)
-/// tests convergence on the likelihood measured before each M step, and reports
-/// that as `lower_bound_`; raso uses the likelihood after it. So at the same
-/// `tol` raso stops one iteration earlier, and its `lower_bound` is
-/// scikit-learn's from one iteration later.
+/// From the same start raso performs the iterations scikit-learn 1.9.1 does
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>):
+/// the same `n_iter`, convergence flag and parameters at several tolerances,
+/// including where the iteration cap stops it first.
 #[test]
-#[ignore = "divergence: from the same start at tol 1e-6 raso stops one iteration before scikit-learn (9 against 10 on separated/full); weights then differ by up to 2e-4 on overlapping/full"]
+#[ignore = "divergence: raso stops one iteration before scikit-learn wherever the tolerance ends EM (9 against 10 on separated/full at 1e-6; weights up to 2e-4 apart on overlapping/full)"]
 fn convergence_stops_where_sklearn_does() {
     for (input, _) in TRACES {
         let input = load(input);
         let x = matrix(&input["data"]);
         for run in input["runs"].as_array().expect("runs") {
-            let state = &run["states"][2];
-            let label = text(run, "covariance_type");
-            let model = from_start(&x, run, count(state, "max_iter"), real(state, "tol"));
-            assert_eq!(model.n_iter(), Some(count(state, "n_iter")), "{label}");
-            state_matches(label, &model, state);
+            for state in run["states"].as_array().expect("states") {
+                let (max_iter, tol) = (count(state, "max_iter"), real(state, "tol"));
+                let label = format!(
+                    "{}, max_iter {max_iter}, tol {tol:e}",
+                    text(run, "covariance_type")
+                );
+                let model = from_start(&x, run, max_iter, tol);
+                assert_eq!(model.n_iter(), Some(count(state, "n_iter")), "{label}");
+                assert_eq!(
+                    model.converged(),
+                    state["converged"].as_bool().expect("flag"),
+                    "{label}"
+                );
+                state_matches(&label, &model, state);
+            }
+        }
+    }
+}
+
+/// Intended: raso's `lower_bound` is the mean log likelihood of the parameters
+/// it returns. scikit-learn 1.9.1 `BaseMixture.fit_predict`
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>)
+/// reports `lower_bound_` measured before the last M step: one step stale, equal
+/// to raso's after one iteration fewer. Its value stays in the fixture.
+#[test]
+fn lower_bound_belongs_to_the_returned_parameters() {
+    for (input, _) in TRACES {
+        let input = load(input);
+        let x = matrix(&input["data"]);
+        for run in input["runs"].as_array().expect("runs") {
+            let state = &run["states"][1];
+            assert_eq!(count(state, "n_iter"), 5);
+            let (four, five) = (from_start(&x, run, 4, 0.0), from_start(&x, run, 5, 0.0));
+            let own = mean_score(&five, &x);
+            close(
+                "returned",
+                five.lower_bound().unwrap(),
+                own,
+                TOL * own.abs(),
+            );
             let theirs = real(state, "lower_bound");
             close(
-                label,
-                model.lower_bound().unwrap(),
+                "stale",
+                four.lower_bound().unwrap(),
                 theirs,
                 TOL * theirs.abs(),
             );

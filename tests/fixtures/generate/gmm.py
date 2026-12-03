@@ -117,7 +117,9 @@ for name in ["overlapping", "separated"]:
         start.weights_, start.means_ = weights, means
         start.precisions_cholesky_ = _compute_precision_cholesky_from_precisions(precisions, covariance_type, xp=np)
         states = []
-        for max_iter, tol in [(1, 0.0), (5, 0.0), (500, 1e-6)]:
+        # The first three are also compared with mclust (two) and by position;
+        # the rest vary where a tolerance or the iteration cap stops EM.
+        for max_iter, tol in [(1, 0.0), (5, 0.0), (500, 1e-6), (500, 1e-2), (500, 1e-3), (500, 10.0), (3, 1e-6)]:
             model = trace(x, k, covariance_type, max_iter, tol)
             states.append(
                 {
