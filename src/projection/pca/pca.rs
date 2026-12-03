@@ -1,3 +1,4 @@
+use crate::linalg::symmetric_eigen;
 use ndarray::{Array1, Array2, ArrayView2};
 use thiserror::Error;
 
@@ -114,7 +115,7 @@ impl Pca {
         let centered = centered.mapv(|x| x / scale);
         let covariance = centered.t().dot(&centered) / (n - 1) as f64;
         let total_variance = covariance.diag().sum();
-        let (values, vectors) = symmetric_eigen(covariance)?;
+        let (values, vectors) = symmetric_eigen(covariance).map_err(|_| PcaError::NoConvergence)?;
         let mut order: Vec<usize> = (0..d).collect();
         order.sort_by(|&i, &j| values[j].total_cmp(&values[i]));
         let k = self.n_components;
@@ -225,59 +226,4 @@ fn check_result(result: Array2<f64>) -> Result<Array2<f64>, PcaError> {
     } else {
         Ok(result)
     }
-}
-
-/// Cyclic Jacobi sweeps; stop relative to the covariance scale, not input units.
-pub(crate) fn symmetric_eigen(
-    mut matrix: Array2<f64>,
-) -> Result<(Array1<f64>, Array2<f64>), PcaError> {
-    let n = matrix.nrows();
-    let mut vectors = Array2::eye(n);
-    let norm = matrix.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
-    if norm == 0.0 {
-        return Ok((Array1::zeros(n), vectors));
-    }
-    let tolerance = norm * 1e-14;
-    for _ in 0..100 {
-        let mut largest = 0.0_f64;
-        for p in 0..n {
-            for q in (p + 1)..n {
-                largest = largest.max(matrix[[p, q]].abs());
-            }
-        }
-        if largest <= tolerance {
-            return Ok((matrix.diag().to_owned(), vectors));
-        }
-        for p in 0..n {
-            for q in (p + 1)..n {
-                let apq = matrix[[p, q]];
-                if apq.abs() <= tolerance {
-                    continue;
-                }
-                let tau = (matrix[[q, q]] - matrix[[p, p]]) / (2.0 * apq);
-                let t = if tau >= 0.0 { 1.0 } else { -1.0 } / (tau.abs() + tau.hypot(1.0));
-                let c = 1.0 / (1.0 + t * t).sqrt();
-                let s = t * c;
-                matrix[[p, p]] -= t * apq;
-                matrix[[q, q]] += t * apq;
-                matrix[[p, q]] = 0.0;
-                matrix[[q, p]] = 0.0;
-                for r in 0..n {
-                    if r != p && r != q {
-                        let arp = matrix[[r, p]];
-                        let arq = matrix[[r, q]];
-                        matrix[[r, p]] = c * arp - s * arq;
-                        matrix[[p, r]] = matrix[[r, p]];
-                        matrix[[r, q]] = s * arp + c * arq;
-                        matrix[[q, r]] = matrix[[r, q]];
-                    }
-                    let vrp = vectors[[r, p]];
-                    let vrq = vectors[[r, q]];
-                    vectors[[r, p]] = c * vrp - s * vrq;
-                    vectors[[r, q]] = s * vrp + c * vrq;
-                }
-            }
-        }
-    }
-    Err(PcaError::NoConvergence)
 }

@@ -1,4 +1,4 @@
-use super::pca::symmetric_eigen;
+use crate::linalg::symmetric_eigen;
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use thiserror::Error;
 

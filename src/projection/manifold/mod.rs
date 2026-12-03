@@ -5,8 +5,6 @@
 //! and medium datasets. No BLAS, native runtime or threads are required.
 //! Disconnected neighborhood graphs are rejected, never silently repaired.
 
-#[cfg(feature = "spectral")]
-mod eigen;
 mod graph;
 #[cfg(feature = "isomap")]
 mod isomap;
