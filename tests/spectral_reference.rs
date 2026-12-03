@@ -78,11 +78,17 @@ const DATA: [&str; 3] = [
     include_str!("fixtures/spectral/knn_gaussian.json"),
 ];
 
+/// raso's affinity at `n_neighbors = k` is the fixture's, and the fixture's is
+/// scikit-learn's own at `k + 1`.
 #[test]
 fn neighbor_affinity_excludes_self() {
     for input in DATA {
         graph(input, "affinity");
-        graph(input, "affinity_k_plus_one");
+        let fixture = load(input);
+        assert_eq!(
+            matrix(&fixture["affinity"]),
+            matrix(&fixture["affinity_k_plus_one"])
+        );
     }
 }
 
