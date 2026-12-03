@@ -127,7 +127,10 @@ jobs:
       - name: Run tests (default features)
         run: cargo test
       - name: Run tests (single-threaded / no rayon)
-        run: cargo test --no-default-features --features projection,cluster
+        run: |
+          cargo test --no-default-features --no-run
+          cargo test --no-default-features --features kmeans --no-run
+          cargo test --no-default-features --features projection,cluster
       - name: Check wasm32-unknown-unknown build
         run: |
           cargo check --no-default-features --target wasm32-unknown-unknown

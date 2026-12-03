@@ -77,7 +77,7 @@ let clusters = Hdbscan::new()
     .min_cluster_size(2)
     .metric(HdbscanMetric::Euclidean)
     .fit(coords.view())?;
-let km = KMeans::new(2).random_state(42).fit_predict(data.view())?;
+let km = KMeans::new().n_clusters(2).random_state(42).fit_predict(data.view())?;
 ```
 
 #### Single-threaded & `wasm32-unknown-unknown`
