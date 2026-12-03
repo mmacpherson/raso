@@ -7,7 +7,7 @@ mod reference_support;
 
 use ndarray::{Array2, Axis, array};
 use raso::projection::Tsne;
-use raso::projection::tsne::{DistanceMetric, joint_probabilities};
+use raso::projection::tsne::{DistanceMetric, TsneError, joint_probabilities};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;
@@ -559,4 +559,51 @@ fn opentsne_heavily_duplicated_rows_work() {
         .fit_transform(x.view())
         .unwrap();
     assert!(finite(&y));
+}
+
+// ----------------------------------------------- extreme supplied embeddings
+
+/// Three points started at `-s`, 0 and `s` on a line, left there (the gradient
+/// is negligible at these distances).
+fn from_extreme_start(s: f64, iterations: usize) -> Result<f64, TsneError> {
+    let mut model = Tsne::new()
+        .n_components(1)
+        .perplexity(2.0)
+        .n_iter(iterations)
+        .early_exaggeration_iter(0)
+        .initial_embedding(array![[-s], [0.0], [s]]);
+    model.fit_transform(array![[0.0], [1.0], [2.0]].view())?;
+    Ok(model.kl_divergence().expect("fitted"))
+}
+
+/// The divergence at any large `s`: the Student-t weights are then in the ratios
+/// 1 : 1/4 : 1 of inverse squared distance.
+fn divergence_at_large_scale() -> f64 {
+    let x = array![[0.0], [1.0], [2.0]];
+    let p = joint_probabilities(x.view(), 2.0, DistanceMetric::Euclidean);
+    [(0, 1, 1.0), (0, 2, 0.25), (1, 2, 1.0)]
+        .into_iter()
+        .map(|(i, j, weight)| 2.0 * p[[i, j]] * (p[[i, j]] / (weight / 4.5)).ln())
+        .sum()
+}
+
+#[test]
+fn a_very_large_supplied_start_gives_the_exact_divergence() {
+    for iterations in [0, 1] {
+        let kl = from_extreme_start(1e100, iterations).expect("representable");
+        close("KL", kl, divergence_at_large_scale(), 1e-9);
+    }
+}
+
+/// Where squared distances overflow, an overflow error is acceptable; another
+/// finite number is not.
+#[test]
+#[ignore = "divergence: at s = 1e200 the fit succeeds with KL 25.84 instead of 0.174 or an error, with 0 and 1 iterations"]
+fn an_overflowing_supplied_start_is_an_error_or_still_exact() {
+    for iterations in [0, 1] {
+        match from_extreme_start(1e200, iterations) {
+            Err(error) => assert_eq!(error, TsneError::NumericalOverflow),
+            Ok(kl) => close("KL", kl, divergence_at_large_scale(), 1e-9),
+        }
+    }
 }
