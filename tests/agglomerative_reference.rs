@@ -443,9 +443,8 @@ fn sklearn_zero_vector_with_cosine_distance_is_rejected() {
 /// (BSD-2-Clause; Copyright 2011 Daniel Müllner, later changes Google Inc.),
 /// <https://github.com/dmuellner/fastcluster/blob/v1.3.0/tests/test_linkage.py>.
 fn assert_greedy(x: &Array2<f64>, method: Linkage) {
-    // Upstream's relative tolerance is 1e-14; raso's update formulas differ in
-    // rounding from the textbook recurrences replayed here.
-    const RTOL: f64 = 1e-12;
+    // Upstream's relative tolerance.
+    const RTOL: f64 = 1e-14;
     let n = x.nrows();
     let tree = Tree::of(&fitted(x, method, DistanceMetric::Euclidean, 1));
     let total = 2 * n - 1;

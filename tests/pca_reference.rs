@@ -370,9 +370,9 @@ fn sklearn_rank_deficient_data_round_trips() {
         // Held-out rows share the training row space, so they reconstruct.
         let encoded = model.transform(test).unwrap();
         let rebuilt = model.inverse_transform(encoded.view()).unwrap();
-        allclose(&rebuilt, &test.to_owned(), 1e-9, 1e-9);
+        allclose(&rebuilt, &test.to_owned(), 1e-12, 1e-10);
         let again = model.transform(rebuilt.view()).unwrap();
-        allclose(&again, &encoded, 1e-9, 1e-9);
+        allclose(&again, &encoded, 1e-12, 1e-10);
     }
 }
 
