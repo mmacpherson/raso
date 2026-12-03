@@ -154,3 +154,15 @@ required-features = ["isomap"]
 [[test]]
 name = "spectral_reference"
 required-features = ["spectral"]
+
+[[test]]
+name = "ppca_reference"
+required-features = ["pca"]
+
+[[test]]
+name = "kmeans_reference"
+required-features = ["kmeans"]
+
+[[test]]
+name = "gmm_reference"
+required-features = ["gmm"]

@@ -1,0 +1,8 @@
+{
+ "generator": "tests/fixtures/generate/kmeans.R",
+ "packages": {"R":"4.6.2","stats":"4.6.2"},
+ "generated": "2026-12-02",
+ "labels": [0,0,0,0,0,0,1,1,1,2,2,2,2],
+ "centers": [[0,0],[5,5],[9,0]],
+ "inertia": 0
+}

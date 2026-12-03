@@ -1,0 +1,8 @@
+{
+ "generator": "tests/fixtures/generate/julia/kmeans.jl",
+ "packages": {"Clustering":"0.15.8","julia":"1.13.4"},
+ "generated": "2026-12-02",
+ "labels": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+ "centers": [[6.770699040111907,7.023572894154133,7.165599996181295]],
+ "inertia": 67.27598317233986
+}

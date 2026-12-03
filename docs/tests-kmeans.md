@@ -19,3 +19,9 @@ prediction ties, iteration-budget final reassignment, invalid input, transaction
 failed refits, out-of-sample distances, and proptest single-center mean/scatter,
 translation/reflection/scaling, and output/objective consistency. Tests are written
 before implementation and are intentionally uncompilable until the public API exists.
+
+## KMeans reference suite (`tests/kmeans_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause) and Clustering.jl 0.15.8 (MIT); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/kmeans/` come from scikit-learn (100 restarts), R `kmeans` (Hartigan–Wong, 200 starts, only run) and Clustering.jl (best of 200). Partitions are exact; centres and inertia use 1e-9, across three raso seeds with 50 restarts. No divergence or disagreement.
+
+raso has no initial-centres setter, so fixed-initialisation cases (upstream `test_kmeans_results`, relocation and Elkan cases, single-iteration traces) are not ported. Also not ported: sample weights, mini-batch, sparse input.
