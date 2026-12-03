@@ -113,7 +113,7 @@ impl Hdbscan {
 
         // Stage 1: pairwise distances + core distances
         let dist_matrix = pairwise_distances(data, self.metric);
-        let core_dist = core_distances(data, ms, self.metric);
+        let core_dist = core_distances(&dist_matrix, ms);
 
         // Stage 2: MST over mutual reachability graph
         let mst = minimum_spanning_tree(&dist_matrix, &core_dist);

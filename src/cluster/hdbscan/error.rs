@@ -1,6 +1,7 @@
 use thiserror::Error;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum HdbscanError {
     #[error("input must have at least one sample")]
     EmptyInput,

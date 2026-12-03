@@ -2,7 +2,7 @@ use ndarray::{Array2, ArrayView2};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-use super::distance::DistanceMetric;
+use super::distance::{DistanceMetric, metric_distance};
 
 /// Nearest-neighbor index for the input dataset.
 pub struct NnIndex {
@@ -19,7 +19,7 @@ pub fn knn_search(data: ArrayView2<'_, f64>, k: usize, metric: DistanceMetric) -
         let row_i = data.row(i);
         let mut dists: Vec<(usize, f64)> = (0..n)
             .filter(|&j| j != i)
-            .map(|j| (j, metric.distance(row_i, data.row(j))))
+            .map(|j| (j, metric_distance(metric, row_i, data.row(j))))
             .collect();
         dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         dists.truncate(k);

@@ -1,4 +1,5 @@
 use super::{ManifoldError, validate_data};
+use crate::pairwise::{euclidean_hypot, nearest_first};
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
 /// Exact Euclidean k-nearest-neighbor graph shared by Isomap and spectral embedding.
@@ -16,7 +17,7 @@ pub(crate) fn distance(
     a: ArrayView1<'_, f64>,
     b: ArrayView1<'_, f64>,
 ) -> Result<f64, ManifoldError> {
-    let d = a.iter().zip(b).fold(0.0_f64, |d, (x, y)| d.hypot(x - y));
+    let d = euclidean_hypot(a, b);
     if d.is_finite() {
         Ok(d)
     } else {
@@ -57,7 +58,7 @@ impl KnnGraph {
                     neighbors.push((distance(data.row(i), data.row(j))?, j));
                 }
             }
-            neighbors.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            neighbors.sort_by(|&a, &b| nearest_first(a, b));
             for &(dist, j) in neighbors.iter().take(k) {
                 directed[[i, j]] = 1.0;
                 edges[[i, j]] = dist;
