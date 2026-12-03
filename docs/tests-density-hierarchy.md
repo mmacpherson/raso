@@ -70,7 +70,7 @@ Reference conventions and disagreements:
 | Persistence of a cluster promoted by epsilon | intended difference | raso reports own stability; hdbscan under EOM reports the propagated sum. Fixture `own_persistence` converts |
 | Explicit `min_samples` above n - 1 | intended difference from hdbscan | `MinSamplesTooLarge`, as scikit-learn rejects it; hdbscan clamps, and passing n - 1 reproduces that. A defaulted value is clamped |
 | Exact stability tie under EOM | matches reference | Keeps the parent, as hdbscan and the definition do (`selection.json`) |
-| Points 0,1,3,5,9,10: two tied edges inside an inner cluster | open (test case under review) | Equals hdbscan run on a tree with raso's tie order; the case does not isolate the stability rule |
+| Points 0,1,3,5,9,10: two tied edges inside an inner cluster | intended difference | raso's tie order, not the stability-tie rule: equals hdbscan run on a tree with that order (`selection.json`, `hdbscan_on_raso_tree`) |
 | Near tie below single precision | intended difference | raso sums in f64 and keeps the children; hdbscan keeps the parent |
 | Leaf selection, `allow_single_cluster`, no child clusters | intended difference | raso selects the root, as hdbscan's own EOM does; hdbscan's leaf selection returns noise |
 | Fewer points than `min_cluster_size` with `allow_single_cluster` | intended difference | All noise; hdbscan returns one cluster |

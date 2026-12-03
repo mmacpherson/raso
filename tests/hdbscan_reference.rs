@@ -779,16 +779,54 @@ fn exact_stability_ties_keep_the_parent() {
     ]);
 }
 
-/// Points 0,1,3,5,9,10 on a line. These two were chosen as inner stability ties
-/// from hdbscan's tree, but the inner cluster {0,1,3,5} also loses two edges of
-/// equal weight: raso's tie order does not split it into two children at all, so
-/// no stability tie arises. raso's result equals hdbscan's condensing and
-/// extraction run on a spanning tree with raso's order (probabilities
-/// 1,1,.5,.5,1,1; persistence 0.5, 0.75).
+/// Intended: raso's order of tied mutual-reachability edges. Points
+/// 0,1,3,5,9,10 on a line: inside the cluster {0,1,3,5} two edges of weight 2
+/// tie. hdbscan 0.8.44 orders them so that the cluster splits into {0,1} and
+/// {3,5}, whose stabilities then tie with it (probabilities all 1, persistence
+/// .25 and .75); with raso's order points 3 and 5 simply leave it
+/// (probabilities 1,1,.5,.5,1,1, persistence .5 and .75). The difference is the
+/// order of the tied edges, not the rule for a stability tie. Expected values are
+/// hdbscan's own condensing and extraction on a spanning tree with raso's order;
+/// its end-to-end result stays beside them in the fixture.
 #[test]
-#[ignore = "divergence: probabilities 1,1,.5,.5,1,1 and persistence .5,.75 against hdbscan's 1s and .25,.75; from raso's order of two tied edges, not from the stability tie rule"]
-fn tied_edges_inside_an_inner_cluster() {
-    matches_hdbscan_on(&["tie_inner", "tie_inner_without_single"]);
+fn tied_edges_inside_a_cluster_follow_rasos_order() {
+    let fixture = load(include_str!("fixtures/hdbscan/selection.json"));
+    for name in ["tie_inner", "tie_inner_without_single"] {
+        let case = fixture["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .find(|c| text(c, "name") == name)
+            .expect("case");
+        let ours = fit(&matrix(&case["data"]), case);
+        let wrong = compare(&ours, &case["hdbscan_on_raso_tree"]);
+        assert!(wrong.is_empty(), "{name}: {wrong:?}");
+        assert_eq!(ours.labels, [0, 0, 0, 0, 1, 1], "{name}");
+        values_close(
+            name,
+            &ours.probabilities,
+            &[1.0, 1.0, 0.5, 0.5, 1.0, 1.0],
+            TOL,
+            1.0,
+        );
+        values_close(name, &ours.cluster_persistence, &[0.5, 0.75], TOL, 1.0);
+        // hdbscan's own tree order gives another answer.
+        let theirs = &case["hdbscan"];
+        values_close(
+            name,
+            &numbers(&theirs["probabilities"]),
+            &[1.0; 6],
+            TOL,
+            1.0,
+        );
+        values_close(
+            name,
+            &numbers(&theirs["persistence"]),
+            &[0.25, 0.75],
+            TOL,
+            1.0,
+        );
+    }
 }
 
 #[test]

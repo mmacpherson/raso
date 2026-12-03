@@ -270,6 +270,11 @@ def agreement(raso_labels):
 agreement(on_raso_tree())
 
 
+# Cases where the order of two tied edges inside a cluster, not a selection rule,
+# separates raso from hdbscan.
+TIE_ORDER_CASES = {"tie_inner", "tie_inner_without_single"}
+
+
 def selection_cases():
     """Small integer line data (as (x, 0) rows) on which cluster selection turns
     on a boundary: exact stability ties, where the definition keeps the parent,
@@ -305,7 +310,17 @@ def selection_cases():
             cluster_selection_method=s["method"], cluster_selection_epsilon=s["epsilon"],
             allow_single_cluster=s["single"], algorithm="generic", approx_min_span_tree=False,
         ).fit(x)
+        extra = {}
+        if name in TIE_ORDER_CASES:
+            edges = raso_spanning_tree(x, s["min_samples"], s["metric"])
+            tree = condense_tree(label(edges), s["min_cluster_size"])
+            labels, probabilities, persistence = get_clusters(
+                tree, compute_stability(tree), s["method"], s["single"],
+                False, float(s["epsilon"]), 0, float("inf"),
+            )
+            extra["hdbscan_on_raso_tree"] = record(labels, probabilities, np.asarray(persistence))
         records.append({
+            **extra,
             "name": name, "data": x.tolist(),
             "min_cluster_size": s["min_cluster_size"], "min_samples": s["min_samples"],
             "method": s["method"], "epsilon": s["epsilon"], "allow_single_cluster": s["single"],
