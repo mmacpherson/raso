@@ -21,7 +21,8 @@ Embedding quality (`tests/fixtures/quality/`): trustworthiness, 10-nearest-neigh
 | Zero vector under cosine distance | intended difference | Shared convention |
 | Small entries against the references elementwise | intended difference | Both raso and scikit-learn stop at 1e-5 in entropy; raso is held to 1e-3 relative against the converged solution (worst measured 3.1e-4) |
 | Early-exaggeration length | open (being fixed) | Becomes a parameter defaulting to 250; raso used min(n_iter/4, 250) |
-| KL divergence not rising from 300 to 350 iterations | open (undecided) | scikit-learn resets momentum and gains after early exaggeration; raso does not. Upstream's 250-iteration comparison is vacuous and is not ported |
+| Velocity and gains across the end of early exaggeration | intended difference from scikit-learn alone | raso carries them, as van der Maaten's implementations and openTSNE do |
+| KL divergence not rising from 300 to 350 iterations (upstream's effective assertion) | open (being fixed) | Holds with the 250 schedule |
 | Bandwidth stop at 1e-8 | open (being fixed) | Converged-solution bounds of 1e-7 written ahead of the merge |
 
 Not ported: Barnes-Hut and FFT gradients, internal gradient and bandwidth-search cases, precomputed and sparse input, initial embeddings, verbosity, transform.
