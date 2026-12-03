@@ -18,6 +18,7 @@ from sklearn.manifold import TSNE
 from sklearn.manifold._t_sne import _joint_probabilities
 from sklearn.metrics import pairwise_distances
 from sklearn.datasets import make_blobs
+from threadpoolctl import threadpool_limits
 
 from _common import write
 from quality_data import NEIGHBORS, SEEDS, datasets, measure, summarise
@@ -127,13 +128,15 @@ for name, x in datasets():
 # Input of scikit-learn's test_optimization_minimizes_kl_divergence.
 x, _ = make_blobs(n_features=3, random_state=np.random.RandomState(0))
 # What upstream's own run reports there (default Barnes-Hut method). At 250
-# iterations it is np.finfo(float).max, the value `error` starts with.
-reported = {
-    str(n): float(
-        TSNE(n_components=2, init="random", perplexity=10, learning_rate=100.0, max_iter=n, random_state=0)
-        .fit(x)
-        .kl_divergence_
-    )
-    for n in [250, 300, 350]
-}
+# iterations it is np.finfo(float).max, the value `error` starts with. One
+# thread: the threaded gradient changes the eighth digit from run to run.
+with threadpool_limits(limits=1):
+    reported = {
+        str(n): float(
+            TSNE(n_components=2, init="random", perplexity=10, learning_rate=100.0, max_iter=n, random_state=0)
+            .fit(x)
+            .kl_divergence_
+        )
+        for n in [250, 300, 350]
+    }
 write("tsne/sklearn_blobs_input.json", "tsne.py", packages, {"data": x.tolist(), "sklearn_kl_divergence": reported})
