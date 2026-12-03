@@ -56,5 +56,8 @@ Cases ported from scikit-learn 1.9.1 (BSD-3-Clause); see `THIRD_PARTY_NOTICES`. 
 |---|---|---|
 | Parameters, likelihood, information criteria; ported cases | matches reference |  |
 | EM traces from fixed initial parameters | matches reference |  |
-| Stopping iteration | matches reference | Same `n_iter`, flag and parameters as scikit-learn at several `tol` and under the iteration cap |
-| `lower_bound` | intended difference from scikit-learn | That of the returned parameters; scikit-learn's `lower_bound_` is one step stale |
+| Iteration ordering and convergence test | matches reference on well-conditioned fits | From matching initial parameters, `n_iter`, flag and parameters agree numerically at several `tol` and under the iteration cap |
+| `lower_bound` | intended difference from scikit-learn | That of the returned parameters; scikit-learn reports the bound from the E step before the final M step. The two need not be within `tol` |
+| Empty component | intended difference | raso re-anchors it on an observation |
+| Component collapsing onto one point with `reg_covar=0` | intended difference | raso errors; scikit-learn can complete. Use a positive `reg_covar` |
+| Choice among restarts | intended difference | raso ranks by the likelihood of the returned parameters (not asserted by a reference test) |

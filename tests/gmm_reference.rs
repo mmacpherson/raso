@@ -5,7 +5,7 @@
 mod reference_support;
 
 use ndarray::{Array2, Array3, Axis, array, concatenate};
-use raso::cluster::{CovarianceType, Covariances, GaussianMixture, Precisions};
+use raso::cluster::{ClusterError, CovarianceType, Covariances, GaussianMixture, Precisions};
 use reference_support::*;
 use serde_json::Value;
 
@@ -424,10 +424,12 @@ fn trace_separated() {
     trace(TRACES[1].0, TRACES[1].1);
 }
 
-/// From the same start raso performs the iterations scikit-learn 1.9.1 does
-/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>):
-/// the same `n_iter`, convergence flag and parameters at several tolerances,
-/// including where the iteration cap stops it first.
+/// raso follows scikit-learn 1.9.1's iteration ordering and convergence test
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>).
+/// On these well-conditioned fits from matching initial parameters, `n_iter`, the
+/// convergence flag and the parameters agree numerically at several tolerances,
+/// including where the iteration cap stops EM first. Degenerate fits can differ;
+/// see the two cases below.
 #[test]
 fn convergence_stops_where_sklearn_does() {
     for (input, _) in TRACES {
@@ -453,11 +455,56 @@ fn convergence_stops_where_sklearn_does() {
     }
 }
 
+/// A documented difference: raso re-anchors an empty component on an
+/// observation. Here the second component starts with weight 0 far from the
+/// data; scikit-learn 1.9.1, run on the same input, returns means `[0, 0]`.
+#[test]
+fn an_empty_component_is_re_anchored_on_an_observation() {
+    let mut model = GaussianMixture::new()
+        .n_components(2)
+        .covariance_type(CovarianceType::Diag)
+        .weights_init(array![1.0, 0.0])
+        .means_init(array![[-1.0], [100.0]])
+        .precisions_init(Precisions::Diag(array![[1.0], [1.0]]))
+        .reg_covar(1e-6)
+        .tol(1e6)
+        .max_iter(1);
+    model
+        .fit(array![[-2.0], [-1.0], [1.0], [2.0]].view())
+        .unwrap();
+    let means = model.means().unwrap();
+    close("first mean", means[[0, 0]], 0.0, 1e-12);
+    close("re-anchored mean", means[[1, 0]], 2.0, 1e-12);
+    assert!(model.weights().unwrap()[1] < 1e-12);
+}
+
+/// A documented difference: without regularisation a component that collapses
+/// onto one point is an error. scikit-learn 1.9.1 completes the same two
+/// iterations, with a variance of 4.5e-28 for that component.
+#[test]
+fn a_collapsed_component_without_regularisation_is_an_error() {
+    let outcome = GaussianMixture::new()
+        .n_components(2)
+        .weights_init(array![0.5, 0.5])
+        .means_init(array![[0.0], [10.0]])
+        .precisions_init(Precisions::Full(Array3::from_elem((2, 1, 1), 1.0)))
+        .reg_covar(0.0)
+        .tol(1e6)
+        .max_iter(2)
+        .fit(array![[0.0], [1.0], [10.0]].view())
+        .map(|_| ());
+    assert!(
+        matches!(outcome, Err(ClusterError::NumericalError(_))),
+        "{outcome:?}"
+    );
+}
+
 /// Intended: raso's `lower_bound` is the mean log likelihood of the parameters
 /// it returns. scikit-learn 1.9.1 `BaseMixture.fit_predict`
 /// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/mixture/_base.py>)
-/// reports `lower_bound_` measured before the last M step: one step stale, equal
-/// to raso's after one iteration fewer. Its value stays in the fixture.
+/// reports `lower_bound_` from the E step before the final M step: on these fits
+/// raso's after one iteration fewer. The two need not be within `tol`. Its value
+/// stays in the fixture.
 #[test]
 fn lower_bound_belongs_to_the_returned_parameters() {
     for (input, _) in TRACES {
