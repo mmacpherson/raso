@@ -237,7 +237,7 @@ fn golden_tied_grid() {
 }
 
 #[test]
-#[ignore = "divergence: raso breaks distance ties differently from sklearn, SciPy, fastcluster and R"]
+#[ignore = "being fixed: tie-breaking differs from sklearn, SciPy, fastcluster and R; to match SciPy"]
 fn golden_tied_grid_tie_breaking() {
     let mut failures = fixture!("tied_grid", false);
     failures.retain(|line| tie_divergence(line));
@@ -425,15 +425,16 @@ fn sklearn_single_linkage_separates_moons_and_circles() {
     }
 }
 
-/// Ported from `test_zero_cosine_linkage_tree` (scikit-learn, same file).
+/// From `test_zero_cosine_linkage_tree` (scikit-learn, same file), where a zero
+/// vector under cosine distance raises. raso intentionally defines it: 0 between
+/// two zero vectors, 1 between a zero and a non-zero vector. scikit-learn has no
+/// equivalent; remove zero rows to compare.
 #[test]
-#[ignore = "divergence: raso accepts zero vectors under cosine distance; scikit-learn rejects them"]
-fn sklearn_zero_vector_with_cosine_distance_is_rejected() {
-    let x = array![[0.0, 1.0], [0.0, 0.0]];
-    let mut model = Agglomerative::new()
-        .linkage(Linkage::Average)
-        .metric(DistanceMetric::Cosine);
-    assert!(model.fit(x.view()).is_err());
+fn zero_vectors_have_defined_cosine_distance() {
+    let x = array![[0.0, 1.0], [0.0, 0.0], [0.0, 0.0]];
+    let tree = Tree::of(&fitted(&x, Linkage::Average, DistanceMetric::Cosine, 1));
+    assert_eq!(tree.children, [[1, 2], [0, 3]]);
+    assert_eq!(tree.distances, [0.0, 1.0]);
 }
 
 /// Replay a merge tree, checking that every step joins a pair at the current

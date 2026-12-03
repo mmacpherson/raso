@@ -211,7 +211,7 @@ fn sklearn_singular_values_are_score_norms() {
 }
 
 #[test]
-#[ignore = "divergence: recovers singular values to 1.2e-14..1.6e-14 relative; upstream requires 1e-14"]
+#[ignore = "undecided: recovers singular values to 1.2e-14..1.6e-14 relative; upstream requires 1e-14"]
 #[allow(clippy::approx_constant)] // upstream's literals, not pi and e
 fn sklearn_singular_values_are_recovered() {
     let x = normal(100, 110, 52);

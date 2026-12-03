@@ -133,7 +133,7 @@ pair_fixture!(varying_density);
 pair_fixture!(blobs);
 pair_fixture!(
     tiny,
-    #[ignore = "divergence: with few samples the reference rebalances all pair counts; raso only clamps further pairs"]
+    #[ignore = "undecided: with few samples the reference rebalances all pair counts; raso only clamps further pairs"]
 );
 
 /// Properties the reference's samplers guarantee, whatever the random stream.
@@ -257,7 +257,7 @@ fn pacmap_same_seed_gives_same_embedding() {
 
 /// `test_pacmap_nondeterministic_default`.
 #[test]
-#[ignore = "divergence: raso's default seed is fixed; the reference is nondeterministic without random_state"]
+#[ignore = "undecided: raso's default seed is fixed; the reference is nondeterministic without random_state"]
 fn pacmap_default_is_nondeterministic() {
     let x = normal(200, 20, 113);
     let run = || Pacmap::new().fit_transform(x.view()).unwrap();

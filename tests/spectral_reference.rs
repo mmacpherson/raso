@@ -86,17 +86,25 @@ fn neighbor_affinity_excludes_self() {
     }
 }
 
+/// Intended: `n_neighbors` excludes the point itself. scikit-learn 1.9.1
+/// `SpectralEmbedding`
+/// (<https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/manifold/_spectral_embedding.py>)
+/// counts it: its value is raso's plus one (see `neighbor_affinity_excludes_self`).
 #[test]
-#[ignore = "divergence: scikit-learn's n_neighbors counts the point itself; raso's excludes it"]
-fn neighbor_affinity_matches_sklearn_with_the_same_k() {
+fn sklearn_affinity_at_the_same_k_has_one_neighbor_fewer() {
     for input in DATA {
-        graph(input, "affinity_same_k");
+        let input = load(input);
+        let k = count(&input, "n_neighbors");
+        let built = KnnGraph::from_data(matrix(&input["data"]).view(), k).expect("graph");
+        assert_ne!(built.affinity(), &matrix(&input["affinity_same_k"]));
+        let fewer = KnnGraph::from_data(matrix(&input["data"]).view(), k - 1).expect("graph");
+        assert_eq!(fewer.affinity(), &matrix(&input["affinity_same_k"]));
     }
 }
 
 /// scikit-learn's own `rbf_kernel` output is symmetric only to rounding.
 #[test]
-#[ignore = "divergence: raso rejects an affinity asymmetric by 6e-17; scikit-learn accepts it"]
+#[ignore = "being fixed: an affinity asymmetric by 6e-17 is rejected; scikit-learn accepts it"]
 fn affinity_symmetric_to_rounding_is_accepted() {
     let input = load(include_str!("fixtures/spectral/weighted_rbf.json"));
     let raw = matrix(&input["affinity_as_computed"]);

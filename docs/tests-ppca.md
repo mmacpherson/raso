@@ -21,4 +21,9 @@ One case ported from MultivariateStats.jl 0.10.5 (MIT); see `THIRD_PARTY_NOTICES
 
 raso matches the maximum-likelihood solution (divisor n). scikit-learn and MultivariateStats use n - 1 and match after multiplying by (n - 1)/n.
 
-Ignored divergences: the n - 1 divisor; the covariance on the `tall` input, where EM stalls 1.1e-6 to 1.9e-6 from the closed form even as `tol` approaches zero; and `inverse_transform`, which keeps posterior shrinkage where MultivariateStats removes it. With the default `tol=1e-6`, covariance on these fixtures is 0.4% to 4.4% from the maximum-likelihood solution (measured once, not asserted).
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Mean, noise variance, log likelihood vs closed-form maximum likelihood | matches reference |  |
+| Divisor | intended difference | raso uses n; multiply scikit-learn and MultivariateStats by (n - 1)/n |
+| Covariance on the `tall` input; accuracy at default `tol` | open (being fixed) | EM stalls 1.1e-6 to 1.9e-6 away; defaults were 0.4% to 4.4% away when measured before the fix |
+| `inverse_transform` keeps posterior shrinkage | open (undecided) | MultivariateStats removes it |

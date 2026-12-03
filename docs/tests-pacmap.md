@@ -27,4 +27,11 @@ Cases ported from pacmap 0.9.1 (Apache-2.0), rewritten in Rust; see `THIRD_PARTY
 
 Quality margin rule, fixed before raso values were computed: the mean of 10 raso seeds must lie within one observed range (max minus min over 20 reference seeds) of the reference mean.
 
-Ignored divergences: with few samples the reference rebalances all three pair counts, raso only clamps further pairs; raso's default seed is fixed, the reference is nondeterministic by default. Not covered: inputs above 100 dimensions (the reference applies truncated SVD first, raso does not), PCA initialisation, non-Euclidean distances, transform, persistence.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Weight schedule, pair loss and gradient, neighbour pairs, quality (up to 12 dimensions) | matches reference |  |
+| Pair counts with few samples | open | Reference rebalances all three |
+| Default seed | open (undecided) | raso's is fixed; the reference is nondeterministic |
+| Input above 100 dimensions; PCA initialisation | open | Reference applies truncated SVD and starts from PCA |
+
+Not covered: non-Euclidean distances, transform, persistence.

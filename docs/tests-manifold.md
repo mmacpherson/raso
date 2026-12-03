@@ -23,10 +23,20 @@ Cross-review then exposed two fitted-state issues. New regressions failed before
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/isomap/` come from scikit-learn (`dense`, Floyd–Warshall) and ManifoldLearning.jl 0.9.0: swiss roll, S-curve, Gaussian and complete-graph inputs. Geodesic matrices and eigenvalues are compared at 1e-9 relative, training and held-out scores up to sign at 1e-9 (ManifoldLearning: eigenvalues and training scores only). No divergence or disagreement on connected graphs.
 
-Ignored divergences: raso rejects disconnected neighbour graphs, which scikit-learn joins with a warning (two ported cases). Not ported: radius neighbours, precomputed and sparse input, other metrics, `reconstruction_error`.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Geodesics, eigenvalues, embeddings, held-out transform | matches reference | `n_neighbors` means the same as scikit-learn's `Isomap` (self excluded in both): no offset |
+| Disconnected neighbour graph | intended difference | raso errors; scikit-learn warns and joins components. Use more neighbours |
+
+Not ported: radius neighbours, precomputed and sparse input, other metrics, `reconstruction_error`.
 
 ## Spectral embedding reference suite (`tests/spectral_reference.rs`)
 
 Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures/spectral/` embed one shared affinity matrix with scikit-learn `spectral_embedding`, SciPy `eigh` (eigenvalues) and ManifoldLearning.jl's symmetric normalised Laplacian, its eigenvectors divided by the square root of the degrees. Eigenvalues use 1e-9 absolute (they lie in [0, 2]), embeddings up to sign 1e-9.
 
-Conventions: raso's nearest-neighbour affinity excludes the point itself; it equals scikit-learn's with `n_neighbors + 1` exactly and differs at the same `k` (ignored). raso also rejects an affinity that is asymmetric only at rounding level, as scikit-learn's own `rbf_kernel` output is (ignored); the golden weighted fixture is symmetrised.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Eigenvalues and embeddings on a shared affinity | matches reference |  |
+| `n_neighbors` in `SpectralEmbedding` | intended difference | Self excluded; scikit-learn's value is raso's plus one |
+| Disconnected affinity graph | intended difference | raso errors |
+| Affinity asymmetric only at round-off | open (being fixed) | The golden weighted fixture is symmetrised |

@@ -13,6 +13,13 @@ Reference problems: openTSNE at perplexity 2 is up to 14% of the largest probabi
 
 Embedding quality (`tests/fixtures/quality/`): trustworthiness, 10-nearest-neighbour preservation and final KL divergence against scikit-learn `method="exact"` with raso's default optimiser settings and a random start. Margin rule, fixed before raso values were computed: the mean of 10 raso seeds within one observed range (max minus min over 20 reference seeds) of the reference mean.
 
-Ignored divergence: KL divergence is not monotone over 250, 300 and 350 iterations, because raso's early exaggeration lasts `min(n_iter / 4, 250)` iterations where scikit-learn and openTSNE use 250.
+| Behaviour | Status | Conversion or note |
+|---|---|---|
+| Joint probabilities, within 2e-5 of max P of the converged solution | matches reference |  |
+| Embedding quality and KL divergence | matches reference |  |
+| openTSNE at perplexity 2; scikit-learn on duplicates at unattainable perplexity | intended difference (reference fault) | raso follows the converged solution |
+| Zero vector under cosine distance | intended difference | Shared convention |
+| Elementwise 1e-4 relative on small entries | open (undecided) | Consequence of the 1e-5 entropy stop |
+| Early-exaggeration length | open | raso uses min(n_iter/4, 250); references use 250 |
 
 Not ported: Barnes-Hut and FFT gradients, internal gradient and bandwidth-search cases, precomputed and sparse input, initial embeddings, verbosity, transform.
