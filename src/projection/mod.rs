@@ -37,10 +37,10 @@ pub use manifold::{KnnGraph, SpectralEmbedding};
 pub use manifold::Isomap;
 
 #[cfg(feature = "pacmap")]
-pub use pacmap::Pacmap;
+pub use pacmap::{Pacmap, PacmapInit};
 
 #[cfg(feature = "tsne")]
 pub use tsne::Tsne;
 
 #[cfg(feature = "umap")]
-pub use umap::Umap;
+pub use umap::{Umap, UmapInit};

@@ -171,7 +171,7 @@ fn joint_probabilities_symmetric_normalized_and_zero_diagonal() {
 #[test]
 fn blobs_separated_and_kl_divergence_finite_non_negative() {
     let (data, labels) = make_blobs(25, &[[0.0, 0.0], [12.0, 12.0], [24.0, 0.0]], 0.5, 42);
-    let mut model = Tsne::new().perplexity(15.0).n_iter(300).random_state(42);
+    let mut model = Tsne::new().perplexity(15.0).n_iter(1000).random_state(42);
     let emb = model.fit_transform(data.view()).unwrap();
 
     assert_eq!(emb.shape(), &[75, 2]);
@@ -317,4 +317,67 @@ fn diverging_optimizer_returns_numerical_overflow_without_storing_state() {
     assert!(matches!(res, Err(TsneError::NumericalOverflow)));
     assert!(model.embedding().is_none());
     assert!(model.kl_divergence().is_none());
+}
+
+// ── Initial embedding ────────────────────────────────────────────────
+
+#[test]
+fn initial_embedding_replaces_random_start_and_ignores_seed() {
+    let (data, _) = make_blobs(10, &[[0.0, 0.0], [8.0, 8.0]], 0.5, 7);
+    let init = Array2::from_shape_fn((20, 2), |(i, k)| ((i * 3 + k) % 7) as f64 * 1e-2);
+    let fit = |seed: u64, n_iter: usize| {
+        Tsne::new()
+            .perplexity(5.0)
+            .n_iter(n_iter)
+            .random_state(seed)
+            .initial_embedding(init.clone())
+            .fit_transform(data.view())
+            .unwrap()
+    };
+    assert_eq!(
+        fit(1, 60),
+        fit(99, 60),
+        "seed must not affect a fixed start"
+    );
+    let random = Tsne::new()
+        .perplexity(5.0)
+        .n_iter(60)
+        .random_state(1)
+        .fit_transform(data.view())
+        .unwrap();
+    assert_ne!(fit(1, 60), random);
+    // Zero iterations returns the start unchanged.
+    if let Ok(y) = Tsne::new()
+        .perplexity(5.0)
+        .n_iter(0)
+        .initial_embedding(init.clone())
+        .fit_transform(data.view())
+    {
+        assert_eq!(y, init);
+    }
+}
+
+#[test]
+fn initial_embedding_is_validated_at_fit() {
+    let data = Array2::from_shape_fn((12, 3), |(i, j)| (i * 3 + j) as f64);
+    let wrong = Tsne::new()
+        .perplexity(3.0)
+        .initial_embedding(Array2::zeros((12, 3)))
+        .fit_transform(data.view());
+    assert!(matches!(
+        wrong,
+        Err(TsneError::InvalidInitialEmbedding {
+            expected: [12, 2],
+            got: [12, 3]
+        })
+    ));
+    let mut nan = Array2::zeros((12, 2));
+    nan[[4, 1]] = f64::NAN;
+    assert!(matches!(
+        Tsne::new()
+            .perplexity(3.0)
+            .initial_embedding(nan)
+            .fit_transform(data.view()),
+        Err(TsneError::NonFiniteInitialEmbedding)
+    ));
 }

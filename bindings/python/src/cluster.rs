@@ -1,8 +1,12 @@
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayDyn, PyReadonlyArray2};
+use numpy::ndarray::{Ix1, Ix2, Ix3};
+use numpy::{
+    IntoPyArray, PyArray1, PyArray2, PyArrayDyn, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArrayDyn,
+};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::cluster::{
     Agglomerative, CovarianceType, Covariances, Dbscan, DistanceMetric, GaussianMixture, KMeans,
-    Linkage,
+    Linkage, Precisions,
 };
 fn err(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -34,6 +38,25 @@ fn covariance(s: &str) -> PyResult<CovarianceType> {
     }
 }
 
+fn precisions(kind: CovarianceType, p: PyReadonlyArrayDyn<'_, f64>) -> PyResult<Precisions> {
+    let a = p.as_array().to_owned();
+    let shape = || err("precisions_init has the wrong number of dimensions for covariance_type");
+    Ok(match kind {
+        CovarianceType::Full => {
+            Precisions::Full(a.into_dimensionality::<Ix3>().map_err(|_| shape())?)
+        }
+        CovarianceType::Tied => {
+            Precisions::Tied(a.into_dimensionality::<Ix2>().map_err(|_| shape())?)
+        }
+        CovarianceType::Diag => {
+            Precisions::Diag(a.into_dimensionality::<Ix2>().map_err(|_| shape())?)
+        }
+        CovarianceType::Spherical => {
+            Precisions::Spherical(a.into_dimensionality::<Ix1>().map_err(|_| shape())?)
+        }
+    })
+}
+
 #[pyclass(name = "_KMeansModel")]
 struct PyKMeans {
     inner: KMeans,
@@ -41,6 +64,7 @@ struct PyKMeans {
 #[pymethods]
 impl PyKMeans {
     #[new]
+    #[pyo3(signature=(n_clusters, n_init, max_iter, tol, random_state, init_centers=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         n_clusters: usize,
@@ -48,15 +72,18 @@ impl PyKMeans {
         max_iter: usize,
         tol: f64,
         random_state: Option<u64>,
+        init_centers: Option<PyReadonlyArray2<'_, f64>>,
     ) -> PyResult<Self> {
-        Ok(Self {
-            inner: KMeans::new()
-                .n_clusters(n_clusters)
-                .n_init(n_init)
-                .max_iter(max_iter)
-                .tol(tol)
-                .random_state(random_state.unwrap_or(42)),
-        })
+        let mut inner = KMeans::new()
+            .n_clusters(n_clusters)
+            .n_init(n_init)
+            .max_iter(max_iter)
+            .tol(tol)
+            .random_state(random_state.unwrap_or(42));
+        if let Some(c) = init_centers {
+            inner = inner.init_centers(c.as_array().to_owned());
+        }
+        Ok(Self { inner })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
@@ -173,6 +200,10 @@ struct PyGaussianMixture {
 #[pymethods]
 impl PyGaussianMixture {
     #[new]
+    #[pyo3(signature=(
+        n_components, covariance_type, reg_covar, max_iter, tol, n_init, random_state,
+        weights_init=None, means_init=None, precisions_init=None
+    ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         n_components: usize,
@@ -182,17 +213,29 @@ impl PyGaussianMixture {
         tol: f64,
         n_init: usize,
         random_state: Option<u64>,
+        weights_init: Option<PyReadonlyArray1<'_, f64>>,
+        means_init: Option<PyReadonlyArray2<'_, f64>>,
+        precisions_init: Option<PyReadonlyArrayDyn<'_, f64>>,
     ) -> PyResult<Self> {
-        Ok(Self {
-            inner: GaussianMixture::new()
-                .n_components(n_components)
-                .covariance_type(covariance(covariance_type)?)
-                .reg_covar(reg_covar)
-                .max_iter(max_iter)
-                .tol(tol)
-                .n_init(n_init)
-                .random_state(random_state.unwrap_or(42)),
-        })
+        let kind = covariance(covariance_type)?;
+        let mut inner = GaussianMixture::new()
+            .n_components(n_components)
+            .covariance_type(kind)
+            .reg_covar(reg_covar)
+            .max_iter(max_iter)
+            .tol(tol)
+            .n_init(n_init)
+            .random_state(random_state.unwrap_or(42));
+        if let Some(w) = weights_init {
+            inner = inner.weights_init(w.as_array().to_owned());
+        }
+        if let Some(m) = means_init {
+            inner = inner.means_init(m.as_array().to_owned());
+        }
+        if let Some(p) = precisions_init {
+            inner = inner.precisions_init(precisions(kind, p)?);
+        }
+        Ok(Self { inner })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();

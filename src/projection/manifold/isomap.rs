@@ -49,6 +49,9 @@ impl Isomap {
             scale: 1.0,
         }
     }
+    /// Number of nearest neighbours of each point, excluding the point
+    /// itself. This has the same meaning as scikit-learn's `Isomap`
+    /// `n_neighbors`: the same value gives the same neighbourhood graph.
     pub fn n_neighbors(mut self, k: usize) -> Self {
         self.n_neighbors = k;
         self
@@ -76,7 +79,7 @@ impl Isomap {
         data: ArrayView2<'_, f64>,
     ) -> Result<Array2<f64>, ManifoldError> {
         if self.n_components == 0 || self.n_components > data.nrows() {
-            return Err(ManifoldError::InvalidComponents);
+            return Err(ManifoldError::InvalidComponents(self.n_components));
         }
         let graph = KnnGraph::from_data(data, self.n_neighbors)?;
         let distances = graph.shortest_paths()?;
@@ -98,7 +101,7 @@ impl Isomap {
             .chain(eigenvalues.iter())
             .any(|v| !v.is_finite())
         {
-            return Err(ManifoldError::NumericalRange);
+            return Err(ManifoldError::NumericalOverflow);
         }
         let means =
             Array1::from_iter(distances.rows().into_iter().map(|row| {
@@ -120,7 +123,10 @@ impl Isomap {
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ManifoldError> {
         let train = self.training.as_ref().ok_or(ManifoldError::NotFitted)?;
         if data.ncols() != train.ncols() {
-            return Err(ManifoldError::FeatureMismatch);
+            return Err(ManifoldError::FeatureMismatch {
+                expected: train.ncols(),
+                got: data.ncols(),
+            });
         }
         if data.iter().any(|v| !v.is_finite()) {
             return Err(ManifoldError::NonFiniteInput);
@@ -149,7 +155,7 @@ impl Isomap {
                 squared[j] = (d / self.scale).powi(2);
             }
             if squared.iter().any(|v| !v.is_finite()) {
-                return Err(ManifoldError::NumericalRange);
+                return Err(ManifoldError::NumericalOverflow);
             }
             let mean = squared.iter().sum::<f64>() / n as f64;
             for k in 0..fitted_components {
@@ -165,7 +171,7 @@ impl Isomap {
             }
         }
         if result.iter().any(|v| !v.is_finite()) {
-            return Err(ManifoldError::NumericalRange);
+            return Err(ManifoldError::NumericalOverflow);
         }
         Ok(result)
     }

@@ -171,3 +171,69 @@ def test_set_params_does_not_mutate_previous_fit(factory, param):
 def test_sklearn_clusterer_tags(model):
     base = pytest.importorskip("sklearn.base")
     assert base.is_clusterer(model)
+
+
+INIT_X = np.array([[0., 0.], [1., .5], [.5, 1.2], [5., 5.], [6., 5.5], [5.5, 6.5],
+                   [0., 6.], [1., 7.], [-.5, 6.5], [3., 3.]])
+INIT_C = np.array([[0., 0.], [1., 1.], [6., 6.]])
+
+
+@pytest.mark.parametrize("max_iter", [1, 2, 300])
+def test_kmeans_init_array_differential(max_iter):
+    ref_mod = pytest.importorskip("sklearn.cluster")
+    ref = ref_mod.KMeans(3, init=INIT_C, n_init=1, max_iter=max_iter).fit(INIT_X)
+    model = KMeans(3, init=INIT_C, n_init=1, max_iter=max_iter).fit(INIT_X)
+    np.testing.assert_allclose(model.cluster_centers_, ref.cluster_centers_, atol=1e-12)
+    np.testing.assert_array_equal(model.labels_, ref.labels_)
+    assert model.inertia_ == pytest.approx(ref.inertia_, rel=1e-12)
+    assert model.n_iter_ == ref.n_iter_
+
+
+def test_kmeans_init_array_runs_once_and_warns():
+    one = KMeans(3, init=INIT_C, n_init=1).fit(INIT_X)
+    with pytest.warns(RuntimeWarning, match="n_init=10"):
+        many = KMeans(3, init=INIT_C.tolist(), random_state=7).fit(INIT_X)
+    np.testing.assert_array_equal(one.cluster_centers_, many.cluster_centers_)
+
+
+@pytest.mark.parametrize("init", ["random", INIT_C[:2], INIT_C[:, :1], INIT_C[0], [[0., np.nan]] * 3, INIT_C + 1j])
+def test_kmeans_invalid_init(init):
+    with pytest.raises(ValueError):
+        KMeans(3, init=init, n_init=1).fit(INIT_X)
+
+
+GMM_Y = np.array([[-3., .2], [-2., 1.], [-2.5, -.5], [-1.5, .4], [-2.2, .1], [2., -1.],
+                  [3., .3], [2.5, 1.1], [1.8, 0.], [2.6, -.4], [.1, .2], [.3, -.2]])
+GMM_PRECISIONS = {
+    "full": np.array([[[1., .2], [.2, .5]], [[.8, -.1], [-.1, 1.5]]]),
+    "tied": np.array([[1., .2], [.2, .5]]),
+    "diag": np.array([[1., .5], [.8, 1.5]]),
+    "spherical": np.array([1., .8]),
+}
+
+
+@pytest.mark.parametrize("covariance_type", ["full", "diag", "spherical", "tied"])
+def test_gmm_fixed_init_differential(covariance_type):
+    ref_mod = pytest.importorskip("sklearn.mixture")
+    kw = dict(covariance_type=covariance_type, weights_init=[.4, .6], means_init=[[-1., 0.], [1., .5]],
+              precisions_init=GMM_PRECISIONS[covariance_type], max_iter=5, tol=0.)
+    with pytest.warns(Warning):  # sklearn's ConvergenceWarning for tol=0
+        ref = ref_mod.GaussianMixture(2, **kw).fit(GMM_Y)
+    model = GaussianMixture(2, n_init=3, **kw).fit(GMM_Y)
+    np.testing.assert_allclose(model.weights_, ref.weights_, atol=1e-10)
+    np.testing.assert_allclose(model.means_, ref.means_, atol=1e-10)
+    np.testing.assert_allclose(model.covariances_, ref.covariances_, atol=1e-10)
+    np.testing.assert_allclose(model.predict_proba(GMM_Y), ref.predict_proba(GMM_Y), atol=1e-9)
+    assert model.lower_bound_ == pytest.approx(ref.score(GMM_Y), abs=1e-10)
+
+
+@pytest.mark.parametrize("kw", [
+    dict(weights_init=[.5, .6]), dict(weights_init=[[.5, .5]]), dict(weights_init=[-.5, 1.5]),
+    dict(means_init=[[0., 0.]]), dict(means_init=[0., 0.]),
+    dict(precisions_init=np.eye(2)),  # full needs a 3-d array
+    dict(precisions_init=[[[1., 2.], [2., 1.]], [[1., 0.], [0., 1.]]]),
+    dict(covariance_type="spherical", precisions_init=[1., 0.]),
+])
+def test_gmm_invalid_init(kw):
+    with pytest.raises(ValueError):
+        GaussianMixture(2, **kw).fit(GMM_Y)

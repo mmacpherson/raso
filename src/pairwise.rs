@@ -43,29 +43,41 @@ pub(crate) fn euclidean_hypot(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) ->
 /// Dense symmetric `n x n` matrix with a zero diagonal and `distance(i, j)`
 /// evaluated once per unordered pair (`i < j`), then mirrored.
 ///
+/// The result is allocated once and filled in place: each row's upper triangle
+/// is written directly (rows in parallel under `parallel`), then a serial pass
+/// mirrors it into the lower triangle. Peak memory is the `n x n` result alone.
+///
 /// Callers must pass a distance that is bitwise symmetric in its arguments;
-/// every metric in this crate is. Rows run in parallel under `parallel`.
+/// every metric in this crate is.
 #[cfg(any(feature = "pacmap", feature = "tsne", feature = "hdbscan"))]
 pub(crate) fn symmetric_matrix<F>(n: usize, distance: F) -> Array2<f64>
 where
     F: Fn(usize, usize) -> f64 + Sync,
 {
-    let upper_row = |i: usize| ((i + 1)..n).map(|j| distance(i, j)).collect::<Vec<f64>>();
+    let mut matrix = Array2::<f64>::zeros((n, n));
+    if n == 0 {
+        return matrix;
+    }
+    let fill_upper = |(i, row): (usize, &mut [f64])| {
+        for (j, slot) in row.iter_mut().enumerate().skip(i + 1) {
+            *slot = distance(i, j);
+        }
+    };
+    let cells = matrix
+        .as_slice_mut()
+        .expect("freshly allocated matrix is contiguous");
 
     #[cfg(feature = "parallel")]
-    let rows: Vec<Vec<f64>> = {
+    {
         use rayon::prelude::*;
-        (0..n).into_par_iter().map(upper_row).collect()
-    };
+        cells.par_chunks_mut(n).enumerate().for_each(fill_upper);
+    }
     #[cfg(not(feature = "parallel"))]
-    let rows: Vec<Vec<f64>> = (0..n).map(upper_row).collect();
+    cells.chunks_mut(n).enumerate().for_each(fill_upper);
 
-    let mut matrix = Array2::zeros((n, n));
-    for (i, row) in rows.into_iter().enumerate() {
-        for (offset, d) in row.into_iter().enumerate() {
-            let j = i + 1 + offset;
-            matrix[[i, j]] = d;
-            matrix[[j, i]] = d;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            matrix[[j, i]] = matrix[[i, j]];
         }
     }
     matrix
@@ -103,6 +115,38 @@ mod tests {
                 assert_eq!(m[[j, i]], m[[i, j]]);
             }
         }
+    }
+
+    #[cfg(feature = "hdbscan")]
+    #[test]
+    fn symmetric_matrix_equals_direct_double_loop() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        let data = ndarray::Array2::from_shape_fn((37, 5), |(i, j)| {
+            ((i * 7 + j * 13) % 11) as f64 * 0.37 - (i as f64).sqrt()
+        });
+        let calls = AtomicUsize::new(0);
+        let m = symmetric_matrix(data.nrows(), |i, j| {
+            calls.fetch_add(1, AtomicOrdering::Relaxed);
+            euclidean_hypot(data.row(i), data.row(j))
+        });
+        let n = data.nrows();
+        assert_eq!(calls.into_inner(), n * (n - 1) / 2);
+        let mut direct = Array2::<f64>::zeros((n, n));
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let d = euclidean_hypot(data.row(i), data.row(j));
+                direct[[i, j]] = d;
+                direct[[j, i]] = d;
+            }
+        }
+        for (a, b) in m.iter().zip(direct.iter()) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(symmetric_matrix(0, |_, _| 1.0).dim(), (0, 0));
+        assert_eq!(
+            symmetric_matrix(1, |_, _| 1.0),
+            Array2::<f64>::zeros((1, 1))
+        );
     }
 
     #[cfg(feature = "pacmap")]

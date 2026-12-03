@@ -11,7 +11,12 @@
 //! features (or omit `parallel`) for single-threaded or `wasm32-unknown-unknown`
 //! builds.
 
-#[cfg(any(feature = "pca", feature = "mds", feature = "spectral"))]
+#[cfg(any(
+    feature = "pca",
+    feature = "mds",
+    feature = "spectral",
+    feature = "umap"
+))]
 mod linalg;
 
 #[cfg(any(

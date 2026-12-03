@@ -1,13 +1,14 @@
 //! Pure-Rust centered PCA, probabilistic PCA, uncentered SVD and kernel PCA.
 //!
 //! Exact PCA uses a scale-normalized covariance Jacobi solver; probabilistic PCA
-//! fits a low-rank latent Gaussian model with expectation maximization.
+//! fits a low-rank latent Gaussian model in closed form or by expectation
+//! maximization.
 #[allow(clippy::module_inception)]
 mod pca;
 pub use pca::{Pca, PcaError};
 
 mod ppca;
-pub use ppca::{Ppca, PpcaError};
+pub use ppca::{Ppca, PpcaError, PpcaSolver, PpcaStop};
 
 #[cfg(feature = "svd")]
 mod truncated_svd;

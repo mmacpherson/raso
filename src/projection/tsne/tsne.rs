@@ -10,14 +10,25 @@ use super::error::TsneError;
 ///
 /// Uses Gaussian perplexity-matched affinities, early exaggeration, momentum
 /// switching, and adaptive per-coordinate gains.
+///
+/// # Differences from scikit-learn
+///
+/// Momentum (velocity) and the adaptive gains carry over from the
+/// early-exaggeration phase into the main phase, as in van der Maaten's
+/// reference implementations (`tsne.py`, `tsne_p.m`, `bhtsne`) and in
+/// openTSNE 1.0.4. scikit-learn 1.9.1 resets both when exaggeration ends,
+/// so raso's trajectory just after that phase differs from scikit-learn's;
+/// final results agree with it within seed-to-seed variation.
 pub struct Tsne {
     n_components: usize,
     perplexity: f64,
     learning_rate: f64,
     n_iter: usize,
     early_exaggeration: f64,
+    early_exaggeration_iter: usize,
     metric: DistanceMetric,
     random_state: Option<u64>,
+    initial_embedding: Option<Array2<f64>>,
     embedding: Option<Array2<f64>>,
     kl_divergence: Option<f64>,
 }
@@ -36,8 +47,10 @@ impl Tsne {
             learning_rate: 200.0,
             n_iter: 1000,
             early_exaggeration: 12.0,
+            early_exaggeration_iter: 250,
             metric: DistanceMetric::default(),
             random_state: None,
+            initial_embedding: None,
             embedding: None,
             kl_divergence: None,
         }
@@ -68,8 +81,37 @@ impl Tsne {
         self
     }
 
+    /// Length of the early-exaggeration phase in iterations (default 250, as
+    /// in scikit-learn and openTSNE). During this phase affinities are
+    /// multiplied by [`early_exaggeration`](Self::early_exaggeration) and the
+    /// momentum is 0.5; afterwards exaggeration is 1 and momentum 0.8.
+    ///
+    /// If `n_iter` is at or below this length, every iteration is in the
+    /// exaggeration phase and the result is the exaggerated layout.
+    /// scikit-learn 1.9.1 behaves the same at `max_iter == 250` but rejects
+    /// `max_iter < 250`; raso accepts any `n_iter`. Set 0 to disable early
+    /// exaggeration. Before 0.4 the phase lasted `min(n_iter / 4, 250)`
+    /// iterations; pass `n_iter / 4` to reproduce that schedule.
+    pub fn early_exaggeration_iter(mut self, n: usize) -> Self {
+        self.early_exaggeration_iter = n;
+        self
+    }
+
+    /// Distance metric (default Euclidean). Under cosine distance a zero
+    /// vector is at distance 1 from any nonzero vector and 0 from another
+    /// zero vector; see [`DistanceMetric`].
     pub fn metric(mut self, m: DistanceMetric) -> Self {
         self.metric = m;
+        self
+    }
+
+    /// Start the optimisation from `init` (shape `n_samples x n_components`)
+    /// instead of the default random Gaussian start (standard deviation
+    /// 1e-4). The array is used as given, without rescaling, as scikit-learn
+    /// does for an array `init`; with it set, `random_state` has no effect.
+    /// Shape and finiteness are checked by `fit_transform`.
+    pub fn initial_embedding(mut self, init: Array2<f64>) -> Self {
+        self.initial_embedding = Some(init);
         self
     }
 
@@ -115,6 +157,16 @@ impl Tsne {
         if !data.iter().all(|v| v.is_finite()) {
             return Err(TsneError::NonFiniteInput);
         }
+        if let Some(init) = &self.initial_embedding {
+            let expected = [n_samples, self.n_components];
+            let got = [init.nrows(), init.ncols()];
+            if got != expected {
+                return Err(TsneError::InvalidInitialEmbedding { expected, got });
+            }
+            if !init.iter().all(|v| v.is_finite()) {
+                return Err(TsneError::NonFiniteInitialEmbedding);
+            }
+        }
         Ok(())
     }
 
@@ -126,25 +178,39 @@ impl Tsne {
         let d = self.n_components;
         let p = joint_probabilities(data, self.perplexity, self.metric);
 
-        let mut rng = ChaCha8Rng::seed_from_u64(self.random_state.unwrap_or(0));
-        let mut y = Array2::zeros((n, d));
-        for i in 0..n {
-            for k in 0..d {
-                let u1: f64 = rng.random::<f64>().max(1e-12);
-                let u2: f64 = rng.random::<f64>();
-                let g = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
-                y[[i, k]] = g * 1e-4;
+        let mut y = match &self.initial_embedding {
+            Some(init) => init.clone(),
+            None => {
+                let mut rng = ChaCha8Rng::seed_from_u64(self.random_state.unwrap_or(0));
+                let mut y = Array2::zeros((n, d));
+                for i in 0..n {
+                    for k in 0..d {
+                        let u1: f64 = rng.random::<f64>().max(1e-12);
+                        let u2: f64 = rng.random::<f64>();
+                        let g = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                        y[[i, k]] = g * 1e-4;
+                    }
+                }
+                y
             }
-        }
+        };
 
         let mut velocity = Array2::<f64>::zeros((n, d));
         let mut gains = Array2::from_elem((n, d), 1.0_f64);
         let mut grad = Array2::zeros((n, d));
         let mut q_num = Array2::zeros((n, n));
 
-        let exag_stop = (self.n_iter / 4).min(250);
+        let exag_stop = self.early_exaggeration_iter.min(self.n_iter);
         let min_gain = 0.01_f64;
 
+        // Velocity and gains deliberately carry across the end of early
+        // exaggeration (exag_stop), as in van der Maaten's tsne.py, tsne_p.m
+        // and bhtsne and in openTSNE 1.0.4 (one optimizer object kept across
+        // its two optimize calls). scikit-learn 1.9.1 resets both there, as a
+        // side effect of calling _gradient_descent once per phase. Measured on
+        // three small datasets (blobs, s_curve, nested; n_iter 1000): no
+        // significant difference at 10 seeds; at 50 seeds the reset gave
+        // slightly lower final KL on two of the three. Kept as is by decision.
         for iter in 0..self.n_iter {
             let exag = if iter < exag_stop {
                 self.early_exaggeration
@@ -186,7 +252,12 @@ impl Tsne {
                 }
             }
 
-            // Adaptive gains + momentum update
+            // Adaptive gains + momentum update. The gain rule is tsne.py's
+            // (grow by 0.2 when gradient and velocity signs differ, else shrink
+            // by 0.8, floor 0.01). Implementations differ only when the
+            // previous update is exactly zero: scikit-learn always shrinks,
+            // bhtsne/tsne_p.m/openTSNE grow for any nonzero gradient, and
+            // tsne.py (and raso) grow if the gradient is positive.
             for i in 0..n {
                 for k in 0..d {
                     let g = grad[[i, k]];

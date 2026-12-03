@@ -14,8 +14,8 @@ pub enum PcaError {
     NonFiniteInput,
     #[error("model has not been fitted")]
     NotFitted,
-    #[error("input has {got} columns, expected {expected}")]
-    DimensionMismatch { expected: usize, got: usize },
+    #[error("input has {got} features, expected {expected}")]
+    FeatureMismatch { expected: usize, got: usize },
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
     #[error("symmetric eigensolver did not converge")]
@@ -212,7 +212,7 @@ fn check_finite(data: ArrayView2<'_, f64>) -> Result<(), PcaError> {
 
 fn check_columns(data: ArrayView2<'_, f64>, expected: usize) -> Result<(), PcaError> {
     if data.ncols() != expected {
-        Err(PcaError::DimensionMismatch {
+        Err(PcaError::FeatureMismatch {
             expected,
             got: data.ncols(),
         })

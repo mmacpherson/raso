@@ -5,7 +5,8 @@ use rand_chacha::ChaCha8Rng;
 use super::distance::DistanceMetric;
 use super::error::UmapError;
 use super::graph::{FuzzyGraph, find_sigma_from_dists, fuzzy_simplicial_set};
-use super::layout::{find_ab_params, optimize_layout};
+use super::init::{UmapInit, initial_embedding};
+use super::layout::{find_ab_params, optimize_layout_from};
 use super::nn::knn_search;
 
 struct FittedState {
@@ -16,6 +17,11 @@ struct FittedState {
     n_features: usize,
     a: f64,
     b: f64,
+}
+
+/// umap-learn's default epoch count (umap_.py:1839-1843).
+fn legacy_default_epochs(n_samples: usize) -> usize {
+    if n_samples <= 10_000 { 500 } else { 200 }
 }
 
 /// UMAP dimensionality reduction.
@@ -31,6 +37,7 @@ pub struct Umap {
     learning_rate: f64,
     negative_sample_rate: usize,
     random_state: Option<u64>,
+    init: UmapInit,
     state: Option<FittedState>,
 }
 
@@ -52,6 +59,7 @@ impl Umap {
             learning_rate: 1.0,
             negative_sample_rate: 5,
             random_state: None,
+            init: UmapInit::Spectral,
             state: None,
         }
     }
@@ -66,6 +74,8 @@ impl Umap {
         self
     }
 
+    /// Minimum distance between embedded points (default 0.1). Must be finite,
+    /// non-negative and at most `spread`, as umap-learn requires.
     pub fn min_dist(mut self, d: f64) -> Self {
         self.min_dist = d;
         self
@@ -76,6 +86,9 @@ impl Umap {
         self
     }
 
+    /// Distance metric (default Euclidean). Under cosine distance a zero
+    /// vector is at distance 1 from any nonzero vector and 0 from another
+    /// zero vector; see [`DistanceMetric`].
     pub fn metric(mut self, m: DistanceMetric) -> Self {
         self.metric = m;
         self
@@ -86,6 +99,8 @@ impl Umap {
         self
     }
 
+    /// Initial SGD learning rate (default 1.0). Must be finite and
+    /// non-negative; 0 is accepted, as in umap-learn.
     pub fn learning_rate(mut self, lr: f64) -> Self {
         self.learning_rate = lr;
         self
@@ -98,6 +113,12 @@ impl Umap {
 
     pub fn random_state(mut self, seed: u64) -> Self {
         self.random_state = Some(seed);
+        self
+    }
+
+    /// Initialisation of the embedding (default [`UmapInit::Spectral`]).
+    pub fn init(mut self, init: UmapInit) -> Self {
+        self.init = init;
         self
     }
 
@@ -118,6 +139,18 @@ impl Umap {
         if !self.spread.is_finite() || self.spread <= 0.0 {
             return Err(UmapError::InvalidSpread(self.spread));
         }
+        // umap-learn 0.6.0 umap_.py:2892-2893: min_dist must not exceed spread.
+        if self.min_dist > self.spread {
+            return Err(UmapError::MinDistAboveSpread {
+                min_dist: self.min_dist,
+                spread: self.spread,
+            });
+        }
+        // umap_.py:2919-2920 rejects learning_rate < 0 and allows 0; raso also
+        // rejects NaN and infinity.
+        if !self.learning_rate.is_finite() || self.learning_rate < 0.0 {
+            return Err(UmapError::InvalidLearningRate(self.learning_rate));
+        }
         if !data.iter().all(|v| v.is_finite()) {
             return Err(UmapError::NonFiniteInput);
         }
@@ -134,8 +167,7 @@ impl Umap {
     }
 
     fn default_epochs(&self, n_samples: usize) -> usize {
-        self.n_epochs
-            .unwrap_or(if n_samples <= 10_000 { 500 } else { 200 })
+        self.n_epochs.unwrap_or(legacy_default_epochs(n_samples))
     }
 
     /// Fit the model to data and return the embedding.
@@ -156,15 +188,29 @@ impl Umap {
         let (a, b) = find_ab_params(self.spread, self.min_dist);
         let n_epochs = self.default_epochs(n_samples);
 
-        let embedding = optimize_layout(
+        // One stream for the initialisation and the optimiser's negative
+        // sampling; with `UmapInit::Random` the draws match the earlier
+        // random-only initialisation.
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let init = initial_embedding(
+            self.init,
+            data,
+            self.metric,
             &graph,
             self.n_components,
+            n_epochs,
+            legacy_default_epochs(n_samples),
+            &mut rng,
+        );
+        let embedding = optimize_layout_from(
+            init,
+            &graph,
             n_epochs,
             a,
             b,
             self.learning_rate,
             self.negative_sample_rate,
-            seed,
+            &mut rng,
         );
 
         self.state = Some(FittedState {
@@ -181,10 +227,10 @@ impl Umap {
 
     /// Transform new data points into the existing embedding space.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
-        let state = self.state.as_ref().ok_or(UmapError::NotFit)?;
+        let state = self.state.as_ref().ok_or(UmapError::NotFitted)?;
         let (n_new, n_features) = data.dim();
         if n_features != state.n_features {
-            return Err(UmapError::DimensionMismatch {
+            return Err(UmapError::FeatureMismatch {
                 expected: state.n_features,
                 got: n_features,
             });

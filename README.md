@@ -144,7 +144,7 @@ let coords = Mds::new().n_components(2).fit_transform(x.view())?;
 ```
 
 - **PCA** centers features without standardizing them. Component rows are orthonormal; explained variances use the sample divisor `n - 1`. A scale-normalized cyclic Jacobi solver diagonalizes the feature covariance matrix. Memory is `O(n*d + d²)` and time is `O(n*d² + d³)` for bounded sweeps. Wide data may favor PPCA instead.
-- **PPCA** fits the isotropic-noise latent Gaussian model from Tipping & Bishop (1999) by EM. It never forms a `d × d` covariance matrix: iteration cost is `O(n*d*k + (n+d)*k² + k³)`. Component rows are loadings, not orthonormal PCA axes; transforms are posterior latent means and inverse transforms are generative reconstructions. Require `0 < k < d` and `k < n`. A documented scale-relative positive noise floor handles rank deficiency. The last accepted iterate is returned at the iteration cap; inspect `log_likelihood_history()` and `noise_variance()` when assessing convergence.
+- **PPCA** fits the isotropic-noise latent Gaussian model from Tipping & Bishop (1999). The default solver is the closed-form maximum-likelihood solution (divisor `n`) from a Jacobi eigendecomposition of the `min(n, d)`-square covariance or Gram matrix. `.solver(PpcaSolver::Em)` selects EM, which never forms a `d × d` or `n × n` matrix (iteration cost `O(n*d*k + (n+d)*k² + k³)`) and stops when the estimated remaining relative parameter change is within `tol`; `stop_reason()` distinguishes convergence, numerical stalling and the iteration cap. Component rows are loadings, not orthonormal PCA axes; `transform` returns posterior latent means, `inverse_transform` the optimal reconstruction `W (W'W)^+ M z + mean` (Tipping & Bishop section 3.4), so a round trip is PCA's projection onto the principal subspace, and `observation_mean` the generative mapping `W z + mean`. Require `0 < k < d` and `k < n`. A documented scale-relative positive noise floor handles rank deficiency.
 - **Classical MDS** double-centers squared distances and diagonalizes the resulting Gram matrix with a pure-Rust Jacobi solver. `fit_transform` accepts feature rows; `fit_transform_distances` accepts a symmetric nonnegative distance matrix with a zero diagonal. `eigenvalues()` includes negative modes for diagnosis; the embedding uses only positive modes and zero-fills remaining requested dimensions. Memory is `O(n²)` and bounded-sweep time is `O(n³)`. This is classical scaling, not iterative SMACOF stress minimization.
 
 ### Truncated SVD, Kernel PCA, Spectral Embedding, Isomap, and PaCMAP
@@ -169,7 +169,7 @@ let pairwise = Pacmap::new().n_neighbors(10).random_state(42).fit_transform(x.vi
 ### t-SNE, UMAP, and HDBSCAN
 
 - **t-SNE** (`raso-tsne`) implements exact t-distributed stochastic neighbor embedding with perplexity-matched Gaussian affinities (row-normalized before squaring for scale invariance across extreme unit scales), early exaggeration, adaptive gains, and momentum.
-- **UMAP** (`raso-umap`) uses exact brute-force $O(n^2)$ k-NN search (fast and exact for small-to-medium datasets up to ~10k points), smooth k-NN fuzzy simplicial sets, curve-fitted $(a, b)$ parameters, negative-sampling SGD layout optimization, and out-of-sample `transform` via weighted k-NN initialization + SGD refinement.
+- **UMAP** (`raso-umap`) uses exact brute-force $O(n^2)$ k-NN search (fast and exact for small-to-medium datasets up to ~10k points), smooth k-NN fuzzy simplicial sets, curve-fitted $(a, b)$ parameters, umap-learn's legacy (0.5.x / 0.6.0 default) spectral initialisation of the fuzzy graph (sparse Lanczos on the normalized Laplacian, multi-component layout for disconnected graphs; `UmapInit::Random` selectable), negative-sampling SGD layout optimization, and out-of-sample `transform` via weighted k-NN initialization + SGD refinement.
 - **HDBSCAN** (`raso-hdbscan`) implements core distances, mutual-reachability MST, condensed tree construction, EOM/Leaf cluster extraction, soft membership probabilities, and cluster persistence.
 
 Reference provenance and numerical fixtures live in [docs/](docs/) (`tests-pca.md`, `tests-ppca.md`, `tests-mds.md`, `tests-svd-kernel.md`, `tests-manifold.md`, `tests-pacmap.md`).
@@ -216,7 +216,8 @@ Rust exposes these methods under `raso::cluster` (feature `cluster`, enabled by
  `reg_covar`; values outside representable floating-point range return errors.
 
 These implementations accept dense data. DBSCAN needs quadratic neighborhood
- storage; agglomerative clustering needs quadratic storage and O(n² log n)
- time. GMM full/tied covariances include dense factorization costs. The demo's
+ storage; agglomerative clustering takes O(n²) time and, except for single
+ linkage (linear), quadratic storage. GMM full/tied covariances include dense
+ factorization costs. The demo's
  clustering selector fits original features once, sharing colors across both
  projections; changing the projection does not redefine cluster membership.

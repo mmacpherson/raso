@@ -29,8 +29,8 @@ pub enum MdsError {
     NonFiniteInput,
     #[error("distances must be nonnegative, symmetric and zero-diagonal")]
     InvalidDistances,
-    #[error("input scale exceeds the supported floating-point range")]
-    NumericalRange,
+    #[error("numerical result is outside the finite f64 range")]
+    NumericalOverflow,
     #[error("symmetric eigendecomposition did not converge")]
     NoConvergence,
 }
@@ -109,7 +109,7 @@ impl Mds {
                     distance = distance.hypot(data[[i, feature]] - data[[j, feature]]);
                 }
                 if !distance.is_finite() {
-                    return Err(MdsError::NumericalRange);
+                    return Err(MdsError::NumericalOverflow);
                 }
                 distances[[i, j]] = distance;
                 distances[[j, i]] = distance;
@@ -163,7 +163,7 @@ impl Mds {
         }
         let square_scale = scale * scale;
         if !square_scale.is_finite() || square_scale == 0.0 {
-            return Err(MdsError::NumericalRange);
+            return Err(MdsError::NumericalOverflow);
         }
         squared.mapv_inplace(|value| (value / scale).powi(2));
         let means = Array1::from_iter(squared.rows().into_iter().map(|row| row.sum() / n as f64));
@@ -193,7 +193,7 @@ impl Mds {
             .chain(embedding.iter())
             .any(|v| !v.is_finite())
         {
-            return Err(MdsError::NumericalRange);
+            return Err(MdsError::NumericalOverflow);
         }
         self.eigenvalues = Some(values);
         Ok(embedding)

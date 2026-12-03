@@ -564,7 +564,7 @@ fn non_finite_inputs_and_invalid_min_samples_return_errors() {
     let nan_data = array![[0.0, f64::NAN], [1.0, 1.0], [2.0, 2.0]];
     assert!(matches!(
         Hdbscan::new().fit(nan_data.view()),
-        Err(HdbscanError::DegenerateDistances)
+        Err(HdbscanError::NonFiniteInput)
     ));
 }
 

@@ -4,11 +4,23 @@ use rayon::prelude::*;
 
 use super::distance::{DistanceMetric, pairwise_distances};
 
+/// The per-point bandwidth search stops once the conditional distribution's
+/// entropy is within this distance (in nats) of `ln(perplexity)`.
+const ENTROPY_TOLERANCE: f64 = 1e-8;
+
+/// Iteration cap for the bandwidth search. Each row's distances are divided
+/// by its largest distance, so a far outlier forces a very large precision;
+/// the search doubles beta from 1 and then bisects, so reaching beta = 2^k at
+/// the tolerance takes about k + 35 steps. 200 covers outlier-to-inlier
+/// distance ratios up to about 1e25. Rows whose target entropy is
+/// unattainable (more exact duplicates than the perplexity) stop here.
+const MAX_SEARCH_STEPS: usize = 200;
+
 /// Compute the symmetrized joint probability matrix `P` for t-SNE.
 ///
 /// For each sample `i`, finds Gaussian precision `beta_i = 1 / (2 * sigma_i^2)`
 /// via binary search so the conditional distribution `p_{j|i}` has Shannon
-/// entropy `ln(perplexity)`, then symmetrizes `P_{ij} = (p_{j|i} + p_{i|j}) / (2n)`.
+/// entropy within 1e-8 nats of `ln(perplexity)`, then symmetrizes `P_{ij} = (p_{j|i} + p_{i|j}) / (2n)`.
 pub fn joint_probabilities(
     data: ArrayView2<'_, f64>,
     perplexity: f64,
@@ -47,7 +59,7 @@ pub fn joint_probabilities(
         let mut beta_max = f64::INFINITY;
         let mut probs = vec![0.0; n];
 
-        for _ in 0..64 {
+        for _ in 0..MAX_SEARCH_STEPS {
             // Shift by min non-self squared distance for numerical stability
             let min_sq = sq_dists
                 .iter()
@@ -85,7 +97,7 @@ pub fn joint_probabilities(
             }
 
             let diff = entropy - target_entropy;
-            if diff.abs() < 1e-5 {
+            if diff.abs() < ENTROPY_TOLERANCE {
                 break;
             }
             if diff > 0.0 {
