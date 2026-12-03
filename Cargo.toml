@@ -118,3 +118,7 @@ required-features = ["gmm"]
 [[test]]
 name = "cluster_metrics"
 required-features = ["dbscan", "agglomerative"]
+
+[[test]]
+name = "pca_reference"
+required-features = ["pca"]
