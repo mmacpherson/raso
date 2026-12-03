@@ -30,7 +30,7 @@ Quality margin rule, fixed before raso values were computed: the mean of 10 raso
 | Behaviour | Status | Conversion or note |
 |---|---|---|
 | Weight schedule, pair loss and gradient, neighbour pairs, quality (up to 12 dimensions) | matches reference |  |
-| Pair counts with few samples | open | Reference rebalances all three |
+| Pair counts with few samples | open (being fixed) | raso is to match the reference's rebalancing |
 | Default seed | open (undecided) | raso's is fixed; the reference is nondeterministic |
 | Input above 100 dimensions; PCA initialisation | open | Reference applies truncated SVD and starts from PCA |
 

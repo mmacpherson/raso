@@ -133,7 +133,7 @@ pair_fixture!(varying_density);
 pair_fixture!(blobs);
 pair_fixture!(
     tiny,
-    #[ignore = "undecided: with few samples the reference rebalances all pair counts; raso only clamps further pairs"]
+    #[ignore = "being fixed: with few samples the reference rebalances all pair counts; raso only clamps further pairs"]
 );
 
 /// Properties the reference's samplers guarantee, whatever the random stream.

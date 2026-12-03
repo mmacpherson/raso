@@ -381,7 +381,7 @@ fn sklearn_trustworthiness_is_preserved_approximately() {
 
 /// `test_optimization_minimizes_kl_divergence`, on upstream's blobs.
 #[test]
-#[ignore = "undecided: KL after 250/300/350 iterations is 0.60/0.37/0.53; raso's exaggeration lasts n_iter/4, not 250"]
+#[ignore = "being fixed: KL after 250/300/350 iterations is 0.60/0.37/0.53; raso's exaggeration lasts n_iter/4, not 250"]
 fn sklearn_more_iterations_lower_the_kl_divergence() {
     let x = matrix(&load(include_str!("fixtures/tsne/sklearn_blobs_input.json"))["data"]);
     let kl: Vec<f64> = [250, 300, 350]
