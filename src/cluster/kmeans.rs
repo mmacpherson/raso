@@ -9,10 +9,15 @@ use rand_chacha::ChaCha8Rng;
 ///
 /// Empty clusters are relocated to the farthest point whose cluster has another
 /// member. Duplicate data may leave fewer distinct populated clusters than requested.
+///
+/// [`init_centers`](Self::init_centers) replaces k-means++ seeding with fixed
+/// starting centres; a fit then runs Lloyd iterations exactly once and ignores
+/// `n_init`, because every restart would be identical.
 #[derive(Clone, Debug)]
 pub struct KMeans {
     n_clusters: usize,
     n_init: usize,
+    init_centers: Option<Array2<f64>>,
     max_iter: usize,
     tol: f64,
     random_state: u64,
@@ -26,6 +31,7 @@ impl Default for KMeans {
         Self {
             n_clusters: 8,
             n_init: 10,
+            init_centers: None,
             max_iter: 300,
             tol: 1e-4,
             random_state: 42,
@@ -46,6 +52,18 @@ impl KMeans {
     }
     pub fn n_init(mut self, value: usize) -> Self {
         self.n_init = value;
+        self
+    }
+    /// Start Lloyd iterations from fixed centres instead of k-means++ seeding.
+    ///
+    /// `centers` must have shape `(n_clusters, n_features)` and finite entries;
+    /// [`fit`](Self::fit) returns [`ClusterError::InvalidParameter`] otherwise.
+    /// With fixed centres a fit performs exactly one run: `n_init` must still be
+    /// positive but is otherwise ignored, and `random_state` is unused. This
+    /// matches scikit-learn, which runs an explicit `init` array once (warning
+    /// when `n_init > 1`).
+    pub fn init_centers(mut self, centers: Array2<f64>) -> Self {
+        self.init_centers = Some(centers);
         self
     }
     pub fn max_iter(mut self, value: usize) -> Self {
@@ -93,6 +111,18 @@ impl KMeans {
                 "tol must be finite and nonnegative",
             ));
         }
+        if let Some(centers) = &self.init_centers {
+            if centers.dim() != (self.n_clusters, data.ncols()) {
+                return Err(ClusterError::InvalidParameter(
+                    "init_centers must have shape (n_clusters, n_features)",
+                ));
+            }
+            if centers.iter().any(|v| !v.is_finite()) {
+                return Err(ClusterError::InvalidParameter(
+                    "init_centers must be finite",
+                ));
+            }
+        }
         // Normalizing before squaring keeps D-squared sampling valid at tiny and
         // enormous scales, and avoids overflow when averaging large constants.
         let mut origin = data.row(0).to_owned();
@@ -117,10 +147,31 @@ impl KMeans {
             variance += x.column(j).iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n as f64;
         }
         let threshold = self.tol * (variance / d as f64);
+        // Fixed centres move into the same normalized coordinates as the data.
+        let fixed = match &self.init_centers {
+            Some(centers) => {
+                let mut c = centers.clone();
+                for mut row in c.rows_mut() {
+                    row -= &origin;
+                }
+                c.mapv_inplace(|v| v / scale);
+                if c.iter().any(|v| !v.is_finite()) {
+                    return Err(ClusterError::NumericalError(
+                        "init_centers exceed floating-point range relative to the data",
+                    ));
+                }
+                Some(c)
+            }
+            None => None,
+        };
+        let runs = if fixed.is_some() { 1 } else { self.n_init };
         let mut rng = ChaCha8Rng::seed_from_u64(self.random_state);
         let mut best: Option<(Array2<f64>, f64, usize)> = None;
-        for _ in 0..self.n_init {
-            let mut centers = initialize(&x, self.n_clusters, &mut rng);
+        for _ in 0..runs {
+            let mut centers = match &fixed {
+                Some(c) => c.clone(),
+                None => initialize(&x, self.n_clusters, &mut rng),
+            };
             let mut iterations = 0;
             for iteration in 0..self.max_iter {
                 let (mut labels, distances) = assign(&x, &centers);

@@ -39,7 +39,7 @@ pub use dbscan::Dbscan;
 pub use agglomerative::{Agglomerative, Linkage};
 
 #[cfg(feature = "gmm")]
-pub use gmm::{CovarianceType, Covariances, GaussianMixture};
+pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
 
 #[cfg(any(
     feature = "kmeans",

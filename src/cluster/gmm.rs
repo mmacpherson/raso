@@ -30,6 +30,38 @@ pub enum Covariances {
     Tied(Array2<f64>),
 }
 
+/// Initial precision (inverse covariance) parameters, in the layout of the
+/// matching [`CovarianceType`]; the same layouts as scikit-learn's
+/// `precisions_init`.
+#[derive(Clone, Debug)]
+pub enum Precisions {
+    /// Shape `(components, features, features)`; each symmetric positive definite.
+    Full(Array3<f64>),
+    /// Shape `(components, features)`; positive.
+    Diag(Array2<f64>),
+    /// Shape `(components,)`; positive.
+    Spherical(Array1<f64>),
+    /// Shape `(features, features)`; symmetric positive definite.
+    Tied(Array2<f64>),
+}
+
+/// Absolute tolerance on `|1 - sum(weights_init)|`, matching scikit-learn's
+/// float64 check.
+pub const WEIGHTS_SUM_TOLERANCE: f64 = 1e-8;
+
+/// Validated initial parameters, with precisions inverted to covariances.
+#[derive(Default)]
+struct Init {
+    weights: Option<Array1<f64>>,
+    means: Option<Array2<f64>>,
+    covariances: Option<Covariances>,
+}
+impl Init {
+    fn complete(&self) -> bool {
+        self.weights.is_some() && self.means.is_some() && self.covariances.is_some()
+    }
+}
+
 #[derive(Clone)]
 struct State {
     weights: Array1<f64>,
@@ -53,9 +85,24 @@ struct State {
 /// error; individual vanishing component densities are allowed. Failed fits
 /// retain any previous fitted model. Prediction always uses the fitted state,
 /// even if builder options are subsequently changed.
+///
+/// # Initial parameters
+///
+/// [`weights_init`](Self::weights_init), [`means_init`](Self::means_init) and
+/// [`precisions_init`](Self::precisions_init) mirror scikit-learn's arguments
+/// of the same names. Any parameter not supplied is estimated from the
+/// k-means responsibilities of each restart, as in scikit-learn; note that
+/// estimated covariances are centred on the k-means means even when
+/// `means_init` is given. The supplied parameters are used unchanged by every
+/// restart. When all three are supplied every restart would be identical, so
+/// the fit runs once regardless of `n_init` (scikit-learn repeats the
+/// identical run and keeps the first, which gives the same model).
 pub struct GaussianMixture {
     n_components: usize,
     covariance_type: CovarianceType,
+    weights_init: Option<Array1<f64>>,
+    means_init: Option<Array2<f64>>,
+    precisions_init: Option<Precisions>,
     reg_covar: f64,
     max_iter: usize,
     tol: f64,
@@ -74,6 +121,9 @@ impl GaussianMixture {
         Self {
             n_components: 1,
             covariance_type: CovarianceType::Full,
+            weights_init: None,
+            means_init: None,
+            precisions_init: None,
             reg_covar: 1e-6,
             max_iter: 100,
             tol: 1e-3,
@@ -90,6 +140,32 @@ impl GaussianMixture {
     /// Set the covariance constraint.
     pub fn covariance_type(mut self, value: CovarianceType) -> Self {
         self.covariance_type = value;
+        self
+    }
+    /// Set initial component weights, shape `(n_components,)`.
+    ///
+    /// [`fit`](Self::fit) requires finite entries in `[0, 1]` whose sum is
+    /// within [`WEIGHTS_SUM_TOLERANCE`] of one; weights are not renormalized.
+    pub fn weights_init(mut self, value: Array1<f64>) -> Self {
+        self.weights_init = Some(value);
+        self
+    }
+    /// Set initial component means, shape `(n_components, n_features)`, finite.
+    pub fn means_init(mut self, value: Array2<f64>) -> Self {
+        self.means_init = Some(value);
+        self
+    }
+    /// Set initial precisions (inverse covariances).
+    ///
+    /// The variant must match the covariance type at fit time. Entries must be
+    /// finite; diagonal and spherical precisions positive; full and tied
+    /// matrices symmetric (`|a_ij - a_ji| <= 1e-8 + 1e-5 |a_ji|`, as in
+    /// scikit-learn) and positive definite (Cholesky succeeds on the lower
+    /// triangle). Precisions are inverted to covariances before the first
+    /// E-step; an inverse outside floating-point range is rejected.
+    /// `reg_covar` is not added to the supplied precisions.
+    pub fn precisions_init(mut self, value: Precisions) -> Self {
+        self.precisions_init = Some(value);
         self
     }
     /// Set the nonnegative diagonal covariance regularization.
@@ -136,13 +212,16 @@ impl GaussianMixture {
                 "n_init/max_iter must be positive; tol/reg_covar must be finite and nonnegative",
             ));
         }
+        let init = self.validated_init(data.ncols())?;
+        let runs = if init.complete() { 1 } else { self.n_init };
         let mut best: Option<State> = None;
         let mut last_error = None;
-        for restart in 0..self.n_init {
+        for restart in 0..runs {
             match self.fit_once(
                 data,
                 self.random_state
                     .wrapping_add((restart as u64).wrapping_mul(0x9e3779b97f4a7c15)),
+                &init,
             ) {
                 Ok(candidate) => {
                     if best
@@ -160,22 +239,87 @@ impl GaussianMixture {
         })?);
         Ok(self)
     }
-    fn fit_once(&self, data: ArrayView2<'_, f64>, seed: u64) -> Result<State, ClusterError> {
-        let mut init = KMeans::new()
-            .n_clusters(self.n_components)
-            .n_init(1)
-            .random_state(seed);
-        init.fit(data)?;
-        let mut resp = Array2::zeros((data.nrows(), self.n_components));
-        for (i, &label) in init
-            .labels()
-            .ok_or(ClusterError::NotFitted)?
-            .iter()
-            .enumerate()
-        {
-            resp[[i, label as usize]] = 1.;
+    fn validated_init(&self, d: usize) -> Result<Init, ClusterError> {
+        let k = self.n_components;
+        let mut init = Init::default();
+        if let Some(w) = &self.weights_init {
+            if w.len() != k {
+                return Err(ClusterError::InvalidParameter(
+                    "weights_init must have shape (n_components,)",
+                ));
+            }
+            if w.iter().any(|v| !v.is_finite() || *v < 0. || *v > 1.) {
+                return Err(ClusterError::InvalidParameter(
+                    "weights_init entries must be finite and in [0, 1]",
+                ));
+            }
+            if (1. - w.sum()).abs() > WEIGHTS_SUM_TOLERANCE {
+                return Err(ClusterError::InvalidParameter(
+                    "weights_init must sum to 1 within 1e-8",
+                ));
+            }
+            init.weights = Some(w.clone());
         }
-        let mut state = maximize(data, &resp, self.covariance_type, self.reg_covar)?;
+        if let Some(m) = &self.means_init {
+            if m.dim() != (k, d) {
+                return Err(ClusterError::InvalidParameter(
+                    "means_init must have shape (n_components, n_features)",
+                ));
+            }
+            if m.iter().any(|v| !v.is_finite()) {
+                return Err(ClusterError::InvalidParameter("means_init must be finite"));
+            }
+            init.means = Some(m.clone());
+        }
+        if let Some(p) = &self.precisions_init {
+            init.covariances = Some(precisions_to_covariances(p, self.covariance_type, k, d)?);
+        }
+        Ok(init)
+    }
+    fn fit_once(
+        &self,
+        data: ArrayView2<'_, f64>,
+        seed: u64,
+        given: &Init,
+    ) -> Result<State, ClusterError> {
+        let mut state = if let (Some(weights), Some(means), Some(covariances)) =
+            (&given.weights, &given.means, &given.covariances)
+        {
+            State {
+                weights: weights.clone(),
+                means: means.clone(),
+                covariances: covariances.clone(),
+                converged: false,
+                n_iter: 0,
+                lower_bound: f64::NEG_INFINITY,
+            }
+        } else {
+            let mut init = KMeans::new()
+                .n_clusters(self.n_components)
+                .n_init(1)
+                .random_state(seed);
+            init.fit(data)?;
+            let mut resp = Array2::zeros((data.nrows(), self.n_components));
+            for (i, &label) in init
+                .labels()
+                .ok_or(ClusterError::NotFitted)?
+                .iter()
+                .enumerate()
+            {
+                resp[[i, label as usize]] = 1.;
+            }
+            let mut state = maximize(data, &resp, self.covariance_type, self.reg_covar)?;
+            if let Some(w) = &given.weights {
+                state.weights = w.clone();
+            }
+            if let Some(m) = &given.means {
+                state.means = m.clone();
+            }
+            if let Some(c) = &given.covariances {
+                state.covariances = c.clone();
+            }
+            state
+        };
         let (mut responsibilities, initial) = expectation(data, &state)?;
         let mut previous = mean_score(&initial)?;
         for iteration in 1..=self.max_iter {
@@ -271,6 +415,130 @@ impl GaussianMixture {
         validate_data(data)?;
         finite(-2. * self.score_samples(data)?.sum() + (data.nrows() as f64).ln() * p)
     }
+}
+fn precisions_to_covariances(
+    p: &Precisions,
+    kind: CovarianceType,
+    k: usize,
+    d: usize,
+) -> Result<Covariances, ClusterError> {
+    let positive_inverse = |v: f64| -> Result<f64, ClusterError> {
+        let inv = 1. / v;
+        if v.is_finite() && v > 0. && inv.is_finite() {
+            Ok(inv)
+        } else {
+            Err(ClusterError::InvalidParameter(
+                "precisions_init entries must be positive with a finite inverse",
+            ))
+        }
+    };
+    match (p, kind) {
+        (Precisions::Full(m), CovarianceType::Full) => {
+            if m.dim() != (k, d, d) {
+                return Err(ClusterError::InvalidParameter(
+                    "full precisions_init must have shape (n_components, n_features, n_features)",
+                ));
+            }
+            if m.iter().any(|v| !v.is_finite()) {
+                return Err(ClusterError::InvalidParameter(
+                    "precisions_init must be finite",
+                ));
+            }
+            let mut out = Array3::zeros((k, d, d));
+            for c in 0..k {
+                let inv = invert_precision(m.index_axis(ndarray::Axis(0), c))?;
+                out.index_axis_mut(ndarray::Axis(0), c).assign(&inv);
+            }
+            Ok(Covariances::Full(out))
+        }
+        (Precisions::Tied(m), CovarianceType::Tied) => {
+            if m.dim() != (d, d) {
+                return Err(ClusterError::InvalidParameter(
+                    "tied precisions_init must have shape (n_features, n_features)",
+                ));
+            }
+            if m.iter().any(|v| !v.is_finite()) {
+                return Err(ClusterError::InvalidParameter(
+                    "precisions_init must be finite",
+                ));
+            }
+            Ok(Covariances::Tied(invert_precision(m.view())?))
+        }
+        (Precisions::Diag(m), CovarianceType::Diag) => {
+            if m.dim() != (k, d) {
+                return Err(ClusterError::InvalidParameter(
+                    "diag precisions_init must have shape (n_components, n_features)",
+                ));
+            }
+            let mut out = Array2::zeros((k, d));
+            for (o, &v) in out.iter_mut().zip(m.iter()) {
+                *o = positive_inverse(v)?;
+            }
+            Ok(Covariances::Diag(out))
+        }
+        (Precisions::Spherical(m), CovarianceType::Spherical) => {
+            if m.len() != k {
+                return Err(ClusterError::InvalidParameter(
+                    "spherical precisions_init must have shape (n_components,)",
+                ));
+            }
+            let mut out = Array1::zeros(k);
+            for (o, &v) in out.iter_mut().zip(m.iter()) {
+                *o = positive_inverse(v)?;
+            }
+            Ok(Covariances::Spherical(out))
+        }
+        _ => Err(ClusterError::InvalidParameter(
+            "precisions_init layout must match covariance_type",
+        )),
+    }
+}
+/// Invert a symmetric positive-definite precision matrix to a covariance.
+fn invert_precision(p: ArrayView2<'_, f64>) -> Result<Array2<f64>, ClusterError> {
+    let d = p.nrows();
+    for a in 0..d {
+        for b in 0..a {
+            let (x, y) = (p[[a, b]], p[[b, a]]);
+            if (x - y).abs() > 1e-8 + 1e-5 * y.abs() {
+                return Err(ClusterError::InvalidParameter(
+                    "precisions_init matrices must be symmetric",
+                ));
+            }
+        }
+    }
+    let invalid = || {
+        ClusterError::InvalidParameter(
+            "precisions_init matrices must be positive definite with a representable inverse",
+        )
+    };
+    let lower = cholesky(p).map_err(|_| invalid())?.lower;
+    // P = L L^T, so P^-1 = L^-T L^-1 with L^-1 lower triangular.
+    let mut inv = Array2::<f64>::zeros((d, d));
+    for j in 0..d {
+        inv[[j, j]] = 1. / lower[[j, j]];
+        for i in j + 1..d {
+            let mut v = 0.;
+            for q in j..i {
+                v += lower[[i, q]] * inv[[q, j]];
+            }
+            inv[[i, j]] = -v / lower[[i, i]];
+        }
+    }
+    let mut cov = Array2::<f64>::zeros((d, d));
+    for a in 0..d {
+        for b in 0..=a {
+            let mut v = 0.;
+            for q in a..d {
+                v += inv[[q, a]] * inv[[q, b]];
+            }
+            cov[[a, b]] = v;
+            cov[[b, a]] = v;
+        }
+    }
+    if cov.iter().any(|v| !v.is_finite()) {
+        return Err(invalid());
+    }
+    Ok(cov)
 }
 fn finite(x: f64) -> Result<f64, ClusterError> {
     if x.is_finite() {
