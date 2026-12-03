@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "raso"
-version = "0.2.0"
+version = "0.3.0"
 description = "Pure-Rust dimensionality reduction and density clustering for Python (abi3 wheels)"
 readme = "README.md"
 license = { text = "MIT" }

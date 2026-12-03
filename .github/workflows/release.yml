@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 0
       - name: Check the tag matches Cargo.toml and pyproject.toml and is on main
         run: |
-          cargo_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          cargo_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           py_version=$(python3 -c 'import tomllib; print(tomllib.load(open("bindings/python/pyproject.toml", "rb"))["project"]["version"])')
           if [ "$cargo_version" != "$py_version" ]; then
             echo "::error::Cargo.toml ($cargo_version) and bindings/python/pyproject.toml ($py_version) versions differ"

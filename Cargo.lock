@@ -447,103 +447,7 @@ dependencies = [
 
 [[package]]
 name = "raso"
-version = "0.2.0"
-dependencies = [
- "raso-cluster",
- "raso-hdbscan",
- "raso-manifold",
- "raso-mds",
- "raso-pacmap",
- "raso-pca",
- "raso-tsne",
- "raso-umap",
-]
-
-[[package]]
-name = "raso-cluster"
-version = "0.2.0"
-dependencies = [
- "approx",
- "ndarray",
- "proptest",
- "rand 0.9.5",
- "rand_chacha",
- "thiserror",
-]
-
-[[package]]
-name = "raso-hdbscan"
-version = "0.2.0"
-dependencies = [
- "approx",
- "ndarray",
- "proptest",
- "rand 0.9.5",
- "rand_distr",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "raso-manifold"
-version = "0.2.0"
-dependencies = [
- "approx",
- "ndarray",
- "proptest",
- "raso-mds",
- "thiserror",
-]
-
-[[package]]
-name = "raso-mds"
-version = "0.2.0"
-dependencies = [
- "approx",
- "ndarray",
- "proptest",
- "thiserror",
-]
-
-[[package]]
-name = "raso-pacmap"
-version = "0.2.0"
-dependencies = [
- "ndarray",
- "proptest",
- "rand 0.9.5",
- "rand_chacha",
- "thiserror",
-]
-
-[[package]]
-name = "raso-pca"
-version = "0.2.0"
-dependencies = [
- "approx",
- "ndarray",
- "proptest",
- "rand 0.9.5",
- "rand_chacha",
- "thiserror",
-]
-
-[[package]]
-name = "raso-tsne"
-version = "0.2.0"
-dependencies = [
- "approx",
- "ndarray",
- "proptest",
- "rand 0.9.5",
- "rand_chacha",
- "rayon",
- "thiserror",
-]
-
-[[package]]
-name = "raso-umap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "approx",
  "ndarray",
@@ -551,6 +455,7 @@ dependencies = [
  "proptest",
  "rand 0.9.5",
  "rand_chacha",
+ "rand_distr",
  "rayon",
  "thiserror",
 ]

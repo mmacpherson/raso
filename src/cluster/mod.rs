@@ -1,0 +1,64 @@
+//! Unsupervised clustering algorithms.
+
+#[cfg(any(
+    feature = "kmeans",
+    feature = "dbscan",
+    feature = "agglomerative",
+    feature = "gmm"
+))]
+mod common;
+
+#[cfg(feature = "hdbscan")]
+pub mod hdbscan;
+
+#[cfg(feature = "kmeans")]
+pub mod kmeans;
+
+#[cfg(feature = "dbscan")]
+pub mod dbscan;
+
+#[cfg(feature = "agglomerative")]
+pub mod agglomerative;
+
+#[cfg(feature = "gmm")]
+pub mod gmm;
+
+#[cfg(any(feature = "dbscan", feature = "agglomerative"))]
+pub use common::DistanceMetric;
+
+#[cfg(feature = "hdbscan")]
+pub use hdbscan::Hdbscan;
+
+#[cfg(feature = "kmeans")]
+pub use kmeans::KMeans;
+
+#[cfg(feature = "dbscan")]
+pub use dbscan::Dbscan;
+
+#[cfg(feature = "agglomerative")]
+pub use agglomerative::{Agglomerative, Linkage};
+
+#[cfg(feature = "gmm")]
+pub use gmm::{CovarianceType, Covariances, GaussianMixture};
+
+#[cfg(any(
+    feature = "kmeans",
+    feature = "dbscan",
+    feature = "agglomerative",
+    feature = "gmm"
+))]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ClusterError {
+    #[error("invalid input: {0}")]
+    InvalidInput(&'static str),
+    #[error("input contains non-finite values")]
+    NonFiniteInput,
+    #[error("invalid parameter: {0}")]
+    InvalidParameter(&'static str),
+    #[error("estimator is not fitted")]
+    NotFitted,
+    #[error("feature count does not match")]
+    FeatureMismatch,
+    #[error("numerical failure: {0}")]
+    NumericalError(&'static str),
+}

@@ -1,8 +1,8 @@
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::{exceptions::PyValueError, prelude::*};
-use raso::isomap::Isomap;
-use raso::kernel_pca::{Kernel, KernelPca};
-use raso::svd::TruncatedSvd;
+use raso::projection::manifold::Isomap;
+use raso::projection::pca::TruncatedSvd;
+use raso::projection::pca::{Kernel, KernelPca};
 
 fn value_error(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -189,7 +189,7 @@ fn _spectral_fit_transform<'py>(
     let owned = data.as_array().to_owned();
     let y = py
         .allow_threads(|| {
-            raso::spectral::SpectralEmbedding::new()
+            raso::projection::manifold::SpectralEmbedding::new()
                 .n_components(n_components)
                 .n_neighbors(n_neighbors)
                 .fit_transform(owned.view())
@@ -218,7 +218,7 @@ fn _pacmap_fit_transform<'py>(
     let owned = data.as_array().to_owned();
     let y = py
         .allow_threads(|| {
-            raso::pacmap::Pacmap::new()
+            raso::projection::pacmap::Pacmap::new()
                 .n_components(n_components)
                 .n_neighbors(n_neighbors)
                 .num_iters([first, first, n_iter - 2 * first])

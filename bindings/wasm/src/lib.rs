@@ -3,8 +3,8 @@ pub use cluster::*;
 mod dr_suite;
 pub use dr_suite::*;
 use ndarray::ArrayView2;
-use raso::hdbscan::{ClusterSelectionMethod, DistanceMetric as HdbscanMetric, Hdbscan};
-use raso::umap::{DistanceMetric as UmapMetric, Umap};
+use raso::cluster::hdbscan::{ClusterSelectionMethod, DistanceMetric as HdbscanMetric, Hdbscan};
+use raso::projection::umap::{DistanceMetric as UmapMetric, Umap};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -136,7 +136,7 @@ pub fn pca_fit_transform(
 ) -> Result<Vec<f64>, JsValue> {
     let view = ArrayView2::from_shape((n_samples, n_features), data)
         .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    raso::pca::Pca::new()
+    raso::projection::pca::Pca::new()
         .n_components(n_components)
         .fit_transform(view)
         .map(|x| x.into_raw_vec_and_offset().0)
@@ -157,7 +157,7 @@ pub fn ppca_fit_transform(
 ) -> Result<Vec<f64>, JsValue> {
     let view = ArrayView2::from_shape((n_samples, n_features), data)
         .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    raso::pca::Ppca::new()
+    raso::projection::pca::Ppca::new()
         .n_components(n_components)
         .max_iter(max_iter)
         .tol(tol)
@@ -177,7 +177,7 @@ pub fn mds_fit_transform(
 ) -> Result<Vec<f64>, JsValue> {
     let view = ArrayView2::from_shape((n_samples, n_features), data)
         .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    raso::mds::Mds::new()
+    raso::projection::mds::Mds::new()
         .n_components(n_components)
         .fit_transform(view)
         .map(|x| x.into_raw_vec_and_offset().0)
@@ -201,16 +201,16 @@ pub fn tsne_fit_transform(
     let view = ArrayView2::from_shape((n_samples, n_features), data)
         .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
     let metric = match metric {
-        "euclidean" => raso::tsne::DistanceMetric::Euclidean,
-        "cosine" => raso::tsne::DistanceMetric::Cosine,
-        "manhattan" => raso::tsne::DistanceMetric::Manhattan,
+        "euclidean" => raso::projection::tsne::DistanceMetric::Euclidean,
+        "cosine" => raso::projection::tsne::DistanceMetric::Cosine,
+        "manhattan" => raso::projection::tsne::DistanceMetric::Manhattan,
         other => {
             return Err(JsValue::from_str(&format!(
                 "unknown metric '{other}' (expected euclidean, cosine, or manhattan)"
             )));
         }
     };
-    raso::tsne::Tsne::new()
+    raso::projection::tsne::Tsne::new()
         .n_components(n_components)
         .perplexity(perplexity)
         .learning_rate(learning_rate)

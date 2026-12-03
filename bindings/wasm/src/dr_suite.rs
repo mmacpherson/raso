@@ -10,7 +10,7 @@ fn js_error(e: impl std::fmt::Display) -> JsValue {
 
 #[wasm_bindgen]
 pub fn svd_fit_transform(data: &[f64], n: usize, d: usize, k: usize) -> Result<Vec<f64>, JsValue> {
-    let y = raso::svd::TruncatedSvd::new()
+    let y = raso::projection::pca::TruncatedSvd::new()
         .n_components(k)
         .fit_transform(view(data, n, d)?)
         .map_err(js_error)?;
@@ -28,7 +28,7 @@ pub fn kernel_pca_fit_transform(
     degree: u32,
     coef0: f64,
 ) -> Result<Vec<f64>, JsValue> {
-    use raso::kernel_pca::{Kernel, KernelPca};
+    use raso::projection::pca::{Kernel, KernelPca};
     let kernel = match kernel {
         "rbf" => Kernel::Rbf { gamma },
         "poly" => Kernel::Polynomial {
@@ -54,7 +54,7 @@ pub fn spectral_fit_transform(
     k: usize,
     neighbors: usize,
 ) -> Result<Vec<f64>, JsValue> {
-    let y = raso::spectral::SpectralEmbedding::new()
+    let y = raso::projection::manifold::SpectralEmbedding::new()
         .n_components(k)
         .n_neighbors(neighbors)
         .fit_transform(view(data, n, d)?)
@@ -69,7 +69,7 @@ pub fn isomap_fit_transform(
     k: usize,
     neighbors: usize,
 ) -> Result<Vec<f64>, JsValue> {
-    let y = raso::isomap::Isomap::new()
+    let y = raso::projection::manifold::Isomap::new()
         .n_components(k)
         .n_neighbors(neighbors)
         .fit_transform(view(data, n, d)?)
@@ -91,7 +91,7 @@ pub fn pacmap_fit_transform(
     }
     let first = (iterations / 9 * 2 + (iterations % 9) * 2 / 9).max(1);
     let phases = [first, first, iterations - 2 * first];
-    let y = raso::pacmap::Pacmap::new()
+    let y = raso::projection::pacmap::Pacmap::new()
         .n_components(k)
         .n_neighbors(neighbors)
         .num_iters(phases)

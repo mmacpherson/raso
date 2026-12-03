@@ -49,15 +49,16 @@ All 15 estimators (`PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`, `SpectralE
 
 ```toml
 [dependencies]
-raso = "0.2"
+raso = "0.3"
 ndarray = "0.16"
 ```
 
 ```rust
 use ndarray::array;
-use raso::hdbscan::{DistanceMetric as HdbscanMetric, Hdbscan};
-use raso::pca::Pca;
-use raso::umap::{DistanceMetric as UmapMetric, Umap};
+use raso::cluster::hdbscan::DistanceMetric as HdbscanMetric;
+use raso::cluster::{Hdbscan, KMeans};
+use raso::projection::umap::DistanceMetric as UmapMetric;
+use raso::projection::{Pca, Umap};
 
 let data = array![
     [0.0, 0.0, 0.1], [0.2, 0.1, 0.0], [0.1, 0.3, 0.2],
@@ -76,30 +77,26 @@ let clusters = Hdbscan::new()
     .min_cluster_size(2)
     .metric(HdbscanMetric::Euclidean)
     .fit(coords.view())?;
+let km = KMeans::new().n_clusters(2).random_state(42).fit_predict(data.view())?;
 ```
 
 #### Single-threaded & `wasm32-unknown-unknown`
 
-`rayon` parallelism is enabled by default via the `parallel` feature. Disable it for single-threaded or WebAssembly builds without `SharedArrayBuffer` / COOP+COEP headers:
+`rayon` parallelism is enabled by default via the `parallel` feature. Disable it for single-threaded or WebAssembly builds:
 
 ```toml
 [dependencies]
-raso = { version = "0.2", default-features = false, features = ["pca", "mds", "umap", "hdbscan"] }
+raso = { version = "0.3", default-features = false, features = ["projection", "cluster"] }
 ```
 
-## Workspace crates
+## Modules & features
 
-| Crate | Purpose |
-| --- | --- |
-| [`raso`](crates/raso) | Feature-gated facade: `pca`, `svd`, `kernel-pca`, `mds`, `spectral`, `isomap`, `pacmap`, `umap`, `tsne`, `hdbscan`, `cluster`, and `parallel` |
-| [`raso-cluster`](crates/raso-cluster) | K-means++, exact DBSCAN, full hierarchical linkage trees, Gaussian EM with four covariance types |
-| [`raso-pca`](crates/raso-pca) | Exact centered PCA, low-rank PPCA EM, uncentered truncated SVD and kernel PCA |
-| [`raso-mds`](crates/raso-mds) | Classical MDS from features or precomputed distances |
-| [`raso-manifold`](crates/raso-manifold) | Spectral embedding (Laplacian Eigenmaps), reusable exact kNN graph and Isomap |
-| [`raso-pacmap`](crates/raso-pacmap) | Exact-neighbor PaCMAP with three-phase optimization |
-| [`raso-tsne`](crates/raso-tsne) | Exact t-SNE |
-| [`raso-umap`](crates/raso-umap) | Pure-Rust UMAP dimensionality reduction |
-| [`raso-hdbscan`](crates/raso-hdbscan) | Pure-Rust HDBSCAN density-based clustering (EOM and Leaf selection, membership probabilities, persistence) |
+All algorithms live in one `raso` crate organized into two feature-gated namespaces (individual algorithm features are additive, and `parallel` enables Rayon):
+
+| Module | Features | Algorithms |
+| --- | --- | --- |
+| `raso::projection` | `projection` (`pca`, `svd`, `kernel-pca`, `mds`, `spectral`, `isomap`, `pacmap`, `tsne`, `umap`) | PCA, PPCA, Truncated SVD, Kernel PCA, Classical MDS, Spectral Embedding, Isomap, PaCMAP, t-SNE, UMAP |
+| `raso::cluster` | `cluster` (`hdbscan`, `kmeans`, `dbscan`, `agglomerative`, `gmm`) | HDBSCAN, k-Means (k-Means++), DBSCAN, Agglomerative (Ward/Complete/Average/Single), Gaussian Mixture Models |
 
 ## Browser comparison
 
@@ -120,7 +117,7 @@ bun run build
 
 ```rust
 use ndarray::array;
-use raso::{pca::{Pca, Ppca}, mds::Mds};
+use raso::projection::{Mds, Pca, Ppca};
 
 let x = array![[1., 0., 0.], [-1., 0., 0.],
                [0., 2., 0.], [0., -2., 0.],
@@ -140,8 +137,7 @@ let coords = Mds::new().n_components(2).fit_transform(x.view())?;
 ### Truncated SVD, Kernel PCA, Spectral Embedding, Isomap, and PaCMAP
 
 ```rust
-use raso::{svd::TruncatedSvd, kernel_pca::{Kernel, KernelPca},
-           spectral::SpectralEmbedding, isomap::Isomap, pacmap::Pacmap};
+use raso::projection::{Isomap, Kernel, KernelPca, Pacmap, SpectralEmbedding, TruncatedSvd};
 // x is an ndarray feature matrix; choose k < n_samples for graph methods.
 let linear = TruncatedSvd::new().n_components(2).fit_transform(x.view())?;
 let nonlinear = KernelPca::new().n_components(2)
@@ -169,10 +165,10 @@ Reference provenance and numerical fixtures live in [docs/](docs/) (`tests-pca.m
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo test --workspace --no-default-features
-cargo check --workspace --no-default-features --target wasm32-unknown-unknown
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo test --no-default-features --features projection,cluster
+cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
 ```
 
 ## Roadmap
