@@ -47,6 +47,7 @@ thiserror = "2"
 approx = "0.5"
 proptest = "1"
 rand = { version = "0.9", features = ["std_rng"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
 rand_distr = "0.5"
 
 [profile.test]
@@ -121,3 +122,59 @@ required-features = ["gmm"]
 [[test]]
 name = "cluster_metrics"
 required-features = ["dbscan", "agglomerative"]
+
+[[test]]
+name = "pca_reference"
+required-features = ["pca"]
+
+[[test]]
+name = "agglomerative_reference"
+required-features = ["agglomerative"]
+
+[[test]]
+name = "dbscan_reference"
+required-features = ["dbscan"]
+
+[[test]]
+name = "hdbscan_reference"
+required-features = ["hdbscan"]
+
+[[test]]
+name = "mds_reference"
+required-features = ["mds"]
+
+[[test]]
+name = "truncated_svd_reference"
+required-features = ["svd"]
+
+[[test]]
+name = "kernel_pca_reference"
+required-features = ["kernel-pca"]
+
+[[test]]
+name = "isomap_reference"
+required-features = ["isomap"]
+
+[[test]]
+name = "spectral_reference"
+required-features = ["spectral"]
+
+[[test]]
+name = "ppca_reference"
+required-features = ["pca"]
+
+[[test]]
+name = "kmeans_reference"
+required-features = ["kmeans"]
+
+[[test]]
+name = "gmm_reference"
+required-features = ["gmm"]
+
+[[test]]
+name = "tsne_reference"
+required-features = ["tsne"]
+
+[[test]]
+name = "pacmap_reference"
+required-features = ["pacmap"]

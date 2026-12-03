@@ -45,3 +45,9 @@ separations 1e12, 1e150 and 1e154. Exact component centers and regularization
 must survive both centered-moment calculations and vanishing competing
 component densities. All covariance types must retain the closed-form finite
 mixture log likelihood. Zero responsibility rows must not corrupt moments.
+
+## Gaussian mixture reference suite (`tests/gmm_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/gmm/` come from scikit-learn (`tol=1e-14`, 10 restarts) and mclust 6.1.4 (GPL, only run) for single-component, separated, overlapping and (scikit-learn only) regularised data over all four covariance types. Means, weights, covariances and responsibilities use 1e-6 (EM stopping bound); log likelihood, AIC and BIC use 1e-9. mclust's BIC is negated and it reports no AIC. No divergence or disagreement.
+
+raso has no initial weights, means or precisions setters, so upstream cases that start EM from given parameters are not reproduced; the ported prediction cases let raso initialise itself. Not ported: warm start, sampling, sufficient-statistic internals.

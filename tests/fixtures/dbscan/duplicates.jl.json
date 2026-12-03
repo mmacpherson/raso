@@ -1,0 +1,6 @@
+{
+ "generator": "tests/fixtures/generate/julia/dbscan.jl",
+ "packages": {"Clustering":"0.15.8","Distances":"0.10.12","julia":"1.13.4"},
+ "generated": "2026-12-02",
+ "runs": [{"core":[0,1,2,3,4,7,8,9,10],"eps":0.5,"labels":[0,0,0,0,0,-1,-1,1,1,1,1,-1],"metric":"euclidean","min_samples":4},{"core":[0,1,2,3,4,5,6,7,8,9,10],"eps":1.0,"labels":[0,0,0,0,0,0,0,1,1,1,1,-1],"metric":"euclidean","min_samples":3},{"core":[0,1,2,3,4,5,6],"eps":1.0,"labels":[0,0,0,0,0,0,0,-1,-1,-1,-1,-1],"metric":"euclidean","min_samples":7}]
+}
