@@ -23,16 +23,18 @@ Cases ported from pacmap 0.9.1 (Apache-2.0), rewritten in Rust; see `THIRD_PARTY
 - the phase-weight schedule at every iteration for five `num_iters` settings (1e-12 relative);
 - loss and gradient multiplier per pair kind, weight and distance (1e-6 relative: the reference computes in float32);
 - neighbour pairs, in order, from the reference's own scaling and selection functions on exact neighbours and from a default faiss fit; both agree with raso;
-- embedding quality: trustworthiness and 10-nearest-neighbour preservation on three datasets, against the package default (PCA start) and a random start.
+- embedding quality: trustworthiness and 10-nearest-neighbour preservation on three datasets: raso's default against the package default (PCA start), and `init(PacmapInit::Random)` against its random start.
 
 Quality margin rule, fixed before raso values were computed: the mean of 10 raso seeds must lie within one observed range (max minus min over 20 reference seeds) of the reference mean.
 
 | Behaviour | Status | Conversion or note |
 |---|---|---|
-| Weight schedule, pair loss and gradient, neighbour pairs, quality (up to 12 dimensions) | matches reference |  |
-| Pair counts with few samples | open (being fixed) | raso is to match the reference's rebalancing |
+| Weight schedule, pair loss and gradient, neighbour pairs, quality | matches reference |  |
+| Pair counts, including with few samples | matches reference | raso rebalances them as pacmap 0.9.1 does |
 | Default seed | intended difference | raso is deterministic; vary `random_state` for the reference's behaviour |
-| Input above 100 dimensions; PCA initialisation | open | Reference applies truncated SVD and starts from PCA |
+| Fewer than four samples; PCA start impossible | intended difference | Where the reference raises, raso keeps clamped pair counts or falls back to a random start (not asserted by a reference test) |
+
+PaCMAP has a single reference, the authors' package; no second independent implementation cross-checks it.
 
 Not covered: non-Euclidean distances, transform, persistence.
 
@@ -40,10 +42,11 @@ Not covered: non-Euclidean distances, transform, persistence.
 
 Fixtures in `tests/fixtures/pacmap_highdim/` come from pacmap 0.9.1 on 150 rows with 99, 100, 101 and 300 features, rebuilt in both languages from an integer recipe. What the reference does, with source lines at tag v0.9.1, is recorded at the top of `tests/fixtures/generate/pacmap_highdim.py`: above 100 features (strictly) and with `apply_pca` (the default) it centres the columns and replaces the data by scikit-learn's randomized `TruncatedSVD(100)` scores, starting the layout from 0.01 times the first two; otherwise it min-max scales, centres, and starts from PCA. Each fixture stores neighbour lists from the reference's rules on an exact decomposition (the target), from the unseeded default fit and without the reduction, the exact PCA start, and quality over 20 seeds for default/no-PCA crossed with PCA/random start.
 
-Measured on the merged branch before the change (not asserted): at 300 features raso's neighbour sets overlap the reference default's by 0.938 (the exact reduction's by 0.940, the unreduced reference's by 1.000); at 101 and below all overlaps are 1.000. Trustworthiness and neighbour preservation are within the reference spread at every size on this recipe.
+raso reduces with an exact decomposition. Held for each size: the default neighbour sets equal the exact reduction's and agree with it at least as well as the worst reference seed does; the default start equals the exact one to 1e-9, given the float32-rounded input the reference works on; with `apply_pca(false)` the neighbour lists equal the unreduced reference's; quality is within the margin for all four combinations of reduction and start.
 
 | Behaviour | Status | Conversion or note |
 |---|---|---|
-| Neighbour sets up to 101 features; without reduction at any size; quality | matches reference | |
-| Reduction to 100 dimensions above 100 features | open (being fixed) | Neighbour sets differ at 300 features |
-| PCA start | open (being fixed) | Not observable through the public API; `exact_default_start` holds the target |
+| Neighbour sets, with and without reduction; quality | matches reference |  |
+| Reduction to 100 dimensions above 100 features | matches reference | Exact where the reference's SVD is randomized |
+| PCA start | matches reference | Exact decomposition; the reference's is in float32 |
+| `apply_pca(false)` with `PacmapInit::Random` | raso option | Reproduces raso 0.3.0 output (not asserted by a reference test) |

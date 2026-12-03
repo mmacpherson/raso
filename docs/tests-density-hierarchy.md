@@ -32,7 +32,7 @@ Fixtures in `tests/fixtures/agglomerative/` cover blobs, uniform 2-D, high-dimen
 | Behaviour | Status | Conversion or note |
 |---|---|---|
 | Trees, heights, cuts without ties; duplicate points | matches reference |  |
-| Tie order on the integer grid | open (being fixed) | To match SciPy. R `hclust` also lists some equal-height merges in another order, with the same tree |
+| Tie order on the integer grid | matches reference | As SciPy. R `hclust` also lists some equal-height merges in another order, with the same tree |
 | Zero vector under cosine distance | intended difference | 0 between two zero vectors, 1 to a non-zero one; scikit-learn raises. Remove zero rows to compare |
 
 Not ported: connectivity constraints, distance thresholds, precomputed distances, weighted/centroid/median linkage, leaf ordering and dendrogram utilities.
@@ -66,7 +66,7 @@ Reference conventions and disagreements:
 | Labels, probabilities, persistence vs hdbscan without ties | matches reference |  |
 | `allow_single_cluster` with a sole root cluster | matches reference | Fixed; formerly labelled every point |
 | `min_samples` | intended difference from scikit-learn | scikit-learn's value is raso's plus one; hdbscan agrees with raso |
-| Tied mutual-reachability distances | intended difference | raso's deterministic order, pinned by a snapshot of its own output; no conversion |
+| Tied mutual-reachability distances | intended difference | raso's deterministic order; its nine affected runs equal hdbscan's linkage, condensing and extraction run on a spanning tree with that order (`on_raso_tree.json`); no parameter conversion |
 | Persistence of a cluster promoted by epsilon | intended difference | raso reports own stability; hdbscan under EOM reports the propagated sum. Fixture `own_persistence` converts |
 | `min_samples` above n | intended difference from scikit-learn | Clamped, as hdbscan does |
 | Non-finite rows | intended difference | Rejected. Dropping them and labelling -1 reproduces hdbscan |

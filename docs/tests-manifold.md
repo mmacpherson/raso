@@ -39,4 +39,4 @@ Cases ported from scikit-learn 1.9.1 (BSD-3-Clause). Fixtures in `tests/fixtures
 | Eigenvalues and embeddings on a shared affinity | matches reference |  |
 | `n_neighbors` in `SpectralEmbedding` | intended difference | Self excluded; scikit-learn's value is raso's plus one |
 | Disconnected affinity graph | intended difference | raso errors |
-| Affinity asymmetric only at round-off | open (being fixed) | The golden weighted fixture is symmetrised |
+| Affinity asymmetric only at round-off | matches reference | Accepted, as scikit-learn does |
