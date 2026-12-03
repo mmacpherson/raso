@@ -19,7 +19,7 @@ pub mod tsne;
 pub mod umap;
 
 #[cfg(feature = "pca")]
-pub use pca::{Pca, Ppca};
+pub use pca::{Pca, Ppca, PpcaSolver, PpcaStop};
 
 #[cfg(feature = "svd")]
 pub use pca::TruncatedSvd;

@@ -47,6 +47,11 @@ pub enum PpcaSolver {
     /// Expectation maximization (Appendix B, equations 25–28). Never forms a
     /// square matrix larger than `k × k`: an iteration costs
     /// `O(n*d*k + (n+d)*k*k + k*k*k)`. Prefer it when both `n` and `d` are large.
+    ///
+    /// A component whose variance equals the noise variance converges only
+    /// sublinearly: its loading shrinks toward zero without reaching the
+    /// noise-level cutoff within a practical `max_iter`, and then
+    /// [`Ppca::stop_reason`] reports `MaxIter`. The closed form is exact there.
     Em,
 }
 
@@ -268,10 +273,23 @@ impl Ppca {
             n_iter,
         } = fit;
         let history: Vec<f64> = history.into_iter().map(|v| v - jacobian).collect();
+        // One noise-level rule for every method: the largest variance is the
+        // largest W'W eigenvalue plus the noise (exact for the closed form).
+        let largest_variance = symmetric_eigen(w.t().dot(&w))
+            .map_err(|_| PpcaError::NoConvergence)?
+            .0
+            .iter()
+            .fold(0.0_f64, |m, &v| m.max(v))
+            + noise;
+        let tolerance = noise_level_tolerance(n, d, largest_variance);
+        let w = match self.solver {
+            PpcaSolver::ClosedForm => w,
+            PpcaSolver::Em => drop_noise_directions(&w, tolerance)?,
+        };
         let (inv_m, _) = inverse_spd(&latent_covariance(&w, noise))?;
         let posterior = inv_m.dot(&w.t());
         let components = w.t().mapv(|v| v * scale);
-        let reconstruction = optimal_reconstruction(&w, noise)?.dot(&components);
+        let reconstruction = optimal_reconstruction(&w, noise, tolerance)?.dot(&components);
         let noise_std = noise.sqrt() * scale;
         let noise_variance = noise_std * noise_std;
         if noise_variance.is_finite() && noise_variance <= 0.0 {
@@ -394,12 +412,17 @@ impl Ppca {
     /// the orthogonal projection of `x` onto the span of the loadings, which is
     /// the PCA reconstruction with the same number of components.
     ///
-    /// `(W'W)^+` is a pseudo-inverse: latent directions whose squared loading
-    /// norm is at most `n_components * EPSILON` times the largest are treated
-    /// as absent. Such directions arise when a component's variance does not
-    /// exceed the noise variance (the closed form then sets that loading column
-    /// to zero); they carry no information, so the projection is onto the
-    /// remaining, lower-dimensional span and that axis is not recovered.
+    /// A component is at the noise level when its variance exceeds the noise
+    /// variance by at most `max(n_samples, n_features) * EPSILON` times the
+    /// largest component variance (the eigenvalues of `W'W` are those
+    /// excesses). The fit removes such loadings: the closed form sets the
+    /// column to exactly zero, and EM projects the direction out of `W`. So
+    /// [`transform`](Self::transform) gives them a zero coordinate,
+    /// [`observation_mean`](Self::observation_mean) adds nothing along them,
+    /// and here `(W'W)^+` is a pseudo-inverse with the same cutoff: the
+    /// projection is onto the remaining, lower-dimensional span and that axis
+    /// is not recovered. The rule compares eigenvalues, not loading entries,
+    /// so it gives the same result for any rotation of the data.
     pub fn inverse_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
         let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
         check_columns(data, state.reconstruction.nrows())?;
@@ -433,12 +456,14 @@ fn add_mean(mut result: Array2<f64>, mean: &Array1<f64>) -> Result<Array2<f64>, 
 /// latent directions retained by the pseudo-inverse. Rotation invariant: for
 /// `W R` with `R` orthogonal the reconstruction `W (W'W)^+ M z` is unchanged
 /// because posterior means rotate to `R' z`.
-fn optimal_reconstruction(w: &Array2<f64>, noise: f64) -> Result<Array2<f64>, PpcaError> {
+fn optimal_reconstruction(
+    w: &Array2<f64>,
+    noise: f64,
+    cutoff: f64,
+) -> Result<Array2<f64>, PpcaError> {
     let k = w.ncols();
     let gram = w.t().dot(w);
     let (values, vectors) = symmetric_eigen(gram).map_err(|_| PpcaError::NoConvergence)?;
-    let largest = values.iter().fold(0.0_f64, |m, v| m.max(*v));
-    let cutoff = largest * k as f64 * f64::EPSILON;
     let mut result = Array2::<f64>::zeros((k, k));
     for (j, &value) in values.iter().enumerate() {
         if value <= cutoff {
@@ -454,6 +479,48 @@ fn optimal_reconstruction(w: &Array2<f64>, noise: f64) -> Result<Array2<f64>, Pp
     }
     // Symmetric, so it is its own transpose.
     Ok(result)
+}
+
+/// Largest excess of an eigenvalue over the noise variance that is treated as
+/// zero: `max(n, d) * EPSILON * largest_variance`, in the units of the
+/// sample covariance.
+///
+/// This is the rank tolerance LAPACK-based `pinv`/`matrix_rank` use for the
+/// singular values of the `n x d` data, carried over to the covariance
+/// spectrum: rounding in forming and diagonalizing the covariance perturbs
+/// every eigenvalue by up to a small multiple of `EPSILON * largest_variance`,
+/// with a growth factor bounded by the summation length and the dimension. A
+/// component whose variance exceeds the noise variance by less than that
+/// cannot be told apart from one that equals it, and its direction within the
+/// noise subspace is arbitrary. The comparison is between eigenvalues, so it
+/// is invariant under rotation of the data.
+fn noise_level_tolerance(n: usize, d: usize, largest_variance: f64) -> f64 {
+    n.max(d) as f64 * f64::EPSILON * largest_variance
+}
+
+/// Removes latent directions of `w` whose `W'W` eigenvalue (a component's
+/// variance in excess of the noise) is within `tolerance` of zero, leaving
+/// `W` unchanged when none are. The closed form applies the same rule to its
+/// eigenvalues directly; this is for EM, whose loadings are not orthogonal.
+fn drop_noise_directions(w: &Array2<f64>, tolerance: f64) -> Result<Array2<f64>, PpcaError> {
+    let k = w.ncols();
+    let (values, vectors) = symmetric_eigen(w.t().dot(w)).map_err(|_| PpcaError::NoConvergence)?;
+    if values.iter().all(|&v| v > tolerance) {
+        return Ok(w.clone());
+    }
+    let mut keep = Array2::<f64>::zeros((k, k));
+    for (j, &value) in values.iter().enumerate() {
+        if value <= tolerance {
+            continue;
+        }
+        let v = vectors.column(j);
+        for a in 0..k {
+            for b in 0..k {
+                keep[[a, b]] += v[a] * v[b];
+            }
+        }
+    }
+    Ok(w.dot(&keep))
 }
 
 fn check_columns(data: ArrayView2<'_, f64>, expected: usize) -> Result<(), PpcaError> {
@@ -625,10 +692,11 @@ fn closed_form(x: &Array2<f64>, k: usize, floor: f64) -> Result<(Array2<f64>, f6
     // With the Gram matrix the d - n remaining covariance eigenvalues are zero.
     let discarded: f64 = values.iter().skip(k).map(|v| v.max(0.0)).sum();
     let noise = (discarded / (d - k) as f64).max(floor);
+    let tolerance = noise_level_tolerance(n, d, values[0].max(0.0));
     let mut w = Array2::<f64>::zeros((d, k));
     for j in 0..k {
         let excess = values[j] - noise;
-        if excess <= 0.0 {
+        if excess <= tolerance {
             continue;
         }
         let mut axis = if use_gram {
@@ -650,4 +718,72 @@ fn closed_form(x: &Array2<f64>, k: usize, floor: f64) -> Result<(Array2<f64>, f6
         w.column_mut(j).assign(&axis);
     }
     Ok((w, noise))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Covariance diag(9, 4, 4, 4) with divisor n: the second component sits
+    /// exactly at the noise variance 4.
+    fn degenerate() -> Array2<f64> {
+        Array2::from_shape_fn((8, 4), |(i, j)| {
+            let amplitude = if j == 0 { 6.0 } else { 4.0 };
+            match (i / 2 == j, i % 2) {
+                (false, _) => 0.0,
+                (true, 0) => amplitude,
+                (true, _) => -amplitude,
+            }
+        })
+    }
+
+    /// A deterministic rotation: Givens rotations in every coordinate plane
+    /// with angles drawn from `seed`.
+    fn rotation(seed: usize) -> Array2<f64> {
+        let mut r = Array2::<f64>::eye(4);
+        let mut angle = 0.37 + seed as f64 * 0.731;
+        for p in 0..4 {
+            for q in (p + 1)..4 {
+                angle = (angle * 1.618_033_988_75 + 0.5).rem_euclid(std::f64::consts::TAU);
+                let (s, c) = angle.sin_cos();
+                let mut g = Array2::<f64>::eye(4);
+                g[[p, p]] = c;
+                g[[q, q]] = c;
+                g[[p, q]] = -s;
+                g[[q, p]] = s;
+                r = r.dot(&g);
+            }
+        }
+        r
+    }
+
+    #[test]
+    fn noise_level_component_is_left_out_under_rotation() {
+        let base = degenerate();
+        for seed in 0..500 {
+            let r = rotation(seed);
+            let x = base.dot(&r.t());
+            let mut model = Ppca::new();
+            let z = model.fit_transform(x.view()).unwrap();
+            let w = model.components().unwrap();
+            assert!(w.row(1).iter().all(|&v| v == 0.0), "seed {seed}: {w}");
+            assert!(z.column(1).iter().all(|&v| v == 0.0), "seed {seed}");
+            let rebuilt = model.inverse_transform(z.view()).unwrap().dot(&r);
+            let shrunk = model.observation_mean(z.view()).unwrap().dot(&r);
+            for ((i, j), &v) in base.indexed_iter() {
+                let kept = if j == 0 { v } else { 0.0 };
+                assert!((rebuilt[[i, j]] - kept).abs() <= 1e-12, "seed {seed}");
+                assert!(
+                    (shrunk[[i, j]] - kept * 5.0 / 9.0).abs() <= 1e-12,
+                    "seed {seed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tolerance_scales_with_spectrum_and_size() {
+        assert_eq!(noise_level_tolerance(8, 4, 9.0), 8.0 * f64::EPSILON * 9.0);
+        assert_eq!(noise_level_tolerance(3, 50, 1.0), 50.0 * f64::EPSILON);
+    }
 }
