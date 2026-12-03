@@ -240,9 +240,7 @@ impl Agglomerative {
                 }
                 let next = self.update(d.get(i, x), d.get(i, y), height, nx, ny, ni);
                 if !next.is_finite() {
-                    return Err(ClusterError::NumericalError(
-                        "linkage distance exceeds f64 range",
-                    ));
+                    return Err(ClusterError::NumericalOverflow);
                 }
                 d.set(i, y, next);
             }

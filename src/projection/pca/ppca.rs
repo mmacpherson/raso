@@ -13,18 +13,22 @@ use thiserror::Error;
 pub enum PpcaError {
     #[error("PPCA requires at least two samples and one feature")]
     InvalidShape,
-    #[error("n_components must be positive, less than n_features, and less than n_samples")]
-    InvalidComponents,
+    #[error(
+        "n_components must be positive, less than n_features, and less than n_samples, got {0}"
+    )]
+    InvalidComponents(usize),
     #[error("max_iter must be positive and tol must be finite and positive")]
     InvalidOptimization,
     #[error("input contains a non-finite value")]
     NonFiniteInput,
-    #[error("model has not been fit")]
-    NotFit,
-    #[error("input has {got} columns, expected {expected}")]
-    DimensionMismatch { expected: usize, got: usize },
-    #[error("PPCA exceeded the representable numerical range")]
-    NumericalFailure,
+    #[error("model has not been fitted")]
+    NotFitted,
+    #[error("input has {got} features, expected {expected}")]
+    FeatureMismatch { expected: usize, got: usize },
+    #[error("numerical result is outside the finite f64 range")]
+    NumericalOverflow,
+    #[error("fitted noise variance or latent covariance is not positive definite")]
+    NotPositiveDefinite,
     #[error("symmetric eigensolver did not converge")]
     NoConvergence,
 }
@@ -232,7 +236,7 @@ impl Ppca {
             return Err(PpcaError::InvalidShape);
         }
         if k == 0 || k >= d || k >= n {
-            return Err(PpcaError::InvalidComponents);
+            return Err(PpcaError::InvalidComponents(k));
         }
         if self.max_iter == 0 || !self.tol.is_finite() || self.tol <= 0.0 {
             return Err(PpcaError::InvalidOptimization);
@@ -270,13 +274,15 @@ impl Ppca {
         let reconstruction = optimal_reconstruction(&w, noise)?.dot(&components);
         let noise_std = noise.sqrt() * scale;
         let noise_variance = noise_std * noise_std;
+        if noise_variance.is_finite() && noise_variance <= 0.0 {
+            return Err(PpcaError::NotPositiveDefinite);
+        }
         if !noise_variance.is_finite()
-            || noise_variance <= 0.0
             || !components.iter().all(|v| v.is_finite())
             || !reconstruction.iter().all(|v| v.is_finite())
             || !history.iter().all(|v| v.is_finite())
         {
-            return Err(PpcaError::NumericalFailure);
+            return Err(PpcaError::NumericalOverflow);
         }
         self.state = Some(FittedState {
             mean,
@@ -374,7 +380,7 @@ impl Ppca {
     }
 
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
-        let state = self.state.as_ref().ok_or(PpcaError::NotFit)?;
+        let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
         check_columns(data, state.mean.len())?;
         let centered = Array2::from_shape_fn(data.dim(), |(i, j)| {
             (data[[i, j]] - state.mean[j]) / state.scale
@@ -395,7 +401,7 @@ impl Ppca {
     /// to zero); they carry no information, so the projection is onto the
     /// remaining, lower-dimensional span and that axis is not recovered.
     pub fn inverse_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
-        let state = self.state.as_ref().ok_or(PpcaError::NotFit)?;
+        let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
         check_columns(data, state.reconstruction.nrows())?;
         add_mean(data.dot(&state.reconstruction), &state.mean)
     }
@@ -409,7 +415,7 @@ impl Ppca {
     /// pair converges to the mean. Use [`Ppca::inverse_transform`] to
     /// reconstruct observations.
     pub fn observation_mean(&self, latent: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
-        let state = self.state.as_ref().ok_or(PpcaError::NotFit)?;
+        let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
         check_columns(latent, state.components.nrows())?;
         add_mean(latent.dot(&state.components), &state.mean)
     }
@@ -452,7 +458,7 @@ fn optimal_reconstruction(w: &Array2<f64>, noise: f64) -> Result<Array2<f64>, Pp
 
 fn check_columns(data: ArrayView2<'_, f64>, expected: usize) -> Result<(), PpcaError> {
     if data.ncols() != expected {
-        return Err(PpcaError::DimensionMismatch {
+        return Err(PpcaError::FeatureMismatch {
             expected,
             got: data.ncols(),
         });
@@ -472,7 +478,7 @@ fn checked_output(data: Array2<f64>) -> Result<Array2<f64>, PpcaError> {
     if data.iter().all(|v| v.is_finite()) {
         Ok(data)
     } else {
-        Err(PpcaError::NumericalFailure)
+        Err(PpcaError::NumericalOverflow)
     }
 }
 
@@ -502,7 +508,7 @@ fn center_scaled(data: ArrayView2<'_, f64>) -> Result<(Array1<f64>, Array2<f64>,
     let mut centered = Array2::from_shape_fn((n, d), |(i, j)| data[[i, j]] - mean[j]);
     let scale = centered.iter().map(|v| v.abs()).fold(0.0, f64::max);
     if !scale.is_finite() || !mean.iter().all(|v: &f64| v.is_finite()) {
-        return Err(PpcaError::NumericalFailure);
+        return Err(PpcaError::NumericalOverflow);
     }
     let scale = if scale == 0.0 { 1.0 } else { scale };
     centered.mapv_inplace(|v| v / scale);
@@ -540,8 +546,11 @@ fn inverse_spd(matrix: &Array2<f64>) -> Result<(Array2<f64>, f64), PpcaError> {
                 value -= lower[[i, p]] * lower[[j, p]];
             }
             if i == j {
-                if !value.is_finite() || value <= 0.0 {
-                    return Err(PpcaError::NumericalFailure);
+                if !value.is_finite() {
+                    return Err(PpcaError::NumericalOverflow);
+                }
+                if value <= 0.0 {
+                    return Err(PpcaError::NotPositiveDefinite);
                 }
                 lower[[i, j]] = value.sqrt();
             } else {
@@ -585,7 +594,7 @@ fn likelihood(data: &Array2<f64>, w: &Array2<f64>, noise: f64) -> Result<f64, Pp
     if value.is_finite() {
         Ok(value)
     } else {
-        Err(PpcaError::NumericalFailure)
+        Err(PpcaError::NumericalOverflow)
     }
 }
 

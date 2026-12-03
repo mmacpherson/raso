@@ -36,9 +36,9 @@ pub enum UmapError {
     #[error("input contains non-finite values (NaN or Inf)")]
     NonFiniteInput,
 
-    #[error("model has not been fit — call fit() before transform()")]
-    NotFit,
+    #[error("model has not been fitted")]
+    NotFitted,
 
-    #[error("transform input has {got} features, expected {expected}")]
-    DimensionMismatch { expected: usize, got: usize },
+    #[error("input has {got} features, expected {expected}")]
+    FeatureMismatch { expected: usize, got: usize },
 }

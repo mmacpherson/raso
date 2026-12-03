@@ -15,7 +15,10 @@ pub(crate) fn validate_predict(
     features: usize,
 ) -> Result<(), ClusterError> {
     if data.ncols() != features {
-        return Err(ClusterError::FeatureMismatch);
+        return Err(ClusterError::FeatureMismatch {
+            expected: features,
+            got: data.ncols(),
+        });
     }
     if data.iter().any(|x| !x.is_finite()) {
         return Err(ClusterError::NonFiniteInput);

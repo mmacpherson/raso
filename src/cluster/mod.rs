@@ -58,8 +58,10 @@ pub enum ClusterError {
     InvalidParameter(&'static str),
     #[error("estimator is not fitted")]
     NotFitted,
-    #[error("feature count does not match")]
-    FeatureMismatch,
+    #[error("input has {got} features, expected {expected}")]
+    FeatureMismatch { expected: usize, got: usize },
+    #[error("numerical result is outside the finite f64 range")]
+    NumericalOverflow,
     #[error("numerical failure: {0}")]
     NumericalError(&'static str),
 }
@@ -69,11 +71,11 @@ impl From<crate::metric::DistanceError> for ClusterError {
     fn from(error: crate::metric::DistanceError) -> Self {
         use crate::metric::DistanceError;
         match error {
-            DistanceError::FeatureMismatch => Self::FeatureMismatch,
-            DistanceError::NonFiniteInput => Self::NonFiniteInput,
-            DistanceError::Overflow => {
-                Self::NumericalError("distance exceeds floating-point range")
+            DistanceError::FeatureMismatch { expected, got } => {
+                Self::FeatureMismatch { expected, got }
             }
+            DistanceError::NonFiniteInput => Self::NonFiniteInput,
+            DistanceError::Overflow => Self::NumericalOverflow,
         }
     }
 }

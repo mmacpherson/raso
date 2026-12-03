@@ -21,7 +21,7 @@ pub(crate) fn distance(
     if d.is_finite() {
         Ok(d)
     } else {
-        Err(ManifoldError::NumericalRange)
+        Err(ManifoldError::NumericalOverflow)
     }
 }
 
@@ -92,7 +92,7 @@ impl KnnGraph {
             }
         }
         if d.iter().any(|v| !v.is_finite()) {
-            return Err(ManifoldError::NumericalRange);
+            return Err(ManifoldError::NumericalOverflow);
         }
         Ok(d)
     }

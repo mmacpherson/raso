@@ -26,8 +26,8 @@ pub enum DistanceMetric {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum DistanceError {
-    #[error("vectors have different lengths")]
-    FeatureMismatch,
+    #[error("vectors have different lengths: {expected} and {got}")]
+    FeatureMismatch { expected: usize, got: usize },
     #[error("input contains non-finite values")]
     NonFiniteInput,
     #[error("distance exceeds floating-point range")]
@@ -46,7 +46,10 @@ impl DistanceMetric {
         b: ArrayView1<'_, f64>,
     ) -> Result<f64, DistanceError> {
         if a.len() != b.len() {
-            return Err(DistanceError::FeatureMismatch);
+            return Err(DistanceError::FeatureMismatch {
+                expected: a.len(),
+                got: b.len(),
+            });
         }
         if a.iter().chain(b.iter()).any(|v| !v.is_finite()) {
             return Err(DistanceError::NonFiniteInput);
@@ -113,7 +116,10 @@ mod tests {
         let m = DistanceMetric::Manhattan;
         assert_eq!(
             m.distance(a.view(), b.view()),
-            Err(DistanceError::FeatureMismatch)
+            Err(DistanceError::FeatureMismatch {
+                expected: 1,
+                got: 2
+            })
         );
         assert_eq!(
             m.distance(nan.view(), a.view()),

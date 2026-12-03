@@ -93,7 +93,7 @@ impl SpectralEmbedding {
             return Err(ManifoldError::InvalidAffinity);
         }
         if self.n_components == 0 || self.n_components >= n {
-            return Err(ManifoldError::InvalidComponents);
+            return Err(ManifoldError::InvalidComponents(self.n_components));
         }
         if a.iter().any(|v| !v.is_finite()) {
             return Err(ManifoldError::NonFiniteInput);
@@ -124,7 +124,7 @@ impl SpectralEmbedding {
         }
         let degrees = Array1::from_iter(a.rows().into_iter().map(|row| row.sum()));
         if degrees.iter().any(|d| !d.is_finite() || *d <= 0.0) {
-            return Err(ManifoldError::NumericalRange);
+            return Err(ManifoldError::NumericalOverflow);
         }
         let laplacian = Array2::from_shape_fn((n, n), |(i, j)| {
             if i == j {
@@ -141,7 +141,7 @@ impl SpectralEmbedding {
             vectors[[i, n - 2 - k]] / degrees[i].sqrt()
         });
         if embedding.iter().any(|v| !v.is_finite()) {
-            return Err(ManifoldError::NumericalRange);
+            return Err(ManifoldError::NumericalOverflow);
         }
         self.embedding = Some(embedding.clone());
         self.eigenvalues = Some(eigenvalues);

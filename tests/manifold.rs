@@ -375,7 +375,7 @@ fn connected_graph_shortest_path_overflow_is_a_numerical_error() {
     let graph = KnnGraph::from_data(x.view(), 2).unwrap();
     assert!(matches!(
         graph.shortest_paths(),
-        Err(ManifoldError::NumericalRange)
+        Err(ManifoldError::NumericalOverflow)
     ));
 }
 

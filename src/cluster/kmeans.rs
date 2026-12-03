@@ -156,9 +156,7 @@ impl KMeans {
                 }
                 c.mapv_inplace(|v| v / scale);
                 if c.iter().any(|v| !v.is_finite()) {
-                    return Err(ClusterError::NumericalError(
-                        "init_centers exceed floating-point range relative to the data",
-                    ));
+                    return Err(ClusterError::NumericalOverflow);
                 }
                 Some(c)
             }
@@ -227,7 +225,7 @@ impl KMeans {
             row += &origin;
         }
         if !centers.iter().all(|v| v.is_finite()) {
-            return Err(ClusterError::NumericalError("centroids overflow"));
+            return Err(ClusterError::NumericalOverflow);
         }
         // Recompute in original coordinates: rounding restored centers can change
         // assignments, especially near the precision limit of a large offset.
@@ -238,7 +236,7 @@ impl KMeans {
             inertia += distances[[i, c as usize]].powi(2);
         }
         if !inertia.is_finite() {
-            return Err(ClusterError::NumericalError("inertia overflow"));
+            return Err(ClusterError::NumericalOverflow);
         }
         self.centers = Some(centers);
         self.labels = Some(labels);
@@ -326,7 +324,7 @@ fn distances_to(
         for c in 0..centers.nrows() {
             let distance = euclidean_hypot(x.row(i), centers.row(c));
             if !distance.is_finite() {
-                return Err(ClusterError::NumericalError("distance overflow"));
+                return Err(ClusterError::NumericalOverflow);
             }
             output[[i, c]] = distance;
         }

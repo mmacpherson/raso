@@ -544,9 +544,7 @@ fn finite(x: f64) -> Result<f64, ClusterError> {
     if x.is_finite() {
         Ok(x)
     } else {
-        Err(ClusterError::NumericalError(
-            "Gaussian mixture arithmetic exceeded numerical range",
-        ))
+        Err(ClusterError::NumericalOverflow)
     }
 }
 fn mean_score(scores: &Array1<f64>) -> Result<f64, ClusterError> {

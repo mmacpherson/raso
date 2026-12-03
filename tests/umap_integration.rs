@@ -409,7 +409,7 @@ fn transform_wrong_dimensions_returns_error() {
 
     let bad = make_high_dim(5, 20, 99);
     let result = model.transform(bad.view());
-    assert!(matches!(result, Err(UmapError::DimensionMismatch { .. })));
+    assert!(matches!(result, Err(UmapError::FeatureMismatch { .. })));
 }
 
 #[test]
@@ -417,7 +417,7 @@ fn transform_before_fit_returns_error() {
     let model = Umap::new();
     let data = make_high_dim(5, 10, 42);
     let result = model.transform(data.view());
-    assert!(matches!(result, Err(UmapError::NotFit)));
+    assert!(matches!(result, Err(UmapError::NotFitted)));
 }
 
 #[test]

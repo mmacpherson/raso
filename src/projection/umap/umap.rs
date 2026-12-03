@@ -227,10 +227,10 @@ impl Umap {
 
     /// Transform new data points into the existing embedding space.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
-        let state = self.state.as_ref().ok_or(UmapError::NotFit)?;
+        let state = self.state.as_ref().ok_or(UmapError::NotFitted)?;
         let (n_new, n_features) = data.dim();
         if n_features != state.n_features {
-            return Err(UmapError::DimensionMismatch {
+            return Err(UmapError::FeatureMismatch {
                 expected: state.n_features,
                 got: n_features,
             });

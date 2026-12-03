@@ -35,8 +35,8 @@ pub enum KernelPcaError {
     NonFiniteInput,
     #[error("model has not been fitted")]
     NotFitted,
-    #[error("input has {got} columns, expected {expected}")]
-    DimensionMismatch { expected: usize, got: usize },
+    #[error("input has {got} features, expected {expected}")]
+    FeatureMismatch { expected: usize, got: usize },
     #[error("kernel or projection is outside the finite f64 range")]
     NumericalOverflow,
     #[error("symmetric eigensolver did not converge")]
@@ -175,7 +175,7 @@ impl KernelPca {
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, KernelPcaError> {
         let fit = self.fitted.as_ref().ok_or(KernelPcaError::NotFitted)?;
         if data.ncols() != fit.training.ncols() {
-            return Err(KernelPcaError::DimensionMismatch {
+            return Err(KernelPcaError::FeatureMismatch {
                 expected: fit.training.ncols(),
                 got: data.ncols(),
             });
