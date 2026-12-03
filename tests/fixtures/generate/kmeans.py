@@ -12,8 +12,12 @@ import numpy as np
 import sklearn
 from sklearn.cluster import KMeans
 from sklearn.datasets import make_blobs
+from threadpoolctl import threadpool_limits
 
 from _common import write
+
+# Threaded reductions change the last bits between runs.
+threadpool_limits(limits=1)
 
 
 def cases():
