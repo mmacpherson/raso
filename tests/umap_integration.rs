@@ -595,3 +595,57 @@ fn min_dist_above_spread_and_negative_learning_rate_are_rejected() {
             .is_ok()
     );
 }
+
+/// Codex's PR #19 boundary case: points on a circle with n_neighbors 2 give a
+/// cycle graph, whose first nontrivial Laplacian eigenvalue is double with the
+/// first sine/cosine pair as eigenspace. With zero epochs the result is the
+/// (rescaled) initialisation, so both columns must lie in that frequency on
+/// both sides of the dense/sparse solver boundary (100 dense, 101 sparse).
+#[test]
+fn spectral_init_on_a_circle_uses_the_first_frequency_on_both_solver_paths() {
+    for n in [100usize, 101] {
+        let x = Array2::from_shape_fn((n, 2), |(i, j)| {
+            let t = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
+            if j == 0 { t.cos() } else { t.sin() }
+        });
+        let mut model = Umap::new().n_neighbors(2).n_epochs(0).random_state(0);
+        let emb = model.fit_transform(x.view()).unwrap();
+        assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+        let (c, s): (Vec<f64>, Vec<f64>) = (0..n)
+            .map(|i| {
+                let t = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
+                (t.cos(), t.sin())
+            })
+            .unzip();
+        let unit = |v: &[f64]| {
+            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+            v.iter().map(|a| a / norm).collect::<Vec<f64>>()
+        };
+        let (c, s) = (unit(&c), unit(&s));
+        for col in 0..2 {
+            let mean = emb.column(col).sum() / n as f64;
+            let centred: Vec<f64> = emb.column(col).iter().map(|v| v - mean).collect();
+            let energy: f64 = centred.iter().map(|v| v * v).sum();
+            let dot = |b: &[f64]| centred.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+            let in_first = (dot(&c).powi(2) + dot(&s).powi(2)) / energy;
+            assert!(in_first > 0.9999, "n={n}, column {col}: {in_first}");
+        }
+    }
+}
+
+#[test]
+fn init_used_reports_the_requested_initialisation() {
+    let x = Array2::from_shape_fn((60, 3), |(i, j)| {
+        ((i * 7 + j * 3) % 11) as f64 + 0.1 * i as f64
+    });
+    let mut model = Umap::new().n_epochs(5).random_state(1);
+    assert_eq!(model.init_used(), None);
+    model.fit(x.view()).unwrap();
+    assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+    let mut model = Umap::new()
+        .n_epochs(5)
+        .random_state(1)
+        .init(UmapInit::Random);
+    model.fit(x.view()).unwrap();
+    assert_eq!(model.init_used(), Some(UmapInit::Random));
+}

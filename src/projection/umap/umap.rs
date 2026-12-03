@@ -13,6 +13,7 @@ struct FittedState {
     #[allow(dead_code)]
     graph: FuzzyGraph,
     embedding: Array2<f64>,
+    init_used: UmapInit,
     training_data: Array2<f64>,
     n_features: usize,
     a: f64,
@@ -192,7 +193,7 @@ impl Umap {
         // sampling; with `UmapInit::Random` the draws match the earlier
         // random-only initialisation.
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let init = initial_embedding(
+        let (init, init_used) = initial_embedding(
             self.init,
             data,
             self.metric,
@@ -216,6 +217,7 @@ impl Umap {
         self.state = Some(FittedState {
             graph,
             embedding,
+            init_used,
             training_data: data.to_owned(),
             n_features,
             a,
@@ -339,6 +341,14 @@ impl Umap {
         }
 
         Ok(result)
+    }
+
+    /// The initialisation the last fit actually used: the requested one,
+    /// except that [`UmapInit::Spectral`] reports [`UmapInit::Random`] when
+    /// the spectral layout fell back to random coordinates for all or part of
+    /// the graph (see [`UmapInit::Spectral`]). `None` before fitting.
+    pub fn init_used(&self) -> Option<UmapInit> {
+        self.state.as_ref().map(|s| s.init_used)
     }
 
     /// Access the fitted embedding, if available.

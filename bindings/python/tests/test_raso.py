@@ -79,6 +79,15 @@ def test_umap_fit_transform_and_transform():
     assert np.all(np.isfinite(proj))
 
 
+def test_umap_reports_the_initialisation_used():
+    t = np.linspace(0.0, 2.0 * np.pi, 60, endpoint=False)
+    x = np.column_stack([np.cos(t), np.sin(t), 0.1 * np.cos(3 * t)])
+    model = UMAP(n_neighbors=5, n_epochs=5, random_state=0)
+    assert model.init_used_ is None
+    model.fit(x)
+    assert model.init_used_ == "spectral"
+
+
 def test_umap_validation_errors():
     X = _make_blobs(10)
     with pytest.raises(ValueError, match="n_neighbors"):

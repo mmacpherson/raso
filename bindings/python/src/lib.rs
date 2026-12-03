@@ -9,7 +9,7 @@ use raso::cluster::hdbscan::{
 use raso::projection::mds::Mds as RustMds;
 use raso::projection::pca::{Pca as RustPca, Ppca as RustPpca};
 use raso::projection::tsne::{DistanceMetric as TsneMetric, Tsne as RustTsne};
-use raso::projection::umap::{DistanceMetric as UmapMetric, Umap as RustUmap};
+use raso::projection::umap::{DistanceMetric as UmapMetric, Umap as RustUmap, UmapInit};
 
 fn parse_umap_metric(metric: &str) -> PyResult<UmapMetric> {
     match metric {
@@ -127,6 +127,14 @@ impl PyUmapModel {
         self.inner
             .embedding()
             .map(|e| e.to_owned().into_pyarray(py))
+    }
+
+    /// "spectral" or "random": the initialisation the last fit actually used.
+    fn init_used(&self) -> Option<&'static str> {
+        self.inner.init_used().map(|init| match init {
+            UmapInit::Random => "random",
+            _ => "spectral",
+        })
     }
 }
 
