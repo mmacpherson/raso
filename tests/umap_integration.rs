@@ -1,7 +1,7 @@
 mod umap_helpers;
 
 use ndarray::{Array2, array};
-use raso::projection::umap::{DistanceMetric, Umap, UmapError};
+use raso::projection::umap::{DistanceMetric, Umap, UmapError, UmapInit};
 use umap_helpers::*;
 
 // ── Validation ───────────────────────────────────────────────────────
@@ -124,6 +124,66 @@ fn different_seeds_give_different_results() {
         .fit_transform(data.view())
         .unwrap();
     assert_ne!(e1, e2);
+}
+
+// ── Initialisation ───────────────────────────────────────────────────
+
+#[test]
+fn spectral_is_default_and_random_is_selectable() {
+    let (data, labels) = make_blobs(40, &[[0.0, 0.0], [8.0, 8.0], [16.0, 0.0]], 0.8, 5);
+    let fit = |model: Umap| {
+        model
+            .n_neighbors(10)
+            .random_state(3)
+            .fit_transform(data.view())
+            .unwrap()
+    };
+    let default = fit(Umap::new());
+    let spectral = fit(Umap::new().init(UmapInit::Spectral));
+    let random = fit(Umap::new().init(UmapInit::Random));
+    assert_eq!(default, spectral);
+    assert_ne!(spectral, random);
+    for e in [&spectral, &random] {
+        assert!(e.iter().all(|v| v.is_finite()));
+        assert!(cluster_separation_ratio(e.view(), &labels) > 1.5);
+    }
+}
+
+#[test]
+fn disconnected_graph_falls_back_to_multi_component_layout() {
+    // Tight, distant blobs with few neighbours give a fuzzy graph with one
+    // component per blob (six > 2 * n_components, so the component
+    // centroids are themselves laid out spectrally), plus a two-point blob
+    // too small for its own spectral layout.
+    let centers: Vec<[f64; 2]> = (0..6)
+        .map(|i| [30.0 * i as f64, 15.0 * (i % 2) as f64])
+        .collect();
+    let (mut data, mut labels) = make_blobs(20, &centers, 0.3, 11);
+    let extra = array![[500.0, 500.0], [500.2, 500.1]];
+    data.append(ndarray::Axis(0), extra.view()).unwrap();
+    labels.extend([6, 6]);
+    for seed in 0..3 {
+        let e = Umap::new()
+            .n_neighbors(4)
+            .random_state(seed)
+            .fit_transform(data.view())
+            .unwrap();
+        assert!(e.iter().all(|v| v.is_finite()));
+        assert!(cluster_separation_ratio(e.view(), &labels) > 1.5);
+    }
+}
+
+#[test]
+fn spectral_init_handles_n_components_at_sample_limit() {
+    // n_samples == n_components + 1 takes umap-learn's dense-eigh branch.
+    let data = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+    let e = Umap::new()
+        .n_neighbors(2)
+        .n_components(2)
+        .random_state(0)
+        .fit_transform(data.view())
+        .unwrap();
+    assert!(e.iter().all(|v| v.is_finite()));
 }
 
 // ── Cluster preservation: blobs ──────────────────────────────────────

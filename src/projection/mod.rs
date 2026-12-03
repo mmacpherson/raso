@@ -43,4 +43,4 @@ pub use pacmap::Pacmap;
 pub use tsne::Tsne;
 
 #[cfg(feature = "umap")]
-pub use umap::Umap;
+pub use umap::{Umap, UmapInit};

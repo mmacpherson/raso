@@ -5,7 +5,8 @@ use rand_chacha::ChaCha8Rng;
 use super::distance::DistanceMetric;
 use super::error::UmapError;
 use super::graph::{FuzzyGraph, find_sigma_from_dists, fuzzy_simplicial_set};
-use super::layout::{find_ab_params, optimize_layout};
+use super::init::{UmapInit, initial_embedding};
+use super::layout::{find_ab_params, optimize_layout_from};
 use super::nn::knn_search;
 
 struct FittedState {
@@ -16,6 +17,11 @@ struct FittedState {
     n_features: usize,
     a: f64,
     b: f64,
+}
+
+/// umap-learn's default epoch count (umap_.py:1839-1843).
+fn legacy_default_epochs(n_samples: usize) -> usize {
+    if n_samples <= 10_000 { 500 } else { 200 }
 }
 
 /// UMAP dimensionality reduction.
@@ -31,6 +37,7 @@ pub struct Umap {
     learning_rate: f64,
     negative_sample_rate: usize,
     random_state: Option<u64>,
+    init: UmapInit,
     state: Option<FittedState>,
 }
 
@@ -52,6 +59,7 @@ impl Umap {
             learning_rate: 1.0,
             negative_sample_rate: 5,
             random_state: None,
+            init: UmapInit::Spectral,
             state: None,
         }
     }
@@ -101,6 +109,12 @@ impl Umap {
         self
     }
 
+    /// Initialisation of the embedding (default [`UmapInit::Spectral`]).
+    pub fn init(mut self, init: UmapInit) -> Self {
+        self.init = init;
+        self
+    }
+
     fn validate(&self, data: ArrayView2<'_, f64>) -> Result<(), UmapError> {
         let (n_samples, n_features) = data.dim();
         if n_samples == 0 {
@@ -134,8 +148,7 @@ impl Umap {
     }
 
     fn default_epochs(&self, n_samples: usize) -> usize {
-        self.n_epochs
-            .unwrap_or(if n_samples <= 10_000 { 500 } else { 200 })
+        self.n_epochs.unwrap_or(legacy_default_epochs(n_samples))
     }
 
     /// Fit the model to data and return the embedding.
@@ -156,15 +169,29 @@ impl Umap {
         let (a, b) = find_ab_params(self.spread, self.min_dist);
         let n_epochs = self.default_epochs(n_samples);
 
-        let embedding = optimize_layout(
+        // One stream for the initialisation and the optimiser's negative
+        // sampling; with `UmapInit::Random` the draws match the earlier
+        // random-only initialisation.
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let init = initial_embedding(
+            self.init,
+            data,
+            self.metric,
             &graph,
             self.n_components,
+            n_epochs,
+            legacy_default_epochs(n_samples),
+            &mut rng,
+        );
+        let embedding = optimize_layout_from(
+            init,
+            &graph,
             n_epochs,
             a,
             b,
             self.learning_rate,
             self.negative_sample_rate,
-            seed,
+            &mut rng,
         );
 
         self.state = Some(FittedState {
