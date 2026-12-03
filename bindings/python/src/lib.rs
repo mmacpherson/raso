@@ -356,7 +356,7 @@ fn _mds_fit_transform<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, early_exaggeration_iter=250, metric="euclidean", random_state=None))]
+#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, early_exaggeration_iter=250, metric="euclidean", random_state=None, init=None))]
 #[allow(clippy::too_many_arguments)]
 fn _tsne_fit_transform<'py>(
     py: Python<'py>,
@@ -369,6 +369,7 @@ fn _tsne_fit_transform<'py>(
     early_exaggeration_iter: usize,
     metric: &str,
     random_state: Option<u64>,
+    init: Option<PyReadonlyArray2<'py, f64>>,
 ) -> PyResult<(Bound<'py, PyArray2<f64>>, f64)> {
     let metric = parse_tsne_metric(metric)?;
     let mut model = RustTsne::new()
@@ -381,6 +382,9 @@ fn _tsne_fit_transform<'py>(
         .metric(metric);
     if let Some(seed) = random_state {
         model = model.random_state(seed);
+    }
+    if let Some(init) = init {
+        model = model.initial_embedding(init.as_array().to_owned());
     }
     let owned = data.as_array().to_owned();
     let (embedding, kl) = py

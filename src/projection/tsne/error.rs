@@ -29,4 +29,13 @@ pub enum TsneError {
 
     #[error("numerical overflow during optimization")]
     NumericalOverflow,
+
+    #[error("initial embedding has shape {got:?}, expected {expected:?} (n_samples, n_components)")]
+    InvalidInitialEmbedding {
+        expected: [usize; 2],
+        got: [usize; 2],
+    },
+
+    #[error("initial embedding contains non-finite values")]
+    NonFiniteInitialEmbedding,
 }

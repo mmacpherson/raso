@@ -19,6 +19,7 @@ pub struct Tsne {
     early_exaggeration_iter: usize,
     metric: DistanceMetric,
     random_state: Option<u64>,
+    initial_embedding: Option<Array2<f64>>,
     embedding: Option<Array2<f64>>,
     kl_divergence: Option<f64>,
 }
@@ -40,6 +41,7 @@ impl Tsne {
             early_exaggeration_iter: 250,
             metric: DistanceMetric::default(),
             random_state: None,
+            initial_embedding: None,
             embedding: None,
             kl_divergence: None,
         }
@@ -91,6 +93,16 @@ impl Tsne {
         self
     }
 
+    /// Start the optimisation from `init` (shape `n_samples x n_components`)
+    /// instead of the default random Gaussian start (standard deviation
+    /// 1e-4). The array is used as given, without rescaling, as scikit-learn
+    /// does for an array `init`; with it set, `random_state` has no effect.
+    /// Shape and finiteness are checked by `fit_transform`.
+    pub fn initial_embedding(mut self, init: Array2<f64>) -> Self {
+        self.initial_embedding = Some(init);
+        self
+    }
+
     pub fn random_state(mut self, seed: u64) -> Self {
         self.random_state = Some(seed);
         self
@@ -133,6 +145,16 @@ impl Tsne {
         if !data.iter().all(|v| v.is_finite()) {
             return Err(TsneError::NonFiniteInput);
         }
+        if let Some(init) = &self.initial_embedding {
+            let expected = [n_samples, self.n_components];
+            let got = [init.nrows(), init.ncols()];
+            if got != expected {
+                return Err(TsneError::InvalidInitialEmbedding { expected, got });
+            }
+            if !init.iter().all(|v| v.is_finite()) {
+                return Err(TsneError::NonFiniteInitialEmbedding);
+            }
+        }
         Ok(())
     }
 
@@ -144,16 +166,22 @@ impl Tsne {
         let d = self.n_components;
         let p = joint_probabilities(data, self.perplexity, self.metric);
 
-        let mut rng = ChaCha8Rng::seed_from_u64(self.random_state.unwrap_or(0));
-        let mut y = Array2::zeros((n, d));
-        for i in 0..n {
-            for k in 0..d {
-                let u1: f64 = rng.random::<f64>().max(1e-12);
-                let u2: f64 = rng.random::<f64>();
-                let g = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
-                y[[i, k]] = g * 1e-4;
+        let mut y = match &self.initial_embedding {
+            Some(init) => init.clone(),
+            None => {
+                let mut rng = ChaCha8Rng::seed_from_u64(self.random_state.unwrap_or(0));
+                let mut y = Array2::zeros((n, d));
+                for i in 0..n {
+                    for k in 0..d {
+                        let u1: f64 = rng.random::<f64>().max(1e-12);
+                        let u2: f64 = rng.random::<f64>();
+                        let g = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                        y[[i, k]] = g * 1e-4;
+                    }
+                }
+                y
             }
-        }
+        };
 
         let mut velocity = Array2::<f64>::zeros((n, d));
         let mut gains = Array2::from_elem((n, d), 1.0_f64);

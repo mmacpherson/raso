@@ -148,6 +148,11 @@ class TSNE:
     ``early_exaggeration_iter`` (default 250, as in scikit-learn) is the length
     of the early-exaggeration phase; if ``n_iter`` is at or below it, every
     iteration is exaggerated. scikit-learn rejects ``max_iter < 250``.
+
+    ``init`` is ``"random"`` (default: Gaussian start with standard deviation
+    1e-4, seeded by ``random_state``) or an array of shape
+    ``(n_samples, n_components)`` used as given; with an array,
+    ``random_state`` has no effect.
     """
 
     def __init__(
@@ -161,6 +166,7 @@ class TSNE:
         early_exaggeration_iter: int = 250,
         metric: Metric = "euclidean",
         random_state: int | None = None,
+        init: str | ArrayLike = "random",
     ) -> None:
         self.n_components = n_components
         self.perplexity = perplexity
@@ -168,12 +174,19 @@ class TSNE:
         self.n_iter = n_iter
         self.early_exaggeration = early_exaggeration
         self.early_exaggeration_iter = early_exaggeration_iter
+        self.init = init
         self.metric = metric
         self.random_state = random_state
         self.embedding_: NDArray[np.float64] | None = None
         self.kl_divergence_: float | None = None
 
     def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        if isinstance(self.init, str):
+            if self.init != "random":
+                raise ValueError(f"init must be 'random' or an array, got {self.init!r}")
+            init = None
+        else:
+            init = _as_2d_f64(self.init)
         emb, kl = _tsne_fit_transform(
             _as_2d_f64(X),
             n_components=self.n_components,
@@ -184,6 +197,7 @@ class TSNE:
             early_exaggeration_iter=self.early_exaggeration_iter,
             metric=self.metric,
             random_state=self.random_state,
+            init=init,
         )
         self.embedding_ = emb
         self.kl_divergence_ = kl

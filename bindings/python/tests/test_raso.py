@@ -97,3 +97,16 @@ def test_hdbscan_validation_errors():
         HDBSCAN(min_cluster_size=1).fit(X)
     with pytest.raises(ValueError, match="unknown cluster_selection_method"):
         HDBSCAN(cluster_selection_method="bad").fit(X)  # type: ignore[arg-type]
+
+
+def test_tsne_initial_embedding():
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(20, 3))
+    init = rng.normal(size=(20, 2)) * 1e-2
+    a = TSNE(perplexity=5.0, n_iter=50, random_state=1, init=init).fit_transform(X)
+    b = TSNE(perplexity=5.0, n_iter=50, random_state=2, init=init).fit_transform(X)
+    np.testing.assert_array_equal(a, b)
+    with pytest.raises(ValueError):
+        TSNE(perplexity=5.0, init=np.zeros((20, 3))).fit_transform(X)
+    with pytest.raises(ValueError):
+        TSNE(perplexity=5.0, init="pca").fit_transform(X)
