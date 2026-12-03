@@ -13,7 +13,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [features]
-default = ["umap", "hdbscan", "tsne", "pca", "mds", "svd", "kernel-pca", "spectral", "isomap", "pacmap", "parallel"]
+default = ["cluster", "umap", "hdbscan", "tsne", "pca", "mds", "svd", "kernel-pca", "spectral", "isomap", "pacmap", "parallel"]
 umap = ["dep:raso-umap"]
 hdbscan = ["dep:raso-hdbscan"]
 tsne = ["dep:raso-tsne"]
@@ -24,7 +24,9 @@ kernel-pca = ["dep:raso-pca"]
 spectral = ["dep:raso-manifold"]
 isomap = ["dep:raso-manifold"]
 pacmap = ["dep:raso-pacmap"]
+cluster = ["dep:raso-cluster"]
 parallel = [
+    "raso-cluster?/parallel",
     "raso-umap?/parallel",
     "raso-hdbscan?/parallel",
     "raso-tsne?/parallel",
@@ -35,6 +37,7 @@ parallel = [
 ]
 
 [dependencies]
+raso-cluster = { workspace = true, optional = true }
 raso-hdbscan = { workspace = true, optional = true }
 raso-mds = { workspace = true, optional = true }
 raso-pca = { workspace = true, optional = true }

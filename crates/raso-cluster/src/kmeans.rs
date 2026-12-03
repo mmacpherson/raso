@@ -1,0 +1,297 @@
+use crate::ClusterError;
+use crate::common::{validate_data, validate_predict};
+use ndarray::{Array1, Array2, ArrayView2};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+
+/// Lloyd k-means with deterministic D-squared (k-means++) initialization.
+///
+/// Empty clusters are relocated to the farthest point whose cluster has another
+/// member. Duplicate data may leave fewer distinct populated clusters than requested.
+#[derive(Clone, Debug)]
+pub struct KMeans {
+    n_clusters: usize,
+    n_init: usize,
+    max_iter: usize,
+    tol: f64,
+    random_state: u64,
+    labels: Option<Array1<i32>>,
+    centers: Option<Array2<f64>>,
+    inertia: Option<f64>,
+    n_iter: Option<usize>,
+}
+impl Default for KMeans {
+    fn default() -> Self {
+        Self {
+            n_clusters: 8,
+            n_init: 10,
+            max_iter: 300,
+            tol: 1e-4,
+            random_state: 42,
+            labels: None,
+            centers: None,
+            inertia: None,
+            n_iter: None,
+        }
+    }
+}
+impl KMeans {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn n_clusters(mut self, value: usize) -> Self {
+        self.n_clusters = value;
+        self
+    }
+    pub fn n_init(mut self, value: usize) -> Self {
+        self.n_init = value;
+        self
+    }
+    pub fn max_iter(mut self, value: usize) -> Self {
+        self.max_iter = value;
+        self
+    }
+    pub fn tol(mut self, value: f64) -> Self {
+        self.tol = value;
+        self
+    }
+    pub fn random_state(mut self, value: u64) -> Self {
+        self.random_state = value;
+        self
+    }
+    pub fn labels(&self) -> Option<&Array1<i32>> {
+        self.labels.as_ref()
+    }
+    pub fn cluster_centers(&self) -> Option<&Array2<f64>> {
+        self.centers.as_ref()
+    }
+    pub fn inertia(&self) -> Option<f64> {
+        self.inertia
+    }
+    pub fn n_iter(&self) -> Option<usize> {
+        self.n_iter
+    }
+
+    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ClusterError> {
+        validate_data(data)?;
+        if self.n_clusters == 0
+            || self.n_clusters > data.nrows()
+            || self.n_clusters > i32::MAX as usize
+        {
+            return Err(ClusterError::InvalidParameter(
+                "n_clusters must be between 1 and n_samples",
+            ));
+        }
+        if self.n_init == 0 || self.max_iter == 0 {
+            return Err(ClusterError::InvalidParameter(
+                "n_init and max_iter must be positive",
+            ));
+        }
+        if !self.tol.is_finite() || self.tol < 0. {
+            return Err(ClusterError::InvalidParameter(
+                "tol must be finite and nonnegative",
+            ));
+        }
+        // Normalizing before squaring keeps D-squared sampling valid at tiny and
+        // enormous scales, and avoids overflow when averaging large constants.
+        let mut origin = data.row(0).to_owned();
+        let mut centered = data.to_owned();
+        for mut row in centered.rows_mut() {
+            row -= &origin;
+        }
+        if centered.iter().any(|v| !v.is_finite()) {
+            // Opposite extremes can overflow subtraction, while division first
+            // remains meaningful. Restore a zero origin for this rare case.
+            origin.fill(0.);
+            centered.assign(&data);
+        }
+        let scale = centered.iter().fold(0f64, |a, &v| a.max(v.abs()));
+        let scale = if scale == 0. { 1. } else { scale };
+        let x = centered.mapv(|v| v / scale);
+        let n = x.nrows();
+        let d = x.ncols();
+        let mut variance = 0.;
+        for j in 0..d {
+            let mean = x.column(j).sum() / n as f64;
+            variance += x.column(j).iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n as f64;
+        }
+        let threshold = self.tol * (variance / d as f64);
+        let mut rng = ChaCha8Rng::seed_from_u64(self.random_state);
+        let mut best: Option<(Array2<f64>, f64, usize)> = None;
+        for _ in 0..self.n_init {
+            let mut centers = initialize(&x, self.n_clusters, &mut rng);
+            let mut iterations = 0;
+            for iteration in 0..self.max_iter {
+                let (mut labels, distances) = assign(&x, &centers);
+                let mut counts = vec![0usize; self.n_clusters];
+                for &label in &labels {
+                    counts[label] += 1;
+                }
+                // Relocation changes assignments before recomputing means, so no
+                // donor center retains the contribution of a moved point.
+                for empty in 0..self.n_clusters {
+                    if counts[empty] != 0 {
+                        continue;
+                    }
+                    let candidate = (0..n).filter(|&i| counts[labels[i]] > 1).max_by(|&a, &b| {
+                        distances[a]
+                            .total_cmp(&distances[b])
+                            .then_with(|| b.cmp(&a))
+                    });
+                    if let Some(i) = candidate {
+                        counts[labels[i]] -= 1;
+                        labels[i] = empty;
+                        counts[empty] = 1;
+                    }
+                }
+                let mut next = Array2::zeros((self.n_clusters, d));
+                for i in 0..n {
+                    let c = labels[i];
+                    for j in 0..d {
+                        next[[c, j]] += x[[i, j]] / counts[c] as f64;
+                    }
+                }
+                for (c, &count) in counts.iter().enumerate() {
+                    if count == 0 {
+                        next.row_mut(c).assign(&centers.row(c));
+                    }
+                }
+                let shift = (&next - &centers).iter().map(|v| v * v).sum::<f64>();
+                centers = next;
+                iterations = iteration + 1;
+                if shift <= threshold {
+                    break;
+                }
+            }
+            let (_, distances) = assign(&x, &centers);
+            let objective = distances.iter().sum::<f64>();
+            if best.as_ref().is_none_or(|b| objective < b.1) {
+                best = Some((centers, objective, iterations));
+            }
+        }
+        let (centers, _, iterations) = best.expect("positive n_init validated");
+        let mut centers = centers.mapv(|v| v * scale);
+        for mut row in centers.rows_mut() {
+            row += &origin;
+        }
+        if !centers.iter().all(|v| v.is_finite()) {
+            return Err(ClusterError::NumericalError("centroids overflow"));
+        }
+        // Recompute in original coordinates: rounding restored centers can change
+        // assignments, especially near the precision limit of a large offset.
+        let distances = distances_to(data, &centers)?;
+        let labels = nearest(&distances);
+        let mut inertia = 0.;
+        for (i, &c) in labels.iter().enumerate() {
+            inertia += distances[[i, c as usize]].powi(2);
+        }
+        if !inertia.is_finite() {
+            return Err(ClusterError::NumericalError("inertia overflow"));
+        }
+        self.centers = Some(centers);
+        self.labels = Some(labels);
+        self.inertia = Some(inertia);
+        self.n_iter = Some(iterations);
+        Ok(self)
+    }
+    pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
+        self.fit(data)?;
+        Ok(self.labels.as_ref().unwrap().clone())
+    }
+    pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ClusterError> {
+        let centers = self.centers.as_ref().ok_or(ClusterError::NotFitted)?;
+        validate_predict(data, centers.ncols())?;
+        distances_to(data, centers)
+    }
+    pub fn predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
+        Ok(nearest(&self.transform(data)?))
+    }
+}
+fn initialize(x: &Array2<f64>, k: usize, rng: &mut ChaCha8Rng) -> Array2<f64> {
+    let mut centers = Array2::zeros((k, x.ncols()));
+    centers
+        .row_mut(0)
+        .assign(&x.row(rng.random_range(0..x.nrows())));
+    let mut distances = vec![f64::INFINITY; x.nrows()];
+    for c in 1..k {
+        for (i, nearest_distance) in distances.iter_mut().enumerate() {
+            let distance = x
+                .row(i)
+                .iter()
+                .zip(centers.row(c - 1))
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>();
+            *nearest_distance = nearest_distance.min(distance);
+        }
+        let total = distances.iter().sum::<f64>();
+        let index = if total == 0. {
+            c % x.nrows()
+        } else {
+            let target = rng.random::<f64>() * total;
+            let mut cumulative = 0.;
+            let mut chosen = x.nrows() - 1;
+            for (i, &distance) in distances.iter().enumerate() {
+                cumulative += distance;
+                if cumulative > target {
+                    chosen = i;
+                    break;
+                }
+            }
+            chosen
+        };
+        centers.row_mut(c).assign(&x.row(index));
+    }
+    centers
+}
+fn assign(x: &Array2<f64>, centers: &Array2<f64>) -> (Vec<usize>, Vec<f64>) {
+    let mut labels = Vec::with_capacity(x.nrows());
+    let mut distances = Vec::with_capacity(x.nrows());
+    for row in x.rows() {
+        let mut best = 0;
+        let mut distance = f64::INFINITY;
+        for (j, center) in centers.rows().into_iter().enumerate() {
+            let candidate = row
+                .iter()
+                .zip(center)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>();
+            if candidate < distance {
+                best = j;
+                distance = candidate;
+            }
+        }
+        labels.push(best);
+        distances.push(distance);
+    }
+    (labels, distances)
+}
+fn distances_to(
+    x: ArrayView2<'_, f64>,
+    centers: &Array2<f64>,
+) -> Result<Array2<f64>, ClusterError> {
+    let mut output = Array2::zeros((x.nrows(), centers.nrows()));
+    for i in 0..x.nrows() {
+        for c in 0..centers.nrows() {
+            let mut distance = 0f64;
+            for j in 0..x.ncols() {
+                distance = distance.hypot(x[[i, j]] - centers[[c, j]]);
+            }
+            if !distance.is_finite() {
+                return Err(ClusterError::NumericalError("distance overflow"));
+            }
+            output[[i, c]] = distance;
+        }
+    }
+    Ok(output)
+}
+fn nearest(distances: &Array2<f64>) -> Array1<i32> {
+    Array1::from_iter(distances.rows().into_iter().map(|row| {
+        let mut best = 0;
+        for c in 1..row.len() {
+            if row[c] < row[best] {
+                best = c;
+            }
+        }
+        best as i32
+    }))
+}

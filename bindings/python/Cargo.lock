@@ -304,6 +304,7 @@ dependencies = [
 name = "raso"
 version = "0.2.0"
 dependencies = [
+ "raso-cluster",
  "raso-hdbscan",
  "raso-manifold",
  "raso-mds",
@@ -311,6 +312,16 @@ dependencies = [
  "raso-pca",
  "raso-tsne",
  "raso-umap",
+]
+
+[[package]]
+name = "raso-cluster"
+version = "0.2.0"
+dependencies = [
+ "ndarray",
+ "rand",
+ "rand_chacha",
+ "thiserror",
 ]
 
 [[package]]

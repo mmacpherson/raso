@@ -1,8 +1,8 @@
-//! Pure-Rust manifold projection and density clustering.
+//! Pure-Rust manifold projection and clustering.
 //!
 //! `raso` re-exports the workspace algorithm crates behind feature flags
 //! (`umap`, `hdbscan`, `tsne`, `pca`, `mds`, `svd`, `kernel-pca`,
-//! `spectral`, `isomap`, and `pacmap`, all enabled alongside `parallel`). Disable default features (or omit `parallel`) for
+//! `spectral`, `isomap`, `pacmap`, and `cluster`, all enabled alongside `parallel`). Disable default features (or omit `parallel`) for
 //! single-threaded or `wasm32-unknown-unknown` builds.
 
 #[cfg(feature = "umap")]
@@ -42,3 +42,6 @@ pub mod isomap {
 }
 #[cfg(feature = "pacmap")]
 pub use raso_pacmap as pacmap;
+
+#[cfg(feature = "cluster")]
+pub use raso_cluster as cluster;
