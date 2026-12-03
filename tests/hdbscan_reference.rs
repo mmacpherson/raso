@@ -630,7 +630,6 @@ fn hdbscan_bad_arguments_are_rejected() {
 /// `sklearn/cluster/tests/test_hdbscan.py`), which raises. raso's `min_samples`
 /// excludes the point itself, so its largest value is `n - 1`.
 #[test]
-#[ignore = "divergence: min_samples above n - 1 is accepted and clamped (201 and 200 on 200 rows)"]
 fn sklearn_too_many_min_samples_is_rejected() {
     let (x, _) = upstream_blobs();
     let n = x.nrows();
@@ -640,17 +639,37 @@ fn sklearn_too_many_min_samples_is_rejected() {
     }
 }
 
+fn too_large(x: &Array2<f64>, min_samples: usize) {
+    let outcome = Hdbscan::new()
+        .min_samples(min_samples)
+        .fit(x.view())
+        .map(|_| ());
+    assert_eq!(
+        outcome,
+        Err(HdbscanError::MinSamplesTooLarge {
+            min_samples,
+            n_samples: x.nrows(),
+        })
+    );
+}
+
 /// Intended: an explicit `min_samples` above `n - 1` is an error, as in
 /// scikit-learn 1.9.1. hdbscan 0.8.44 instead clamps it (`min(size - 1,
 /// min_samples)` in `hdbscan_.py`); its result stays in the fixture, and passing
 /// `n - 1` reproduces it (below).
 #[test]
-#[ignore = "divergence: min_samples = 201 on 200 rows is accepted and clamped"]
 fn oversized_min_samples_is_rejected_unlike_hdbscan() {
     let (x, _) = upstream_blobs();
-    let m = x.nrows() + 1;
-    let outcome = Hdbscan::new().min_samples(m).fit(x.view()).map(|_| ());
-    assert_eq!(outcome, Err(HdbscanError::InvalidMinSamples(m)));
+    too_large(&x, x.nrows());
+    too_large(&x, x.nrows() + 1);
+}
+
+/// With one row no explicit `min_samples` fits; left unset, the row is noise.
+#[test]
+fn one_row_takes_no_explicit_min_samples() {
+    let x = ndarray::array![[1.0, 2.0]];
+    too_large(&x, 1);
+    assert_eq!(labels_of(Hdbscan::new(), &x), [-1]);
 }
 
 #[test]
@@ -751,16 +770,25 @@ fn matches_hdbscan_on(names: &[&str]) {
 /// do. Every distance here is a power of two, so the stabilities are exact. The
 /// tied parent is the root in some cases and an inner cluster in others.
 #[test]
-#[ignore = "divergence: raso keeps the children on all six exact ties (for example 0,1,2,4,5 gives two clusters, hdbscan one)"]
 fn exact_stability_ties_keep_the_parent() {
     matches_hdbscan_on(&[
         "tie_root",
         "tie_root_mcs3",
-        "tie_inner",
-        "tie_inner_without_single",
         "tie_inner_mcs3",
         "tie_inner_mcs3_without_single",
     ]);
+}
+
+/// Points 0,1,3,5,9,10 on a line. These two were chosen as inner stability ties
+/// from hdbscan's tree, but the inner cluster {0,1,3,5} also loses two edges of
+/// equal weight: raso's tie order does not split it into two children at all, so
+/// no stability tie arises. raso's result equals hdbscan's condensing and
+/// extraction run on a spanning tree with raso's order (probabilities
+/// 1,1,.5,.5,1,1; persistence 0.5, 0.75).
+#[test]
+#[ignore = "divergence: probabilities 1,1,.5,.5,1,1 and persistence .5,.75 against hdbscan's 1s and .25,.75; from raso's order of two tied edges, not from the stability tie rule"]
+fn tied_edges_inside_an_inner_cluster() {
+    matches_hdbscan_on(&["tie_inner", "tie_inner_without_single"]);
 }
 
 #[test]
