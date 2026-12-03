@@ -41,7 +41,9 @@ def test_ppca_reconstruction_matches_pca_projection():
     np.testing.assert_allclose(ppca.inverse_transform(latent), want, atol=1e-10)
     generated = ppca.observation_mean(latent)
     assert ppca.components_ is not None and ppca.mean_ is not None
-    np.testing.assert_allclose(generated, latent @ ppca.components_ + ppca.mean_, atol=1e-12)
+    np.testing.assert_allclose(
+        generated, latent @ ppca.components_ + ppca.mean_, atol=1e-12
+    )
     assert not np.allclose(generated, want, atol=1e-3)
 
 
@@ -60,7 +62,9 @@ def test_mds_and_tsne():
 
 
 def test_umap_fit_transform_and_transform():
-    X = _make_blobs(25, seed=42).astype(np.float32)  # float32 inputs should auto-convert
+    X = _make_blobs(25, seed=42).astype(
+        np.float32
+    )  # float32 inputs should auto-convert
     model = UMAP(n_neighbors=8, n_components=2, min_dist=0.1, random_state=42)
     emb = model.fit_transform(X)
 
@@ -70,7 +74,9 @@ def test_umap_fit_transform_and_transform():
     assert model.embedding_ is not None
     np.testing.assert_array_equal(model.embedding_, emb)
 
-    emb2 = UMAP(n_neighbors=8, n_components=2, min_dist=0.1, random_state=42).fit_transform(X)
+    emb2 = UMAP(
+        n_neighbors=8, n_components=2, min_dist=0.1, random_state=42
+    ).fit_transform(X)
     np.testing.assert_array_equal(emb, emb2)
 
     X_new = _make_blobs(5, seed=99)
@@ -100,7 +106,9 @@ def test_umap_validation_errors():
 
 def test_hdbscan_fit_predict_and_attributes():
     X = _make_blobs(25, seed=7)
-    clusterer = HDBSCAN(min_cluster_size=5, metric="euclidean", cluster_selection_method="eom")
+    clusterer = HDBSCAN(
+        min_cluster_size=5, metric="euclidean", cluster_selection_method="eom"
+    )
     labels = clusterer.fit_predict(X)
 
     assert labels.shape == (50,)

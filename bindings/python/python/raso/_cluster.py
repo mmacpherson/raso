@@ -3,11 +3,19 @@
 Fits are exact and run on the CPU. Seeds default to 42 when random_state is None.
 DBSCAN and hierarchical clustering do not define out-of-sample prediction.
 """
+
 import numbers
 import warnings
+
 import numpy as np
+
 from ._dr import _Estimator
-from ._raso import _KMeansModel, _DbscanModel, _AgglomerativeModel, _GaussianMixtureModel
+from ._raso import (
+    _AgglomerativeModel,
+    _DbscanModel,
+    _GaussianMixtureModel,
+    _KMeansModel,
+)
 
 
 class _ClusterEstimator(_Estimator):
@@ -21,12 +29,22 @@ class _ClusterEstimator(_Estimator):
     def _validate_counts(self, *names):
         for name in names:
             value = getattr(self, name)
-            if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Integral) or value < 1:
+            if (
+                isinstance(value, (bool, np.bool_))
+                or not isinstance(value, numbers.Integral)
+                or value < 1
+            ):
                 raise ValueError(f"{name} must be a positive integer")
         if hasattr(self, "random_state") and self.random_state is not None:
             value = self.random_state
-            if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Integral) or not 0 <= value < 2**64:
-                raise ValueError("random_state must be an integer in [0, 2**64) or None")
+            if (
+                isinstance(value, (bool, np.bool_))
+                or not isinstance(value, numbers.Integral)
+                or not 0 <= value < 2**64
+            ):
+                raise ValueError(
+                    "random_state must be an integer in [0, 2**64) or None"
+                )
 
     @staticmethod
     def _init_array(value, name, ndim=None):
@@ -38,11 +56,14 @@ class _ClusterEstimator(_Estimator):
         except (TypeError, ValueError) as e:
             raise ValueError(f"{name} must be a numeric array") from e
         if ndim is not None and arr.ndim != ndim:
-            raise ValueError(f"{name} must be {ndim}-dimensional, got {arr.ndim} dimensions")
+            raise ValueError(
+                f"{name} must be {ndim}-dimensional, got {arr.ndim} dimensions"
+            )
         return arr
 
     def __sklearn_tags__(self):
         from sklearn.utils import Tags, TargetTags
+
         return Tags(estimator_type="clusterer", target_tags=TargetTags(required=False))
 
     def fit_predict(self, X, y=None):
@@ -56,7 +77,17 @@ class KMeans(_ClusterEstimator):
     init is "k-means++" or an array of shape (n_clusters, n_features) of starting
     centres. With an array, fit runs once and warns (as sklearn does) if n_init > 1.
     """
-    def __init__(self, n_clusters=8, *, init="k-means++", n_init=10, max_iter=300, tol=1e-4, random_state=None):
+
+    def __init__(
+        self,
+        n_clusters=8,
+        *,
+        init="k-means++",
+        n_init=10,
+        max_iter=300,
+        tol=1e-4,
+        random_state=None,
+    ):
         self.n_clusters = n_clusters
         self.init = init
         self.n_init = n_init
@@ -70,7 +101,9 @@ class KMeans(_ClusterEstimator):
         centers = None
         if isinstance(self.init, str):
             if self.init != "k-means++":
-                raise ValueError('init must be "k-means++" or an array of initial centres')
+                raise ValueError(
+                    'init must be "k-means++" or an array of initial centres'
+                )
         else:
             centers = self._init_array(self.init, "init", ndim=2)
             if self.n_init != 1:
@@ -80,7 +113,14 @@ class KMeans(_ClusterEstimator):
                     RuntimeWarning,
                     stacklevel=2,
                 )
-        m = _KMeansModel(self.n_clusters, self.n_init, self.max_iter, self.tol, self.random_state, centers)
+        m = _KMeansModel(
+            self.n_clusters,
+            self.n_init,
+            self.max_iter,
+            self.tol,
+            self.random_state,
+            centers,
+        )
         m.fit(x)
         self._model = m
         self.labels_ = m.labels()
@@ -113,6 +153,7 @@ class DBSCAN(_ClusterEstimator):
     vector is at distance 1 from any nonzero vector and 0 from another zero
     vector.
     """
+
     def __init__(self, eps=0.5, *, min_samples=5, metric="euclidean"):
         self.eps = eps
         self.min_samples = min_samples
@@ -136,6 +177,7 @@ class AgglomerativeClustering(_ClusterEstimator):
     Under metric="cosine" a zero vector is at distance 1 from any nonzero vector
     and 0 from another zero vector (scikit-learn rejects zero vectors).
     """
+
     def __init__(self, n_clusters=2, *, linkage="ward", metric="euclidean"):
         self.n_clusters = n_clusters
         self.linkage = linkage
@@ -178,8 +220,21 @@ class GaussianMixture(_ClusterEstimator):
     With ``reg_covar=0`` a component that collapses onto a single point raises
     an error; a positive ``reg_covar`` is the remedy.
     """
-    def __init__(self, n_components=1, *, covariance_type="full", reg_covar=1e-6, max_iter=100, tol=1e-3, n_init=1, random_state=None,
-                 weights_init=None, means_init=None, precisions_init=None):
+
+    def __init__(
+        self,
+        n_components=1,
+        *,
+        covariance_type="full",
+        reg_covar=1e-6,
+        max_iter=100,
+        tol=1e-3,
+        n_init=1,
+        random_state=None,
+        weights_init=None,
+        means_init=None,
+        precisions_init=None,
+    ):
         self.n_components = n_components
         self.covariance_type = covariance_type
         self.reg_covar = reg_covar
@@ -194,11 +249,33 @@ class GaussianMixture(_ClusterEstimator):
     def fit(self, X, y=None):
         x = self._input(X)
         self._validate_counts("n_components", "n_init", "max_iter")
-        weights = None if self.weights_init is None else self._init_array(self.weights_init, "weights_init", ndim=1)
-        means = None if self.means_init is None else self._init_array(self.means_init, "means_init", ndim=2)
-        precisions = None if self.precisions_init is None else self._init_array(self.precisions_init, "precisions_init")
-        m = _GaussianMixtureModel(self.n_components, self.covariance_type, self.reg_covar, self.max_iter, self.tol, self.n_init, self.random_state,
-                                  weights, means, precisions)
+        weights = (
+            None
+            if self.weights_init is None
+            else self._init_array(self.weights_init, "weights_init", ndim=1)
+        )
+        means = (
+            None
+            if self.means_init is None
+            else self._init_array(self.means_init, "means_init", ndim=2)
+        )
+        precisions = (
+            None
+            if self.precisions_init is None
+            else self._init_array(self.precisions_init, "precisions_init")
+        )
+        m = _GaussianMixtureModel(
+            self.n_components,
+            self.covariance_type,
+            self.reg_covar,
+            self.max_iter,
+            self.tol,
+            self.n_init,
+            self.random_state,
+            weights,
+            means,
+            precisions,
+        )
         m.fit(x)
         self._model = m
         self.weights_ = m.weights()

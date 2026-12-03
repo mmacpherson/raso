@@ -3,31 +3,50 @@
 All classes accept NumPy-compatible dense input. Sparse matrices are not supported.
 Only SVD, KernelPCA and Isomap support transforming unseen samples.
 """
+
 from __future__ import annotations
 
 import inspect
+
 from . import _as_2d_f64
-from ._raso import _SvdModel, _KernelModel, _IsomapModel, _spectral_fit_transform, _pacmap_fit_transform
+from ._raso import (
+    _IsomapModel,
+    _KernelModel,
+    _pacmap_fit_transform,
+    _spectral_fit_transform,
+    _SvdModel,
+)
 
 
 class _Estimator:
     """The sklearn estimator protocol without a mandatory sklearn dependency."""
 
     def get_params(self, deep=True):
-        return {name: getattr(self, name) for name in inspect.signature(type(self).__init__).parameters if name != "self"}
+        return {
+            name: getattr(self, name)
+            for name in inspect.signature(type(self).__init__).parameters
+            if name != "self"
+        }
 
     def set_params(self, **params):
         valid = self.get_params()
         for name in params:
             if name not in valid:
-                raise ValueError(f"Unknown parameter {name!r} for {type(self).__name__}")
+                raise ValueError(
+                    f"Unknown parameter {name!r} for {type(self).__name__}"
+                )
         for name, value in params.items():
             setattr(self, name, value)
         return self
 
     def __sklearn_tags__(self):
         from sklearn.utils import Tags, TargetTags, TransformerTags
-        return Tags(estimator_type=None, target_tags=TargetTags(required=False), transformer_tags=TransformerTags())
+
+        return Tags(
+            estimator_type=None,
+            target_tags=TargetTags(required=False),
+            transformer_tags=TransformerTags(),
+        )
 
     def fit(self, X, y=None):
         self.fit_transform(X, y)
@@ -53,6 +72,7 @@ class TruncatedSVD(_Estimator):
     Unlike PCA this preserves the mean direction. This implementation forms a
     dense feature Gram matrix, so it is not a sparse text-matrix LSA backend.
     """
+
     def __init__(self, *, n_components=2):
         self.n_components = n_components
 
@@ -82,7 +102,10 @@ class KernelPCA(_Estimator):
 
     gamma=None uses 1/n_features. Requested zero eigenmodes are zero-filled.
     """
-    def __init__(self, *, n_components=2, kernel="rbf", gamma=None, degree=3, coef0=1.0):
+
+    def __init__(
+        self, *, n_components=2, kernel="rbf", gamma=None, degree=3, coef0=1.0
+    ):
         self.n_components = n_components
         self.kernel = kernel
         self.gamma = gamma
@@ -92,7 +115,13 @@ class KernelPCA(_Estimator):
     def fit_transform(self, X, y=None):
         arr = self._input(X)
         gamma = 1.0 / max(1, arr.shape[1]) if self.gamma is None else self.gamma
-        model = _KernelModel(n_components=self.n_components, kernel=self.kernel, gamma=gamma, degree=self.degree, coef0=self.coef0)
+        model = _KernelModel(
+            n_components=self.n_components,
+            kernel=self.kernel,
+            gamma=gamma,
+            degree=self.degree,
+            coef0=self.coef0,
+        )
         scores = model.fit_transform(arr)
         self._model = model
         self.eigenvalues_ = model.eigenvalues()
@@ -114,13 +143,16 @@ class SpectralEmbedding(_Estimator):
     increase n_neighbors or embed connected components separately. No out-of-sample
     transform is defined, matching sklearn's SpectralEmbedding interface.
     """
+
     def __init__(self, *, n_components=2, n_neighbors=5):
         self.n_components = n_components
         self.n_neighbors = n_neighbors
 
     def fit_transform(self, X, y=None):
         arr = self._input(X)
-        scores = _spectral_fit_transform(arr, n_components=self.n_components, n_neighbors=self.n_neighbors)
+        scores = _spectral_fit_transform(
+            arr, n_components=self.n_components, n_neighbors=self.n_neighbors
+        )
         self.embedding_ = scores
         self.n_features_in_ = arr.shape[1]
         return scores
@@ -135,13 +167,16 @@ class Isomap(_Estimator):
     Disconnected graphs raise ValueError rather than adding artificial bridges.
     Dense all-pairs shortest paths and eigendecomposition require O(n²) memory.
     """
+
     def __init__(self, *, n_components=2, n_neighbors=5):
         self.n_components = n_components
         self.n_neighbors = n_neighbors
 
     def fit_transform(self, X, y=None):
         arr = self._input(X)
-        model = _IsomapModel(n_components=self.n_components, n_neighbors=self.n_neighbors)
+        model = _IsomapModel(
+            n_components=self.n_components, n_neighbors=self.n_neighbors
+        )
         scores = model.fit_transform(arr)
         self._model = model
         self.embedding_ = scores
@@ -180,7 +215,20 @@ class PaCMAP(_Estimator):
     follow pacmap 0.9.1 (half-to-even rounding of ``n_neighbors * ratio`` and
     rebalancing for small n; with the defaults, every n from 3 to 34).
     """
-    def __init__(self, *, n_components=2, n_neighbors=10, n_iter=450, learning_rate=1.0, mn_ratio=0.5, fp_ratio=2.0, random_state=0, apply_pca=True, init="pca"):
+
+    def __init__(
+        self,
+        *,
+        n_components=2,
+        n_neighbors=10,
+        n_iter=450,
+        learning_rate=1.0,
+        mn_ratio=0.5,
+        fp_ratio=2.0,
+        random_state=0,
+        apply_pca=True,
+        init="pca",
+    ):
         self.n_components = n_components
         self.n_neighbors = n_neighbors
         self.n_iter = n_iter

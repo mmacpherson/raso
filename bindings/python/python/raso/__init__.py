@@ -208,7 +208,9 @@ class TSNE:
     def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
         if isinstance(self.init, str):
             if self.init != "random":
-                raise ValueError(f"init must be 'random' or an array, got {self.init!r}")
+                raise ValueError(
+                    f"init must be 'random' or an array, got {self.init!r}"
+                )
             init = None
         else:
             init = _as_2d_f64(self.init)
@@ -392,8 +394,10 @@ class HDBSCAN:
 
 __all__ = ["HDBSCAN", "MDS", "PCA", "PPCA", "TSNE", "UMAP"]
 
-from ._dr import TruncatedSVD, KernelPCA, SpectralEmbedding, Isomap, PaCMAP
-__all__ += ["TruncatedSVD", "KernelPCA", "SpectralEmbedding", "Isomap", "PaCMAP"]
+from ._dr import Isomap, KernelPCA, PaCMAP, SpectralEmbedding, TruncatedSVD
 
-from ._cluster import KMeans, DBSCAN, AgglomerativeClustering, GaussianMixture
-__all__ += ["KMeans", "DBSCAN", "AgglomerativeClustering", "GaussianMixture"]
+__all__ += ["Isomap", "KernelPCA", "PaCMAP", "SpectralEmbedding", "TruncatedSVD"]
+
+from ._cluster import DBSCAN, AgglomerativeClustering, GaussianMixture, KMeans
+
+__all__ += ["DBSCAN", "AgglomerativeClustering", "GaussianMixture", "KMeans"]
