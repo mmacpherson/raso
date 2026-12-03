@@ -64,11 +64,17 @@ class PCA:
 
 
 class PPCA:
-    """Probabilistic PCA (Tipping & Bishop, 1999; scikit-learn compatible API).
+    """Probabilistic PCA (Tipping & Bishop 1999), scikit-learn compatible API.
 
-    Fitted by the closed-form maximum-likelihood solution. Covariance and noise
-    use divisor ``n`` (maximum likelihood), whereas ``PCA`` uses ``n - 1``, as do
-    scikit-learn's PCA and MultivariateStats.jl's PPCA.
+    Fits the closed-form maximum-likelihood solution. Covariance and noise use
+    divisor ``n`` (maximum likelihood), whereas ``PCA`` uses ``n - 1``, as do
+    scikit-learn's PCA and MultivariateStats.jl's PPCA. ``transform`` returns
+    posterior latent means; ``inverse_transform`` is the optimal
+    reconstruction, so a round trip equals PCA's projection onto the principal
+    subspace; ``observation_mean`` is the generative mapping ``z @ components_
+    + mean_``, which shrinks toward the mean. ``max_iter`` and ``tol`` are
+    validated but only used by the EM solver, which this binding does not
+    select.
     """
 
     def __init__(
@@ -114,6 +120,11 @@ class PPCA:
 
     def inverse_transform(self, X: ArrayLike) -> NDArray[np.float64]:
         result: NDArray[np.float64] = self._model.inverse_transform(_as_2d_f64(X))
+        return result
+
+    def observation_mean(self, Z: ArrayLike) -> NDArray[np.float64]:
+        """Mean of the model's observation distribution at latent points Z."""
+        result: NDArray[np.float64] = self._model.observation_mean(_as_2d_f64(Z))
         return result
 
 

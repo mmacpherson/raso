@@ -271,6 +271,18 @@ impl PyPpcaModel {
         Ok(recon.into_pyarray(py))
     }
 
+    fn observation_mean<'py>(
+        &self,
+        py: Python<'py>,
+        latent: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let owned = latent.as_array().to_owned();
+        let generated = py
+            .allow_threads(|| self.inner.observation_mean(owned.view()))
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(generated.into_pyarray(py))
+    }
+
     fn components<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
         self.inner
             .components()

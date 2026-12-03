@@ -2,7 +2,7 @@
 //! Numerical fixtures and provenance are documented in docs/tests-ppca.md.
 use ndarray::{Array2, array, s};
 use proptest::prelude::*;
-use raso::projection::pca::{Ppca, PpcaSolver, PpcaStop};
+use raso::projection::pca::{Pca, Ppca, PpcaSolver, PpcaStop};
 
 fn diagonal_fixture() -> Array2<f64> {
     // Eight centered samples have ML covariance diag(9, 4, 1, 1/2).
@@ -88,7 +88,7 @@ fn likelihood_improves_from_initialization() {
 }
 
 #[test]
-fn posterior_transform_and_generative_inverse_use_loadings_not_orthogonal_axes() {
+fn posterior_transform_observation_mean_and_reconstruction_use_loadings() {
     let x = diagonal_fixture();
     let mut ppca = model(1);
     let z = ppca.fit_transform(x.view()).unwrap();
@@ -102,9 +102,22 @@ fn posterior_transform_and_generative_inverse_use_loadings_not_orthogonal_axes()
             / m;
         assert!((z[[i, 0]] - expected).abs() < 1e-10);
     }
-    let reconstructed = ppca.inverse_transform(z.view()).unwrap();
-    for ((i, j), value) in reconstructed.indexed_iter() {
+    let generated = ppca.observation_mean(z.view()).unwrap();
+    for ((i, j), value) in generated.indexed_iter() {
         assert!((value - (mean[j] + z[[i, 0]] * w[[0, j]])).abs() < 1e-10);
+    }
+    // The optimal reconstruction undoes the posterior shrinkage: with one
+    // loading w it is the projection of x onto w.
+    let reconstructed = ppca.inverse_transform(z.view()).unwrap();
+    let norm2 = w.row(0).dot(&w.row(0));
+    for i in 0..x.nrows() {
+        let along = (0..x.ncols())
+            .map(|j| (x[[i, j]] - mean[j]) * w[[0, j]])
+            .sum::<f64>()
+            / norm2;
+        for j in 0..x.ncols() {
+            assert!((reconstructed[[i, j]] - (mean[j] + along * w[[0, j]])).abs() < 1e-10);
+        }
     }
     close(&z, &ppca.transform(x.view()).unwrap(), 1e-12);
 }
@@ -436,6 +449,85 @@ fn closed_form_with_fewer_samples_than_features_matches_em() {
     let em_likelihood = *em.log_likelihood_history().unwrap().last().unwrap();
     let exact_likelihood = exact.log_likelihood_history().unwrap()[0];
     assert!(exact_likelihood >= em_likelihood - 1e-9 * exact_likelihood.abs());
+}
+
+#[test]
+fn inverse_transform_of_transform_is_the_pca_projection() {
+    let x = structured(120, 7);
+    let mut pca = Pca::new().n_components(3);
+    let scores = pca.fit_transform(x.view()).unwrap();
+    let want = pca.inverse_transform(scores.view()).unwrap();
+    for (solver, tol) in [(PpcaSolver::ClosedForm, 1e-12), (PpcaSolver::Em, 1e-7)] {
+        let mut ppca = model(3).solver(solver).tol(1e-12).max_iter(100_000);
+        let z = ppca.fit_transform(x.view()).unwrap();
+        let once = ppca.inverse_transform(z.view()).unwrap();
+        let error = max_relative_difference(&once, &want);
+        assert!(error <= tol, "{solver:?}: reconstruction error {error}");
+        // A projection is idempotent; the generative mapping is not.
+        let twice = ppca
+            .inverse_transform(ppca.transform(once.view()).unwrap().view())
+            .unwrap();
+        assert!(max_relative_difference(&twice, &once) <= 1e-12);
+        let generated = ppca.observation_mean(z.view()).unwrap();
+        assert!(max_relative_difference(&generated, &want) > 1e-3);
+    }
+}
+
+#[test]
+fn observation_mean_is_the_generative_mapping() {
+    let x = structured(60, 6);
+    for solver in [PpcaSolver::ClosedForm, PpcaSolver::Em] {
+        let mut ppca = model(2).solver(solver);
+        let z = ppca.fit_transform(x.view()).unwrap();
+        let w = ppca.components().unwrap();
+        let mut want = z.dot(w);
+        for mut row in want.rows_mut() {
+            row += ppca.mean().unwrap();
+        }
+        close(&ppca.observation_mean(z.view()).unwrap(), &want, 0.0);
+    }
+    let fresh = model(2);
+    assert!(
+        fresh
+            .observation_mean(Array2::zeros((1, 2)).view())
+            .is_err()
+    );
+    let mut ppca = model(2);
+    ppca.fit(x.view()).unwrap();
+    assert!(ppca.observation_mean(Array2::zeros((1, 3)).view()).is_err());
+    assert!(
+        ppca.observation_mean(Array2::from_elem((1, 2), f64::NAN).view())
+            .is_err()
+    );
+}
+
+#[test]
+fn component_at_noise_level_is_not_recovered() {
+    // Covariance diag(9, 1, 1, 1): with two components the noise variance is
+    // 1, the second eigenvalue does not exceed it, and its loading is zero.
+    let mut x = Array2::zeros((8, 4));
+    for (j, variance) in [9.0_f64, 1.0, 1.0, 1.0].into_iter().enumerate() {
+        x[[2 * j, j]] = (4.0 * variance).sqrt();
+        x[[2 * j + 1, j]] = -(4.0 * variance).sqrt();
+    }
+    let mut ppca = model(2);
+    let z = ppca.fit_transform(x.view()).unwrap();
+    assert!((ppca.noise_variance().unwrap() - 1.0).abs() < 1e-14);
+    let w = ppca.components().unwrap();
+    assert!(w.row(1).iter().all(|v| *v == 0.0));
+    assert!(z.column(1).iter().all(|v| *v == 0.0));
+    // The round trip is the projection onto the one recoverable axis.
+    let mut want = Array2::zeros(x.dim());
+    want.column_mut(0).assign(&x.column(0));
+    close(&ppca.inverse_transform(z.view()).unwrap(), &want, 1e-12);
+    // An arbitrary latent value along the absent direction is ignored.
+    let probe = array![[1.0, 5.0]];
+    let reconstructed = ppca.inverse_transform(probe.view()).unwrap();
+    close(
+        &reconstructed,
+        &ppca.inverse_transform(array![[1.0, 0.0]].view()).unwrap(),
+        0.0,
+    );
 }
 
 proptest! {

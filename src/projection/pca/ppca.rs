@@ -1,7 +1,7 @@
 //! Probabilistic PCA (Tipping & Bishop 1999): closed-form maximum likelihood
 //! by default, expectation maximization on request.
 
-use crate::linalg::symmetric_eigen_descending;
+use crate::linalg::{symmetric_eigen, symmetric_eigen_descending};
 use ndarray::{Array1, Array2, ArrayView2};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -64,6 +64,8 @@ struct FittedState {
     mean: Array1<f64>,
     components: Array2<f64>,
     posterior: Array2<f64>,
+    /// `(W'W)^+ M W'` as `(n_components, n_features)` rows, original units.
+    reconstruction: Array2<f64>,
     scale: f64,
     noise_variance: f64,
     history: Vec<f64>,
@@ -87,8 +89,12 @@ struct FittedState {
 /// entropy.
 ///
 /// `components()` contains loading vectors as rows, not orthonormal PCA axes.
-/// `transform()` returns posterior latent means; `inverse_transform()` returns
-/// their generative reconstruction (which includes posterior shrinkage).
+/// `transform()` returns posterior latent means `M^-1 W'(x - mean)` with
+/// `M = W'W + noise I`. `inverse_transform()` is the optimal reconstruction
+/// from them (section 3.4), so `inverse_transform(transform(x))` is the
+/// orthogonal projection of `x` onto the fitted principal subspace, as with
+/// PCA. [`Ppca::observation_mean`] is the generative mapping `W z + mean`,
+/// which applied to posterior means shrinks toward the mean.
 ///
 /// To keep constant/rank-deficient data well-defined, noise variance has a
 /// floor of `1e-10 * max_abs_centered_input^2` (or `1e-10` for constant data)
@@ -261,11 +267,13 @@ impl Ppca {
         let (inv_m, _) = inverse_spd(&latent_covariance(&w, noise))?;
         let posterior = inv_m.dot(&w.t());
         let components = w.t().mapv(|v| v * scale);
+        let reconstruction = optimal_reconstruction(&w, noise)?.dot(&components);
         let noise_std = noise.sqrt() * scale;
         let noise_variance = noise_std * noise_std;
         if !noise_variance.is_finite()
             || noise_variance <= 0.0
             || !components.iter().all(|v| v.is_finite())
+            || !reconstruction.iter().all(|v| v.is_finite())
             || !history.iter().all(|v| v.is_finite())
         {
             return Err(PpcaError::NumericalFailure);
@@ -274,6 +282,7 @@ impl Ppca {
             mean,
             components,
             posterior,
+            reconstruction,
             scale,
             noise_variance,
             history,
@@ -373,15 +382,72 @@ impl Ppca {
         checked_output(centered.dot(&state.posterior.t()))
     }
 
+    /// Optimal reconstruction of observations from posterior latent means:
+    /// `W (W'W)^+ M z + mean` (Tipping & Bishop 1999, section 3.4; the same as
+    /// MultivariateStats.jl `reconstruct`). Applied to `transform(x)` it gives
+    /// the orthogonal projection of `x` onto the span of the loadings, which is
+    /// the PCA reconstruction with the same number of components.
+    ///
+    /// `(W'W)^+` is a pseudo-inverse: latent directions whose squared loading
+    /// norm is at most `n_components * EPSILON` times the largest are treated
+    /// as absent. Such directions arise when a component's variance does not
+    /// exceed the noise variance (the closed form then sets that loading column
+    /// to zero); they carry no information, so the projection is onto the
+    /// remaining, lower-dimensional span and that axis is not recovered.
     pub fn inverse_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
         let state = self.state.as_ref().ok_or(PpcaError::NotFit)?;
-        check_columns(data, state.components.nrows())?;
-        let mut result = data.dot(&state.components);
-        for mut row in result.rows_mut() {
-            row += &state.mean;
-        }
-        checked_output(result)
+        check_columns(data, state.reconstruction.nrows())?;
+        add_mean(data.dot(&state.reconstruction), &state.mean)
     }
+
+    /// Mean of the model's observation distribution at latent points:
+    /// `E[x | z] = W z + mean` (Tipping & Bishop 1999, equation 2).
+    ///
+    /// This is the generative mapping, not an inverse of [`Ppca::transform`]:
+    /// on posterior means it shrinks coordinate `i` toward the mean by
+    /// `1 - noise / lambda_i` (with closed-form loadings), so repeating the
+    /// pair converges to the mean. Use [`Ppca::inverse_transform`] to
+    /// reconstruct observations.
+    pub fn observation_mean(&self, latent: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
+        let state = self.state.as_ref().ok_or(PpcaError::NotFit)?;
+        check_columns(latent, state.components.nrows())?;
+        add_mean(latent.dot(&state.components), &state.mean)
+    }
+}
+
+fn add_mean(mut result: Array2<f64>, mean: &Array1<f64>) -> Result<Array2<f64>, PpcaError> {
+    for mut row in result.rows_mut() {
+        row += mean;
+    }
+    checked_output(result)
+}
+
+/// `(W'W)^+ M` with `M = W'W + noise I`, transposed so that rows multiply the
+/// loading rows. Computed as `P + noise (W'W)^+`, where `P` projects onto the
+/// latent directions retained by the pseudo-inverse. Rotation invariant: for
+/// `W R` with `R` orthogonal the reconstruction `W (W'W)^+ M z` is unchanged
+/// because posterior means rotate to `R' z`.
+fn optimal_reconstruction(w: &Array2<f64>, noise: f64) -> Result<Array2<f64>, PpcaError> {
+    let k = w.ncols();
+    let gram = w.t().dot(w);
+    let (values, vectors) = symmetric_eigen(gram).map_err(|_| PpcaError::NoConvergence)?;
+    let largest = values.iter().fold(0.0_f64, |m, v| m.max(*v));
+    let cutoff = largest * k as f64 * f64::EPSILON;
+    let mut result = Array2::<f64>::zeros((k, k));
+    for (j, &value) in values.iter().enumerate() {
+        if value <= cutoff {
+            continue;
+        }
+        let weight = 1.0 + noise / value;
+        let v = vectors.column(j);
+        for a in 0..k {
+            for b in 0..k {
+                result[[a, b]] += weight * v[a] * v[b];
+            }
+        }
+    }
+    // Symmetric, so it is its own transpose.
+    Ok(result)
 }
 
 fn check_columns(data: ArrayView2<'_, f64>, expected: usize) -> Result<(), PpcaError> {

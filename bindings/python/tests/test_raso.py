@@ -31,6 +31,20 @@ def test_pca_and_ppca():
     assert ppca.inverse_transform(latent).shape == X.shape
 
 
+def test_ppca_reconstruction_matches_pca_projection():
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(80, 5)) * np.array([3.0, 2.0, 1.0, 0.3, 0.2])
+    pca = PCA(n_components=2)
+    want = pca.inverse_transform(pca.fit_transform(X))
+    ppca = PPCA(n_components=2)
+    latent = ppca.fit_transform(X)
+    np.testing.assert_allclose(ppca.inverse_transform(latent), want, atol=1e-10)
+    generated = ppca.observation_mean(latent)
+    assert ppca.components_ is not None and ppca.mean_ is not None
+    np.testing.assert_allclose(generated, latent @ ppca.components_ + ppca.mean_, atol=1e-12)
+    assert not np.allclose(generated, want, atol=1e-3)
+
+
 def test_mds_and_tsne():
     X = _make_blobs(15, seed=7)
     mds = MDS(n_components=2)
