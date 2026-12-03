@@ -6,6 +6,7 @@ mod reference_support;
 
 use ndarray::Array2;
 use raso::projection::Isomap;
+use raso::projection::manifold::ManifoldError;
 use reference_support::*;
 
 fn fitted(x: &Array2<f64>, neighbors: usize, k: usize) -> (Isomap, Array2<f64>) {
@@ -122,7 +123,8 @@ fn disconnected_s_curve_graph_is_rejected() {
     let input = load(include_str!("fixtures/isomap/sklearn_s_curve_input.json"));
     assert!(real(&input, "sklearn_rms") < 2.0 * 0.01);
     let mut model = Isomap::new().n_neighbors(2).n_components(10);
-    assert!(model.fit(matrix(&input["data"]).view()).is_err());
+    let outcome = model.fit(matrix(&input["data"]).view()).map(|_| ());
+    assert_eq!(outcome, Err(ManifoldError::DisconnectedGraph));
 }
 
 /// From `test_multiple_connected_components`, where scikit-learn warns and
@@ -132,5 +134,6 @@ fn disconnected_graph_is_rejected() {
     let input = load(include_str!("fixtures/isomap/sklearn_disconnected.json"));
     assert_eq!(matrix(&input["sklearn_embedding"]).nrows(), 6);
     let mut model = Isomap::new().n_neighbors(count(&input, "n_neighbors"));
-    assert!(model.fit(matrix(&input["data"]).view()).is_err());
+    let outcome = model.fit(matrix(&input["data"]).view()).map(|_| ());
+    assert_eq!(outcome, Err(ManifoldError::DisconnectedGraph));
 }

@@ -7,6 +7,7 @@ mod reference_support;
 
 use ndarray::Array2;
 use raso::cluster::Hdbscan;
+use raso::cluster::hdbscan::HdbscanError;
 use raso::cluster::hdbscan::{ClusterSelectionMethod, DistanceMetric, HdbscanResult};
 use reference_support::*;
 use serde_json::Value;
@@ -637,8 +638,7 @@ fn oversized_min_samples_is_clamped_like_hdbscan() {
     let largest = fit(x.nrows() - 1);
     assert_eq!(oversized.labels, largest.labels);
     assert_eq!(oversized.probabilities, largest.probabilities);
-    let mut wrong = compare(&oversized, &input["hdbscan_oversized_min_samples"]);
-    wrong.retain(|&w| w != "persistence");
+    let wrong = compare(&oversized, &input["hdbscan_oversized_min_samples"]);
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
@@ -654,7 +654,8 @@ fn non_finite_rows_are_rejected_and_dropping_them_matches_hdbscan() {
     missing
         .row_mut(5)
         .assign(&ndarray::array![f64::NAN, f64::NAN]);
-    assert!(Hdbscan::new().fit(missing.view()).is_err());
+    let outcome = Hdbscan::new().fit(missing.view()).map(|_| ());
+    assert_eq!(outcome, Err(HdbscanError::NonFiniteInput));
     let kept: Vec<usize> = (0..x.nrows()).filter(|&i| i != 0 && i != 5).collect();
     let ours = labels_of(Hdbscan::new(), &x.select(ndarray::Axis(0), &kept));
     let mut restored = vec![-1; x.nrows()];

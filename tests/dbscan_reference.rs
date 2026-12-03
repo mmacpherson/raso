@@ -6,6 +6,7 @@
 mod reference_support;
 
 use ndarray::{Array2, array};
+use raso::cluster::ClusterError;
 use raso::cluster::{Dbscan, DistanceMetric};
 use reference_support::*;
 use serde_json::Value;
@@ -301,12 +302,14 @@ fn clustering_jl_simple_2d() {
 #[test]
 fn empty_input_is_rejected() {
     let x = Array2::<f64>::zeros((0, 2));
+    let outcome = Dbscan::new()
+        .eps(20.0)
+        .min_samples(1)
+        .fit(x.view())
+        .map(|_| ());
     assert!(
-        Dbscan::new()
-            .eps(20.0)
-            .min_samples(1)
-            .fit(x.view())
-            .is_err()
+        matches!(outcome, Err(ClusterError::InvalidInput(_))),
+        "{outcome:?}"
     );
 }
 

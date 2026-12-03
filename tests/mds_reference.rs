@@ -7,6 +7,7 @@ mod reference_support;
 
 use ndarray::{Array2, array, s};
 use raso::projection::Mds;
+use raso::projection::mds::MdsError;
 use reference_support::*;
 
 fn fit(distances: &Array2<f64>, k: usize) -> (Array2<f64>, Vec<f64>) {
@@ -185,11 +186,13 @@ fn multivariatestats_dimensions_up_to_point_count() {
 #[test]
 fn more_dimensions_than_points_are_rejected_and_pad_to_match() {
     let d = array![[0.0, 1.0], [1.0, 0.0]];
-    assert!(
-        Mds::new()
-            .n_components(3)
-            .fit_transform_distances(d.view())
-            .is_err()
+    let outcome = Mds::new().n_components(3).fit_transform_distances(d.view());
+    assert_eq!(
+        outcome,
+        Err(MdsError::InvalidComponents {
+            n_components: 3,
+            n_samples: 2
+        })
     );
     let (two, _) = fit(&d, 2);
     let mut padded = Array2::zeros((2, 3));
@@ -213,11 +216,8 @@ fn materially_non_zero_diagonal_is_rejected() {
         "fixtures/mds/multivariatestats_issue10_input.json"
     ));
     assert_eq!(matrix(&input["expected"]).dim(), (10, 2));
-    assert!(
-        Mds::new()
-            .fit_transform_distances(matrix(&input["matrix"]).view())
-            .is_err()
-    );
+    let outcome = Mds::new().fit_transform_distances(matrix(&input["matrix"]).view());
+    assert_eq!(outcome, Err(MdsError::InvalidDistances));
     // Round-off on the diagonal is tolerated.
     let nearly = array![[1e-15, 1.0], [1.0, 0.0]];
     assert!(
