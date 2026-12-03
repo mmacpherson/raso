@@ -429,7 +429,6 @@ fn trace_separated() {
 /// the same `n_iter`, convergence flag and parameters at several tolerances,
 /// including where the iteration cap stops it first.
 #[test]
-#[ignore = "divergence: raso stops one iteration before scikit-learn wherever the tolerance ends EM (9 against 10 on separated/full at 1e-6; weights up to 2e-4 apart on overlapping/full)"]
 fn convergence_stops_where_sklearn_does() {
     for (input, _) in TRACES {
         let input = load(input);
@@ -469,12 +468,11 @@ fn lower_bound_belongs_to_the_returned_parameters() {
             assert_eq!(count(state, "n_iter"), 5);
             let (four, five) = (from_start(&x, run, 4, 0.0), from_start(&x, run, 5, 0.0));
             let own = mean_score(&five, &x);
-            close(
-                "returned",
-                five.lower_bound().unwrap(),
-                own,
-                TOL * own.abs(),
-            );
+            close("own", five.lower_bound().unwrap(), own, TOL * own.abs());
+            // scikit-learn's score of the same parameters: the bound its next E
+            // step would compute.
+            let next = real(state, "score");
+            close("next", five.lower_bound().unwrap(), next, TOL * next.abs());
             let theirs = real(state, "lower_bound");
             close(
                 "stale",

@@ -56,5 +56,5 @@ Cases ported from scikit-learn 1.9.1 (BSD-3-Clause); see `THIRD_PARTY_NOTICES`. 
 |---|---|---|
 | Parameters, likelihood, information criteria; ported cases | matches reference |  |
 | EM traces from fixed initial parameters | matches reference |  |
-| Stopping iteration | open (being fixed) | raso is to stop where scikit-learn does, at any `tol` and under the iteration cap |
+| Stopping iteration | matches reference | Same `n_iter`, flag and parameters as scikit-learn at several `tol` and under the iteration cap |
 | `lower_bound` | intended difference from scikit-learn | That of the returned parameters; scikit-learn's `lower_bound_` is one step stale |
