@@ -269,7 +269,9 @@ fn lanczos_smallest_nontrivial(graph: &Csr, dim: usize) -> Option<(Vec<f64>, Arr
 /// - Otherwise it restarts from the leading Ritz vectors (thick restart) and
 ///   expands from `A` times the leading block, i.e. from their residuals.
 /// - When the basis spans the whole (deflated) space, Rayleigh-Ritz is exact
-///   and the wanted pairs are returned without a residual test.
+///   and the wanted pairs are returned without a residual test. If expansion
+///   finds no new direction before that, the pairs must still pass the
+///   residual test, or the solver gives up (`None`).
 ///
 /// Gives up (`None`) after `5 n` restarts, ARPACK's `maxiter` (spectral.py:684).
 /// Deterministic: the random vectors come from a fixed seed.
@@ -316,6 +318,10 @@ fn block_largest(
                 images: &mut Vec<Vec<f64>>,
                 rng: &mut ChaCha8Rng|
      -> bool {
+        #[cfg(test)]
+        if test_hooks::push_refused() {
+            return false;
+        }
         for attempt in 0..9 {
             if basis.len() >= available {
                 return false;
@@ -375,9 +381,11 @@ fn block_largest(
     }
 
     for _ in 0..max_restarts {
-        // Expand block by block until the basis holds m vectors.
-        let mut exhausted = basis.len() >= available;
-        while basis.len() < m && !exhausted {
+        // Expand block by block until the basis holds m vectors. `stalled`
+        // records an expansion that found no new direction before the basis
+        // spanned the space; it is not evidence of convergence.
+        let mut stalled = false;
+        while basis.len() < m && basis.len() < available && !stalled {
             let mut next = Vec::with_capacity(frontier.len());
             for &f in &frontier {
                 if basis.len() >= m {
@@ -388,17 +396,19 @@ fn block_largest(
                     extend(&mut h, &basis, &images);
                     next.push(basis.len() - 1);
                 } else {
-                    exhausted = true;
+                    stalled = true;
                     break;
                 }
             }
             if next.is_empty() {
-                exhausted = true;
+                stalled = true;
             }
             frontier = next;
         }
         let size = basis.len();
-        exhausted |= size >= available;
+        // Only a basis spanning the whole (deflated) space makes
+        // Rayleigh-Ritz exact; anything else must pass the residual test.
+        let full = size >= available;
         if size < count {
             return None;
         }
@@ -419,7 +429,7 @@ fn block_largest(
             .iter()
             .map(|&c| (theta[c], combine(&basis, c), combine(&images, c)))
             .collect();
-        let converged = exhausted
+        let converged = full
             || wanted.iter().all(|(t, x, ax)| {
                 let r = ax
                     .iter()
@@ -434,7 +444,7 @@ fn block_largest(
             let vectors = Array2::from_shape_fn((n, count), |(r, c)| wanted[c].1[r]);
             return Some((values, vectors));
         }
-        if exhausted {
+        if full || stalled {
             return None;
         }
 
@@ -649,6 +659,32 @@ fn sklearn_spectral_embedding(affinity: &Array2<f64>, dim: usize) -> Option<Arra
     Some(out)
 }
 
+/// Test-only fault injection for the block solver.
+#[cfg(test)]
+mod test_hooks {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Pushes still allowed before `push` refuses every vector.
+        static PUSH_BUDGET: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn refuse_pushes_after(count: Option<usize>) {
+        PUSH_BUDGET.with(|b| b.set(count));
+    }
+
+    pub(super) fn push_refused() -> bool {
+        PUSH_BUDGET.with(|b| match b.get() {
+            Some(0) => true,
+            Some(k) => {
+                b.set(Some(k - 1));
+                false
+            }
+            None => false,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,6 +887,36 @@ mod tests {
         eprintln!(
             "24 graphs: worst eigenvalue error {worst_value:e}, worst subspace sine {worst_sine:e}"
         );
+    }
+
+    /// A failed expansion on a partial basis is not convergence: with pushes
+    /// refused after the first restart's basis, the solver must return only a
+    /// result that passes the residual test, or none.
+    #[test]
+    fn failed_expansion_on_a_partial_basis_is_not_accepted_unverified() {
+        let g = twin_chains(60);
+        let lap = dense_laplacian(&g);
+        for budget in [4, 8, 20, 40] {
+            test_hooks::refuse_pushes_after(Some(budget));
+            let result = lanczos_smallest_nontrivial(&g, 2);
+            test_hooks::refuse_pushes_after(None);
+            if let Some((values, vectors)) = result {
+                for (c, &mu) in values.iter().enumerate() {
+                    let x = vectors.column(c);
+                    let r = (&lap.dot(&x) - &(&x * mu))
+                        .iter()
+                        .map(|v| v * v)
+                        .sum::<f64>()
+                        .sqrt();
+                    assert!(r <= 1e-4 * mu.max(1e-5), "budget {budget}: residual {r}");
+                }
+            }
+        }
+        // Small budgets cannot reach the twin chains' separation mode.
+        test_hooks::refuse_pushes_after(Some(8));
+        assert!(lanczos_smallest_nontrivial(&g, 2).is_none());
+        test_hooks::refuse_pushes_after(None);
+        assert!(lanczos_smallest_nontrivial(&g, 2).is_some());
     }
 
     #[test]
