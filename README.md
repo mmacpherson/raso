@@ -191,6 +191,10 @@ cargo test --no-default-features --features projection,cluster
 cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
 ```
 
+Rust 1.85 is the minimum for building the library, and CI checks the library at
+that version. The test suite needs a newer toolchain because of dev-dependencies
+(proptest 1.12 requires 1.88).
+
 ## Roadmap
 
 - Approximate k-NN (NN-Descent) for larger datasets in UMAP
