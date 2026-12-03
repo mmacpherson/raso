@@ -91,18 +91,18 @@ def test_disconnected_graphs_are_explicit():
         SpectralEmbedding(n_components=1, n_neighbors=1),
         Isomap(n_components=1, n_neighbors=1),
     ]:
-        with pytest.raises(ValueError, match="[Dd]isconnected"):
+        with pytest.raises(ValueError, match=r"[Dd]isconnected"):
             model.fit_transform(x)
 
 
 def test_bad_kernel():
     with pytest.raises(ValueError):
-        KernelPCA(kernel="typo").fit_transform(X)
+        KernelPCA(kernel="typo").fit_transform(X)  # ty: ignore[invalid-argument-type]  # rejected at run time
 
 
 def test_sklearn_clone_and_pipeline():
     sklearn_base = pytest.importorskip("sklearn.base")
-    from sklearn.pipeline import make_pipeline
+    make_pipeline = pytest.importorskip("sklearn.pipeline").make_pipeline
 
     model = TruncatedSVD(n_components=2)
     cloned = sklearn_base.clone(model)

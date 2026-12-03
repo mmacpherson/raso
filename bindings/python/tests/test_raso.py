@@ -79,8 +79,8 @@ def test_umap_fit_transform_and_transform():
     ).fit_transform(X)
     np.testing.assert_array_equal(emb, emb2)
 
-    X_new = _make_blobs(5, seed=99)
-    proj = model.transform(X_new)
+    x_new = _make_blobs(5, seed=99)
+    proj = model.transform(x_new)
     assert proj.shape == (10, 2)
     assert np.all(np.isfinite(proj))
 
@@ -99,7 +99,7 @@ def test_umap_validation_errors():
     with pytest.raises(ValueError, match="n_neighbors"):
         UMAP(n_neighbors=0).fit_transform(X)
     with pytest.raises(ValueError, match="unknown metric"):
-        UMAP(metric="invalid")  # type: ignore[arg-type]
+        UMAP(metric="invalid")  # ty: ignore[invalid-argument-type]  # rejected at run time
     with pytest.raises(ValueError, match="2D array"):
         UMAP().fit_transform(np.array([1.0, 2.0, 3.0]))
 
@@ -113,7 +113,7 @@ def test_hdbscan_fit_predict_and_attributes():
 
     assert labels.shape == (50,)
     assert labels.dtype == np.int32
-    unique = {int(l) for l in labels if l >= 0}
+    unique = {int(label) for label in labels if label >= 0}
     assert len(unique) == 2
     assert clusterer.probabilities_ is not None
     assert clusterer.cluster_persistence_ is not None
@@ -127,7 +127,7 @@ def test_hdbscan_validation_errors():
     with pytest.raises(ValueError, match="min_cluster_size"):
         HDBSCAN(min_cluster_size=1).fit(X)
     with pytest.raises(ValueError, match="unknown cluster_selection_method"):
-        HDBSCAN(cluster_selection_method="bad").fit(X)  # type: ignore[arg-type]
+        HDBSCAN(cluster_selection_method="bad").fit(X)  # ty: ignore[invalid-argument-type]  # rejected at run time
 
 
 def test_tsne_initial_embedding():

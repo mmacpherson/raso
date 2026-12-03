@@ -7,6 +7,9 @@ from typing import Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from ._cluster import DBSCAN, AgglomerativeClustering, GaussianMixture, KMeans
+from ._dr import Isomap, KernelPCA, PaCMAP, SpectralEmbedding, TruncatedSVD
+from ._input import as_2d_f64 as _as_2d_f64
 from ._raso import (
     _hdbscan_fit,
     _mds_fit_transform,
@@ -18,13 +21,6 @@ from ._raso import (
 
 Metric = Literal["euclidean", "cosine", "manhattan"]
 SelectionMethod = Literal["eom", "leaf"]
-
-
-def _as_2d_f64(X: ArrayLike) -> NDArray[np.float64]:
-    arr = np.ascontiguousarray(np.asarray(X, dtype=np.float64))
-    if arr.ndim != 2:
-        raise ValueError(f"Expected a 2D array, got shape {arr.shape}")
-    return arr
 
 
 class PCA:
@@ -45,20 +41,24 @@ class PCA:
         self.explained_variance_ratio_ = self._model.explained_variance_ratio()
 
     def fit(self, X: ArrayLike) -> PCA:
+        """Fit the model to ``X``."""
         self._model.fit(_as_2d_f64(X))
         self._sync()
         return self
 
     def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the low-dimensional result."""
         scores: NDArray[np.float64] = self._model.fit_transform(_as_2d_f64(X))
         self._sync()
         return scores
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Project ``X`` with the fitted model."""
         result: NDArray[np.float64] = self._model.transform(_as_2d_f64(X))
         return result
 
     def inverse_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Reconstruct observations from scores ``X``."""
         result: NDArray[np.float64] = self._model.inverse_transform(_as_2d_f64(X))
         return result
 
@@ -105,20 +105,24 @@ class PPCA:
         self.noise_variance_ = self._model.noise_variance()
 
     def fit(self, X: ArrayLike) -> PPCA:
+        """Fit the model to ``X``."""
         self._model.fit(_as_2d_f64(X))
         self._sync()
         return self
 
     def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the low-dimensional result."""
         latent: NDArray[np.float64] = self._model.fit_transform(_as_2d_f64(X))
         self._sync()
         return latent
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Project ``X`` with the fitted model."""
         result: NDArray[np.float64] = self._model.transform(_as_2d_f64(X))
         return result
 
     def inverse_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Reconstruct observations from scores ``X``."""
         result: NDArray[np.float64] = self._model.inverse_transform(_as_2d_f64(X))
         return result
 
@@ -143,6 +147,7 @@ class MDS:
         self.eigenvalues_: NDArray[np.float64] | None = None
 
     def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the low-dimensional result."""
         if self.dissimilarity not in ("euclidean", "precomputed"):
             raise ValueError(
                 f"unknown dissimilarity {self.dissimilarity!r} "
@@ -206,6 +211,7 @@ class TSNE:
         self.kl_divergence_: float | None = None
 
     def fit_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the low-dimensional result."""
         if isinstance(self.init, str):
             if self.init != "random":
                 raise ValueError(
@@ -369,7 +375,10 @@ class HDBSCAN:
         self.cluster_persistence_: NDArray[np.float64] | None = None
 
     def fit(self, X: ArrayLike) -> HDBSCAN:
-        """Fit HDBSCAN to ``X`` and populate ``labels_``, ``probabilities_``, and ``cluster_persistence_``."""
+        """Fit HDBSCAN to ``X``.
+
+        Populates ``labels_``, ``probabilities_`` and ``cluster_persistence_``.
+        """
         arr = _as_2d_f64(X)
         labels, probs, persistence = _hdbscan_fit(
             arr,
@@ -392,12 +401,20 @@ class HDBSCAN:
         return self.labels_
 
 
-__all__ = ["HDBSCAN", "MDS", "PCA", "PPCA", "TSNE", "UMAP"]
-
-from ._dr import Isomap, KernelPCA, PaCMAP, SpectralEmbedding, TruncatedSVD
-
-__all__ += ["Isomap", "KernelPCA", "PaCMAP", "SpectralEmbedding", "TruncatedSVD"]
-
-from ._cluster import DBSCAN, AgglomerativeClustering, GaussianMixture, KMeans
-
-__all__ += ["DBSCAN", "AgglomerativeClustering", "GaussianMixture", "KMeans"]
+__all__ = [
+    "DBSCAN",
+    "HDBSCAN",
+    "MDS",
+    "PCA",
+    "PPCA",
+    "TSNE",
+    "UMAP",
+    "AgglomerativeClustering",
+    "GaussianMixture",
+    "Isomap",
+    "KMeans",
+    "KernelPCA",
+    "PaCMAP",
+    "SpectralEmbedding",
+    "TruncatedSVD",
+]

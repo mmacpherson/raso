@@ -1,5 +1,7 @@
 """Estimator and independent sklearn differential contracts, written first."""
 
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -139,7 +141,7 @@ def test_ward_rejects_non_euclidean():
 def test_complex_input_rejected_without_silent_cast(factory):
     x = X.astype(np.complex128)
     x[0, 0] += 3j
-    with pytest.raises(ValueError, match="[Cc]omplex"):
+    with pytest.raises(ValueError, match=r"[Cc]omplex"):
         factory().fit(x)
 
 
@@ -149,10 +151,10 @@ def test_complex_input_rejected_without_silent_cast(factory):
         KMeans(n_clusters=-1),
         KMeans(n_init=-1),
         KMeans(max_iter=-1),
-        KMeans(n_clusters=1.5),
+        KMeans(n_clusters=1.5),  # ty: ignore[invalid-argument-type]  # rejected at run time
         KMeans(random_state=-1),
         DBSCAN(min_samples=-1),
-        DBSCAN(min_samples=2.5),
+        DBSCAN(min_samples=2.5),  # ty: ignore[invalid-argument-type]  # rejected at run time
         AgglomerativeClustering(n_clusters=-1),
         GaussianMixture(n_components=-1),
         GaussianMixture(n_init=-1),
@@ -306,14 +308,15 @@ GMM_PRECISIONS = {
 @pytest.mark.parametrize("covariance_type", ["full", "diag", "spherical", "tied"])
 def test_gmm_fixed_init_differential(covariance_type):
     ref_mod = pytest.importorskip("sklearn.mixture")
-    kw = dict(
-        covariance_type=covariance_type,
-        weights_init=[0.4, 0.6],
-        means_init=[[-1.0, 0.0], [1.0, 0.5]],
-        precisions_init=GMM_PRECISIONS[covariance_type],
-        max_iter=5,
-        tol=0.0,
-    )
+    # One set of keyword arguments for both libraries.
+    kw: dict[str, Any] = {
+        "covariance_type": covariance_type,
+        "weights_init": [0.4, 0.6],
+        "means_init": [[-1.0, 0.0], [1.0, 0.5]],
+        "precisions_init": GMM_PRECISIONS[covariance_type],
+        "max_iter": 5,
+        "tol": 0.0,
+    }
     with pytest.warns(Warning):  # sklearn's ConvergenceWarning for tol=0
         ref = ref_mod.GaussianMixture(2, **kw).fit(GMM_Y)
     model = GaussianMixture(2, n_init=3, **kw).fit(GMM_Y)
@@ -329,14 +332,14 @@ def test_gmm_fixed_init_differential(covariance_type):
 @pytest.mark.parametrize(
     "kw",
     [
-        dict(weights_init=[0.5, 0.6]),
-        dict(weights_init=[[0.5, 0.5]]),
-        dict(weights_init=[-0.5, 1.5]),
-        dict(means_init=[[0.0, 0.0]]),
-        dict(means_init=[0.0, 0.0]),
-        dict(precisions_init=np.eye(2)),  # full needs a 3-d array
-        dict(precisions_init=[[[1.0, 2.0], [2.0, 1.0]], [[1.0, 0.0], [0.0, 1.0]]]),
-        dict(covariance_type="spherical", precisions_init=[1.0, 0.0]),
+        {"weights_init": [0.5, 0.6]},
+        {"weights_init": [[0.5, 0.5]]},
+        {"weights_init": [-0.5, 1.5]},
+        {"means_init": [[0.0, 0.0]]},
+        {"means_init": [0.0, 0.0]},
+        {"precisions_init": np.eye(2)},  # full needs a 3-d array
+        {"precisions_init": [[[1.0, 2.0], [2.0, 1.0]], [[1.0, 0.0], [0.0, 1.0]]]},
+        {"covariance_type": "spherical", "precisions_init": [1.0, 0.0]},
     ],
 )
 def test_gmm_invalid_init(kw):
