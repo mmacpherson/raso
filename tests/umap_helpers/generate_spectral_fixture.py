@@ -21,11 +21,11 @@ meta layout (component_layout / the +-unit vectors) is also stored.
 
 import json
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
 import scipy.sparse.csgraph
-import umap
 from umap.spectral import component_layout, spectral_layout
 from umap.umap_ import fuzzy_simplicial_set, noisy_scale_coords
 
@@ -102,8 +102,10 @@ def main():
     ]
     payload = {
         "generator": "tests/umap_helpers/generate_spectral_fixture.py",
-        "umap_learn": umap.__version__,
-        "numpy": np.__version__,
+        "packages": {
+            name: version(name)
+            for name in ["umap-learn", "numba", "numpy", "scipy", "scikit-learn"]
+        },
         "python": sys.version.split()[0],
         "cases": cases,
     }
