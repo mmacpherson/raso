@@ -46,3 +46,30 @@ for name, x, k in cases():
             "inertia": model.inertia_,
         },
     )
+
+# Lloyd traces from fixed starts: the state after 1, 2, 3 iterations and at
+# convergence. Starts are data rows chosen so that several iterations follow.
+ITERATIONS = [1, 2, 3, 1000]
+datasets = {name: (x, k) for name, x, k in cases()}
+for name, start in [("overlapping", [0, 1, 2]), ("five_dimensional", [0, 1, 2, 3]), ("separated", [0, 3, 6])]:
+    x, k = datasets[name]
+    init = x[start]
+    assert len(init) == k
+    runs = []
+    for iterations in ITERATIONS:
+        model = KMeans(n_clusters=k, init=init, n_init=1, tol=0, max_iter=iterations, algorithm="lloyd").fit(x)
+        runs.append(
+            {
+                "max_iter": iterations,
+                "n_iter": model.n_iter_,
+                "labels": model.labels_.tolist(),
+                "centers": model.cluster_centers_.tolist(),
+                "inertia": model.inertia_,
+            }
+        )
+    write(
+        f"kmeans/trace_{name}.json",
+        "kmeans.py",
+        {"scikit-learn": sklearn.__version__, "numpy": np.__version__},
+        {"data": x.tolist(), "init": init.tolist(), "runs": runs},
+    )
