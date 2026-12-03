@@ -1,3 +1,1 @@
-# Trade-off: direct versions are pinned in Project.toml, but without a committed
-# Manifest.toml transitive dependencies may resolve differently later.
-Manifest.toml
+# Manifest.toml is committed on purpose: it pins indirect dependencies.
