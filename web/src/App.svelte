@@ -7,6 +7,8 @@
     ArrowUpRight,
     ChartScatter,
     ChevronRight,
+    Code2,
+    Package,
   } from "@lucide/svelte";
   import { DATASETS, type Dataset } from "./lib/datasets";
   import { makeTable, type Table, type Selection } from "./lib/table";
@@ -212,49 +214,61 @@
 </script>
 
 <svelte:head
-  ><title>raso · Explore your data</title><meta
+  ><title>raso — high dimensions, low profile.</title><meta
     name="description"
-    content="Explore tables with ten projection methods and five clustering methods. Open CSV and Parquet files locally in your browser."
+    content="Pure-Rust linear and nonlinear projections and clustering — running 100% in your browser."
   /></svelte:head
 >
 <div class="shell">
-  <header class="masthead">
-    <a class="brand" href="https://github.com/mmacpherson/raso"
-      ><svg
-        xmlns="http://www.w3.org/2000/svg"
-        width="26"
-        height="26"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        ><path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" /><circle
-          cx="16"
-          cy="7"
-          r="4"
-        /><path d="M11 14h7v6h-7" /></svg
-      ><span>raso</span><small>data playground</small></a
-    ><a class="source-link" href="https://github.com/mmacpherson/raso"
-      >Source <ArrowUpRight size={15} /></a
-    >
-  </header>
-  <section class="intro">
-    <p class="eyebrow">A different view of your data</p>
-    <h1>Find the shape.<br class="mobile-break" /> Compare the story.</h1>
-    <p>
-      Turn a table into a map of points. Choose how to place them and how to
-      group them.
+  <header class="hero">
+    <div class="hero-top">
+      <div class="brand">
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="26"
+          height="26"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          ><path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" /><circle
+            cx="16"
+            cy="7"
+            r="4"
+          /><path d="M11 14h7v6h-7" /></svg
+        >
+        <h1>raso</h1>
+        <span class="pill">high dimensions, low profile.</span>
+      </div>
+      <nav class="links">
+        <a
+          href="https://github.com/mmacpherson/raso"
+          target="_blank"
+          rel="noreferrer"><Code2 size={15} /> GitHub</a
+        >
+        <a
+          href="https://pypi.org/project/raso/"
+          target="_blank"
+          rel="noreferrer"><Package size={15} /> PyPI</a
+        >
+        <a
+          href="https://crates.io/crates/raso"
+          target="_blank"
+          rel="noreferrer"><Package size={15} /> crates.io</a
+        >
+      </nav>
+    </div>
+    <p class="subtitle">
+      Pure-Rust <strong>linear and nonlinear projections</strong> and
+      <strong>clustering</strong> — running 100% in your browser.
     </p>
-  </section>
+  </header>
   <section class="dataset-bar" aria-label="Dataset">
     <div class="dataset-top">
-      <div>
-        <span class="step">01</span>
-        <h2>Your data</h2>
-      </div>
+      <h2>Dataset</h2>
       <span class="privacy">Files stay in your browser</span>
     </div>
     <fieldset disabled={busy}>
@@ -390,10 +404,7 @@
   </section>
   <section class="workspace" aria-label="Projection playground">
     <div class="workspace-top">
-      <div>
-        <span class="step">02</span>
-        <h2>Your view</h2>
-      </div>
+      <h2>Methods</h2>
       <div class="mode-switch" aria-label="View mode">
         <button
           class:active={mode === "single"}
@@ -522,9 +533,9 @@
             : ""}.{/if}
       </div>
     {:else}<div class="empty">
-        <ChartScatter size={36} />
-        <h3>A new perspective starts here</h3>
-        <p>Choose your features and methods, then run the projection.</p>
+        <ChartScatter size={32} />
+        <h3>Ready to project</h3>
+        <p>Choose your features and methods, then run.</p>
       </div>{/if}
   </section>
   <section class="guide">
