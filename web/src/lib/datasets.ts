@@ -7,13 +7,6 @@ export interface Dataset {
   data: Float64Array;
   /** Optional ground-truth group or continuous color coordinate (0..1) for reference. */
   truth: number[];
-  /** Suggested defaults that show the dataset clearly. */
-  defaults: {
-    nNeighbors: number;
-    minDist: number;
-    minClusterSize: number;
-    clusterOnUmap: boolean;
-  };
 }
 
 function mulberry32(seed: number): () => number {
@@ -64,12 +57,11 @@ function makeHighDimBlobs(): Dataset {
   return {
     id: "blobs-10d",
     label: "10D Blobs",
-    summary: "240 points across 5 Gaussian clusters in 10 dimensions — flattened to 2D by UMAP.",
+    summary: "240 points across five Gaussian clusters in ten dimensions.",
     nSamples,
     nFeatures,
     data,
     truth,
-    defaults: { nNeighbors: 15, minDist: 0.1, minClusterSize: 10, clusterOnUmap: true },
   };
 }
 
@@ -92,12 +84,12 @@ function makeSwissRoll(): Dataset {
   return {
     id: "swiss-roll",
     label: "3D Swiss Roll",
-    summary: "240 points on a rolled 2D manifold in 3D space — UMAP unrolls local neighborhoods.",
+    summary:
+      "240 points on a rolled two-dimensional surface in three-dimensional space.",
     nSamples,
     nFeatures,
     data,
     truth,
-    defaults: { nNeighbors: 12, minDist: 0.2, minClusterSize: 12, clusterOnUmap: true },
   };
 }
 
@@ -123,12 +115,11 @@ function makeMoons(): Dataset {
   return {
     id: "moons",
     label: "Two Moons",
-    summary: "220 points in two interleaving non-convex arcs — where k-means fails and HDBSCAN shines.",
+    summary: "220 points in two interleaving curved groups.",
     nSamples,
     nFeatures: 2,
     data,
     truth,
-    defaults: { nNeighbors: 12, minDist: 0.1, minClusterSize: 8, clusterOnUmap: false },
   };
 }
 
@@ -163,12 +154,11 @@ function makeVaryingDensity(): Dataset {
   return {
     id: "varying-density",
     label: "Varying Density + Noise",
-    summary: "Three clusters at different densities plus scattered noise — HDBSCAN adapts per cluster.",
+    summary: "Three groups at different densities plus scattered noise.",
     nSamples,
     nFeatures: 2,
     data,
     truth,
-    defaults: { nNeighbors: 15, minDist: 0.1, minClusterSize: 8, clusterOnUmap: false },
   };
 }
 

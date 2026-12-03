@@ -1,0 +1,336 @@
+import { chromium } from "playwright";
+import { parquetWriteBuffer } from "hyparquet-writer";
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+const base = process.env.PLAYGROUND_URL ?? "http://127.0.0.1:5199/raso/";
+const output = process.env.SCREENSHOT_DIR ?? "/tmp/raso-playground-browser";
+await mkdir(output, { recursive: true });
+const csv =
+  'id,x,y,z\n"alpha, one",0,0,1\nbeta,0.1,0.2,1\ngamma,0.3,-0.1,1\ndelta,10,9,2\nepsilon,10.1,9.2,2\nzeta,9.9,8.8,2\nmissing,,5,2\nnonfinite,Infinity,1,2\n';
+const parquet = parquetWriteBuffer({
+  codec: "SNAPPY",
+  columnData: [
+    {
+      name: "id",
+      data: ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"],
+    },
+    { name: "x", data: [0, 0.1, 0.3, 10, 10.1, 9.9], type: "DOUBLE" },
+    { name: "y", data: [0, 0.2, -0.1, 9, 9.2, 8.8], type: "DOUBLE" },
+    { name: "z", data: [1, 1, 1, 2, 2, 2], type: "DOUBLE" },
+  ],
+});
+await writeFile(`${output}/fixture.parquet`, Buffer.from(parquet));
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.CHROMIUM_PATH
+    ? { executablePath: process.env.CHROMIUM_PATH }
+    : {}),
+  args: ["--no-sandbox"],
+});
+const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+const errors = [],
+  external = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+page.on("request", (r) => {
+  if (
+    !r.url().startsWith(new URL(base).origin) &&
+    !r.url().startsWith("blob:") &&
+    !r.url().startsWith("data:")
+  )
+    external.push(r.url());
+});
+async function finish() {
+  await page
+    .getByRole("button", { name: /^Run (comparison|projection)$/ })
+    .waitFor();
+  await page.waitForFunction(
+    () => document.querySelector("[role=status]")?.textContent === "Finished",
+    {},
+    { timeout: 60000 },
+  );
+  assert.equal(await page.getByRole("alert").count(), 0);
+}
+async function run() {
+  await page
+    .getByRole("button", { name: /^Run (comparison|projection)$/ })
+    .click();
+  await finish();
+}
+async function overflow() {
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+    false,
+  );
+}
+try {
+  await page.goto(base);
+  await finish();
+  assert.equal(await page.locator("canvas").count(), 2);
+  await overflow();
+  await page.screenshot({
+    path: `${output}/desktop-compare.png`,
+    fullPage: true,
+  });
+  assert.equal(
+    await page
+      .getByLabel("Projection A", { exact: true })
+      .locator("option")
+      .count(),
+    10,
+  );
+  assert.equal(
+    await page
+      .getByLabel("Clustering method", { exact: true })
+      .locator("option")
+      .count(),
+    6,
+  );
+  await page
+    .getByRole("button", { name: "Single method", exact: true })
+    .click();
+  await run();
+  assert.equal(await page.locator("canvas").count(), 1);
+  assert.equal(
+    await page
+      .getByLabel("Projection", { exact: true })
+      .locator("option")
+      .count(),
+    10,
+  );
+  assert.ok((await page.locator("canvas").boundingBox()).height >= 500);
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({
+      name: "sample.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(csv),
+    });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("[role=status]")
+      ?.textContent?.startsWith("Loaded sample.csv"),
+  );
+  await page.locator(".data-options summary").click();
+  assert.equal(
+    await page.getByLabel("Point label / ID", { exact: true }).inputValue(),
+    "0",
+  );
+  await page
+    .getByLabel("Standardize features (z-score)", { exact: true })
+    .check();
+  await page.getByLabel("Feature z", { exact: true }).uncheck();
+  await run();
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /6 plotted rows/,
+  );
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /2 incomplete rows dropped/,
+  );
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /2 features · standardized/,
+  );
+  // Find a visible colored point using canvas pixels, then inspect its real label.
+  const point = await page.locator("canvas").evaluate((c) => {
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+    for (let y = 15; y < c.height - 15; y++)
+      for (let x = 15; x < c.width - 15; x++) {
+        const i = (y * c.width + x) * 4;
+        if (d.data[i + 2] > 120 && d.data[i + 1] > 90 && d.data[i] < 130)
+          return {
+            x: (x * c.clientWidth) / c.width,
+            y: (y * c.clientHeight) / c.height,
+          };
+      }
+    return null;
+  });
+  assert.ok(point);
+  await page.locator("canvas").hover({ position: point });
+  assert.ok(await page.locator(".tooltip").count());
+  assert.match(await page.locator(".point-info").innerText(), /Source row/);
+  await page.screenshot({
+    path: `${output}/desktop-single-csv.png`,
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await overflow();
+  await page.screenshot({
+    path: `${output}/mobile-single-csv.png`,
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page
+    .getByRole("button", { name: "Compare two methods", exact: true })
+    .click();
+  await page.getByLabel("Projection B", { exact: true }).selectOption("svd");
+  for (const m of ["hdbscan", "kmeans", "dbscan", "agglomerative", "gmm"]) {
+    await page.getByLabel("Clustering method", { exact: true }).selectOption(m);
+    if (["kmeans", "agglomerative", "gmm"].includes(m))
+      await page.getByLabel("Cluster count", { exact: true }).fill("2");
+    if (m === "hdbscan")
+      await page.getByLabel("Minimum cluster size", { exact: true }).fill("2");
+    await run();
+    assert.equal(await page.locator("canvas").count(), 2);
+  }
+  await page
+    .getByLabel("Clustering method", { exact: true })
+    .selectOption("none");
+  // Actual drag-and-drop uses a real File and the same local parser.
+  const transfer = await page.evaluateHandle(
+    (bytes) => {
+      const t = new DataTransfer();
+      t.items.add(
+        new File([new Uint8Array(bytes)], "local.parquet", {
+          type: "application/octet-stream",
+        }),
+      );
+      return t;
+    },
+    [...new Uint8Array(parquet)],
+  );
+  await page
+    .getByRole("region", { name: "File drop area", exact: true })
+    .dispatchEvent("drop", { dataTransfer: transfer });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("[role=status]")
+      ?.textContent?.startsWith("Loaded local.parquet"),
+  );
+  await run();
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /6 plotted rows/,
+  );
+  const shared = await page
+    .locator("canvas")
+    .first()
+    .evaluate((c) => {
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+      for (let y = 15; y < c.height - 15; y++)
+        for (let x = 15; x < c.width - 15; x++) {
+          const i = (y * c.width + x) * 4;
+          if (d.data[i + 2] > 120 && d.data[i + 1] > 90 && d.data[i] < 130)
+            return {
+              x: (x * c.clientWidth) / c.width,
+              y: (y * c.clientHeight) / c.height,
+            };
+        }
+      return null;
+    });
+  await page.locator("canvas").first().hover({ position: shared });
+  assert.equal(await page.locator(".tooltip").count(), 2);
+  assert.match(
+    await page.locator(".point-info").innerText(),
+    /Alpha|Beta|Gamma|Delta|Epsilon|Zeta/,
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await overflow();
+  await page.screenshot({
+    path: `${output}/mobile-compare-parquet.png`,
+    fullPage: true,
+  });
+  await page
+    .getByRole("button", { name: "Single method", exact: true })
+    .click();
+  await run();
+  await overflow();
+  await page.screenshot({
+    path: `${output}/mobile-single-parquet.png`,
+    fullPage: true,
+  });
+  // Large data uses all rows with a linear method; no hidden 2K truncation.
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const large =
+    "id,x,y\n" +
+    Array.from(
+      { length: 20000 },
+      (_, i) => `row-${i},${Math.sin(i / 30)},${i / 20000}`,
+    ).join("\n");
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({
+      name: "large.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(large),
+    });
+  await page.waitForFunction(() =>
+    document
+      .querySelector("[role=status]")
+      ?.textContent?.startsWith("Loaded large.csv"),
+  );
+  await run();
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /20,000 plotted rows/,
+  );
+  assert.equal(await page.locator(".advisory").count(), 0);
+  await page.getByLabel("Seeded random subsample", { exact: true }).check();
+  await page.getByLabel("Sample rows", { exact: true }).fill("6000");
+  await page.getByLabel("Projection", { exact: true }).selectOption("mds");
+  assert.equal(await page.locator(".advisory").count(), 1);
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Run projection", exact: true })
+      .isDisabled(),
+    true,
+  );
+  await page
+    .getByLabel("Run with these rows and methods", { exact: true })
+    .check();
+  await page
+    .getByRole("button", { name: "Run projection", exact: true })
+    .click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("[role=status]")?.textContent ===
+      "Fitting projection…",
+  );
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.match(
+    await page.getByRole("status").innerText(),
+    /Cancelled|Settings changed/,
+  );
+  await page.getByLabel("Projection", { exact: true }).selectOption("pca");
+  await page.getByLabel("Seeded random subsample", { exact: true }).check();
+  await page.getByLabel("Sample rows", { exact: true }).fill("300");
+  await run();
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /300 plotted rows/,
+  );
+  // Invalid upload is recoverable and does not replace the current table.
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({
+      name: "invalid.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("x,x\n1,2"),
+    });
+  await page.getByRole("alert").waitFor();
+  assert.match(await page.getByRole("alert").innerText(), /unique/);
+  await run();
+  await overflow();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(external, []);
+  console.log(
+    JSON.stringify({
+      status: "passed",
+      csv: true,
+      parquet: true,
+      dragDrop: true,
+      largeRows: 20000,
+      cancel: true,
+      linkedHover: true,
+      mobileWidth: 390,
+      pageErrors: errors,
+      externalRequests: external,
+      screenshots: output,
+    }),
+  );
+} finally {
+  await browser.close();
+}

@@ -1,29 +1,65 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  let { coords, labels, title, highlighted = null, onhighlight }: {
-    coords: Float64Array; labels: number[]; title: string;
-    highlighted?: number | null; onhighlight?: (index: number | null) => void;
+  let {
+    coords,
+    labels,
+    title,
+    highlighted = null,
+    large = false,
+    pointLabels = [],
+    onhighlight,
+  }: {
+    coords: Float64Array;
+    labels: number[];
+    title: string;
+    pointLabels?: string[];
+    large?: boolean;
+    highlighted?: number | null;
+    onhighlight?: (index: number | null) => void;
   } = $props();
   let canvas = $state<HTMLCanvasElement>();
   let width = $state(400);
   let height = $state(340);
   let points: { x: number; y: number }[] = [];
-  const palette = ["#58a6ff", "#f78166", "#3fb950", "#d2a8ff", "#ffa657", "#39c5cf", "#ff7b72", "#79c0ff", "#e3b341", "#a5d6ff"];
+  const palette = [
+    "#58a6ff",
+    "#f78166",
+    "#3fb950",
+    "#d2a8ff",
+    "#ffa657",
+    "#39c5cf",
+    "#ff7b72",
+    "#79c0ff",
+    "#e3b341",
+    "#a5d6ff",
+  ];
 
   $effect(() => {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = width * dpr; canvas.height = height * dpr;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#0d1117"; ctx.fillRect(0, 0, width, height);
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    ctx.fillStyle = "#11191b";
+    ctx.fillRect(0, 0, width, height);
+    let normalizer = 0;
+    for (const value of coords)
+      normalizer = Math.max(normalizer, Math.abs(value));
+    normalizer ||= 1;
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity;
     for (let i = 0; i < coords.length; i += 2) {
-      minX = Math.min(minX, coords[i]); maxX = Math.max(maxX, coords[i]);
-      minY = Math.min(minY, coords[i + 1]); maxY = Math.max(maxY, coords[i + 1]);
+      minX = Math.min(minX, coords[i] / normalizer);
+      maxX = Math.max(maxX, coords[i] / normalizer);
+      minY = Math.min(minY, coords[i + 1] / normalizer);
+      maxY = Math.max(maxY, coords[i + 1] / normalizer);
     }
-    const spanX = maxX - minX, spanY = maxY - minY;
+    const spanX = maxX - minX,
+      spanY = maxY - minY;
     const scale =
       spanX === 0 && spanY === 0
         ? 1
@@ -32,36 +68,104 @@
           : spanX === 0
             ? (height - 48) / spanY
             : Math.min((width - 48) / spanX, (height - 48) / spanY);
-    const midX = (minX + maxX) / 2, midY = (minY + maxY) / 2;
+    const midX = (minX + maxX) / 2,
+      midY = (minY + maxY) / 2;
     points = [];
     for (let i = 0; i < coords.length / 2; i++) {
-      const x = width / 2 + (coords[i * 2] - midX) * scale;
-      const y = height / 2 - (coords[i * 2 + 1] - midY) * scale;
+      const x = width / 2 + (coords[i * 2] / normalizer - midX) * scale;
+      const y = height / 2 - (coords[i * 2 + 1] / normalizer - midY) * scale;
       points.push({ x, y });
-      ctx.fillStyle = labels[i] >= 0 ? palette[labels[i] % palette.length] : "#697583";
+      ctx.fillStyle =
+        labels[i] >= 0 ? palette[labels[i] % palette.length] : "#697583";
       ctx.globalAlpha = highlighted === null || highlighted === i ? 0.9 : 0.4;
-      ctx.beginPath(); ctx.arc(x, y, highlighted === i ? 6 : 3.5, 0, 2 * Math.PI); ctx.fill();
-      if (highlighted === i) { ctx.strokeStyle = "white"; ctx.lineWidth = 2; ctx.stroke(); }
+      ctx.beginPath();
+      ctx.arc(
+        x,
+        y,
+        highlighted === i ? 6 : coords.length > 10000 ? 1.7 : 3.5,
+        0,
+        2 * Math.PI,
+      );
+      ctx.fill();
+      if (highlighted === i) {
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
   });
   onMount(() => {
     if (!canvas) return;
     const observer = new ResizeObserver(([entry]) => {
-      width = Math.max(1, entry.contentRect.width); height = Math.max(1, entry.contentRect.height);
+      width = Math.max(1, entry.contentRect.width);
+      height = Math.max(1, entry.contentRect.height);
     });
     observer.observe(canvas);
     return () => observer.disconnect();
   });
   function hover(event: MouseEvent) {
     const rect = canvas!.getBoundingClientRect();
-    const x = event.clientX - rect.left, y = event.clientY - rect.top;
-    let nearest: number | null = null, best = 144;
-    points.forEach((p, i) => { const d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < best) { best = d; nearest = i; } });
+    const x = event.clientX - rect.left,
+      y = event.clientY - rect.top;
+    let nearest: number | null = null,
+      best = 144;
+    points.forEach((p, i) => {
+      const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+      if (d < best) {
+        best = d;
+        nearest = i;
+      }
+    });
     onhighlight?.(nearest);
   }
 </script>
-<canvas bind:this={canvas} aria-label={title} onmousemove={hover} onmouseleave={() => onhighlight?.(null)}></canvas>
+
+<div class="scatter">
+  {#if highlighted !== null}<div class="tooltip" aria-hidden="true">
+      {pointLabels[highlighted] ?? `Point ${highlighted + 1}`}
+    </div>{/if}
+  <canvas
+    class:large
+    bind:this={canvas}
+    aria-label={title}
+    onmousemove={hover}
+    onmouseleave={() => onhighlight?.(null)}
+  ></canvas>
+</div>
+
 <style>
-  canvas { display: block; width: 100%; height: 340px; border-radius: 0 0 10px 10px; }
+  .scatter {
+    position: relative;
+    min-width: 0;
+  }
+  .tooltip {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+    max-width: calc(100% - 24px);
+    overflow-wrap: anywhere;
+    color: #e8ecee;
+    background: #24363a;
+    border: 1px solid #668279;
+    border-radius: 5px;
+    padding: 5px 10px;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 360px;
+    border-radius: 0 0 10px 10px;
+  }
+  canvas.large {
+    height: 560px;
+  }
+  @media (max-width: 640px) {
+    canvas.large {
+      height: 430px;
+    }
+  }
 </style>
