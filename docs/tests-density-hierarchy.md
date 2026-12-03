@@ -68,7 +68,13 @@ Reference conventions and disagreements:
 | `min_samples` | intended difference from scikit-learn | scikit-learn's value is raso's plus one; hdbscan agrees with raso |
 | Tied mutual-reachability distances | intended difference | raso's deterministic order; its nine affected runs equal hdbscan's linkage, condensing and extraction run on a spanning tree with that order (`on_raso_tree.json`); no parameter conversion |
 | Persistence of a cluster promoted by epsilon | intended difference | raso reports own stability; hdbscan under EOM reports the propagated sum. Fixture `own_persistence` converts |
-| `min_samples` above n | intended difference from scikit-learn | Clamped, as hdbscan does |
+| Explicit `min_samples` above n - 1 | open (being fixed) | To be rejected, as scikit-learn does; hdbscan clamps, and passing n - 1 reproduces that. A defaulted value is accepted |
+| Exact stability tie under EOM | open (being fixed) | To keep the parent, as hdbscan and the definition do (`selection.json`) |
+| Near tie below single precision | intended difference | raso sums in f64 and keeps the children; hdbscan keeps the parent |
+| Leaf selection, `allow_single_cluster`, no child clusters | intended difference | raso selects the root, as hdbscan's own EOM does; hdbscan's leaf selection returns noise |
+| Fewer points than `min_cluster_size` with `allow_single_cluster` | intended difference | All noise; hdbscan returns one cluster |
+| `cluster_selection_epsilon` equal to a birth distance | intended difference | raso keeps the cluster born there; just past it the two agree |
+| Persistence above 1; of a cluster with no labelled members | intended difference | Clamped to [0, 1]; 0. hdbscan reports 4/3 and 1 on the cases kept |
 | Non-finite rows | intended difference | Rejected. Dropping them and labelling -1 reproduces hdbscan |
 | scikit-learn `TypeError` in `epsilon_search` | intended difference (reference fault) | raso agrees with hdbscan on those runs |
 | R `dbscan::hdbscan` on `blobs` 1, 2, 5 and `moons` 2, 5 | intended difference | Tie order; raso follows hdbscan |
@@ -79,4 +85,4 @@ The identical-tree claims were checked once with a throwaway instrumented copy o
 
 ### How the R disagreement was arbitrated
 
-Campello, Moulavi and Sander (2013) and Campello et al. (2015) could not be retrieved. The arbiter is an independent implementation (`tests/fixtures/generate/hdbscan_definitional.py`) of the definitions as stated in open papers it cites, one co-authored by Campello and Sander. With every edge weight made distinct it agrees with hdbscan's own tree code on all 115 comparisons; the generator re-checks this. Not covered by those sources: which side wins an exact stability tie (raso keeps the children, `self > children`; hdbscan keeps the parent), and membership probabilities, which R defines from core distances.
+Campello, Moulavi and Sander (2013) and Campello et al. (2015) could not be retrieved. The arbiter is an independent implementation (`tests/fixtures/generate/hdbscan_definitional.py`) of the definitions as stated in open papers it cites, one co-authored by Campello and Sander. With every edge weight made distinct it agrees with hdbscan's own tree code on all 115 comparisons; the generator re-checks this. Not covered by those sources: which side wins an exact stability tie (hdbscan keeps the parent; raso is to do the same), and membership probabilities, which R defines from core distances.

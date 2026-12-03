@@ -626,20 +626,56 @@ fn hdbscan_bad_arguments_are_rejected() {
     }
 }
 
-/// From `test_hdbscan_too_many_min_samples` (scikit-learn), which raises. raso
-/// intentionally clamps `min_samples` above `n - 1`, as hdbscan 0.8.44 does
-/// (`min(size - 1, min_samples)` in `hdbscan_.py`).
+/// Ported from `test_hdbscan_too_many_min_samples` (scikit-learn 1.9.1
+/// `sklearn/cluster/tests/test_hdbscan.py`), which raises. raso's `min_samples`
+/// excludes the point itself, so its largest value is `n - 1`.
 #[test]
-fn oversized_min_samples_is_clamped_like_hdbscan() {
+#[ignore = "divergence: min_samples above n - 1 is accepted and clamped (201 and 200 on 200 rows)"]
+fn sklearn_too_many_min_samples_is_rejected() {
+    let (x, _) = upstream_blobs();
+    let n = x.nrows();
+    assert!(Hdbscan::new().min_samples(n - 1).fit(x.view()).is_ok());
+    for m in [n, n + 1] {
+        assert!(Hdbscan::new().min_samples(m).fit(x.view()).is_err(), "{m}");
+    }
+}
+
+/// Intended: an explicit `min_samples` above `n - 1` is an error, as in
+/// scikit-learn 1.9.1. hdbscan 0.8.44 instead clamps it (`min(size - 1,
+/// min_samples)` in `hdbscan_.py`); its result stays in the fixture, and passing
+/// `n - 1` reproduces it (below).
+#[test]
+#[ignore = "divergence: min_samples = 201 on 200 rows is accepted and clamped"]
+fn oversized_min_samples_is_rejected_unlike_hdbscan() {
+    let (x, _) = upstream_blobs();
+    let m = x.nrows() + 1;
+    let outcome = Hdbscan::new().min_samples(m).fit(x.view()).map(|_| ());
+    assert_eq!(outcome, Err(HdbscanError::InvalidMinSamples(m)));
+}
+
+#[test]
+fn the_largest_min_samples_reproduces_hdbscans_clamped_result() {
     let input = load(include_str!("fixtures/hdbscan/upstream_blobs_input.json"));
     let x = matrix(&input["data"]);
-    let fit = |m: usize| Hdbscan::new().min_samples(m).fit(x.view()).expect("fit");
-    let oversized = fit(x.nrows() + 1);
-    let largest = fit(x.nrows() - 1);
-    assert_eq!(oversized.labels, largest.labels);
-    assert_eq!(oversized.probabilities, largest.probabilities);
-    let wrong = compare(&oversized, &input["hdbscan_oversized_min_samples"]);
+    let result = Hdbscan::new()
+        .min_samples(x.nrows() - 1)
+        .fit(x.view())
+        .expect("fit");
+    let wrong = compare(&result, &input["hdbscan_oversized_min_samples"]);
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A `min_samples` left to default from `min_cluster_size` is not an error when
+/// it exceeds `n - 1`.
+#[test]
+fn a_defaulted_min_samples_above_the_data_is_accepted() {
+    let (x, _) = upstream_blobs();
+    assert!(
+        Hdbscan::new()
+            .min_cluster_size(x.nrows())
+            .fit(x.view())
+            .is_ok()
+    );
 }
 
 /// From `test_missing_data` (hdbscan 0.8.44), where non-finite rows become noise
@@ -680,4 +716,147 @@ fn hdbscan_allow_single_cluster_with_epsilon() {
         let labels = labels_of(model, &x);
         assert_eq!(noise(&labels).len(), expected_noise, "epsilon={epsilon}");
     }
+}
+
+// ------------------------------------------------- selection on a boundary
+// Small line data from `fixtures/hdbscan/selection.json`, with hdbscan 0.8.44's
+// results (`get_clusters` in `_hdbscan_tree.pyx`,
+// <https://github.com/scikit-learn-contrib/hdbscan/blob/release-0.8.44/hdbscan/_hdbscan_tree.pyx>).
+
+/// (raso's fit, hdbscan's record) for one named case.
+fn selection(name: &str) -> (HdbscanResult, Value) {
+    let fixture = load(include_str!("fixtures/hdbscan/selection.json"));
+    let case = fixture["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|c| text(c, "name") == name)
+        .unwrap_or_else(|| panic!("no case {name}"));
+    (fit(&matrix(&case["data"]), case), case["hdbscan"].clone())
+}
+
+fn matches_hdbscan_on(names: &[&str]) {
+    let wrong: Vec<String> = names
+        .iter()
+        .filter_map(|name| {
+            let (ours, theirs) = selection(name);
+            let wrong = compare(&ours, &theirs);
+            (!wrong.is_empty()).then(|| format!("{name}: {wrong:?}, raso {:?}", ours.labels))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// On an exact stability tie EOM keeps the parent, as the definition and hdbscan
+/// do. Every distance here is a power of two, so the stabilities are exact. The
+/// tied parent is the root in some cases and an inner cluster in others.
+#[test]
+#[ignore = "divergence: raso keeps the children on all six exact ties (for example 0,1,2,4,5 gives two clusters, hdbscan one)"]
+fn exact_stability_ties_keep_the_parent() {
+    matches_hdbscan_on(&[
+        "tie_root",
+        "tie_root_mcs3",
+        "tie_inner",
+        "tie_inner_without_single",
+        "tie_inner_mcs3",
+        "tie_inner_mcs3_without_single",
+    ]);
+}
+
+#[test]
+fn selection_cases_on_which_both_agree() {
+    matches_hdbscan_on(&["epsilon_past_a_birth"]);
+}
+
+/// raso's result, and that it still differs from hdbscan's recorded one.
+fn keeps(name: &str, labels: &[i32], probabilities: &[f64], persistence: &[f64]) -> Value {
+    let (ours, theirs) = selection(name);
+    assert_eq!(ours.labels, labels, "{name}");
+    values_close(name, &ours.probabilities, probabilities, TOL, 1.0);
+    values_close(name, &ours.cluster_persistence, persistence, TOL, 1.0);
+    assert!(!compare(&ours, &theirs).is_empty(), "{name} now matches");
+    theirs
+}
+
+/// Intended: raso sums stabilities in `f64`. Here the children exceed the root
+/// by about 3e-9 and are kept; hdbscan, which loses that difference in single
+/// precision, keeps one cluster.
+#[test]
+fn a_near_tie_is_resolved_in_double_precision() {
+    let theirs = keeps(
+        "near_tie",
+        &[0, 0, 0, 1, 1, 1],
+        &[1.0; 6],
+        &[0.499_999_999_5, 0.500_000_000_5],
+    );
+    assert_eq!(integers(&theirs["labels"]), [0; 6]);
+}
+
+/// Intended: leaf selection with `allow_single_cluster` and no child clusters
+/// selects the root as EOM does (hdbscan's own EOM gives these labels on this
+/// tree); hdbscan's leaf selection returns all noise.
+#[test]
+fn leaf_selection_without_children_keeps_the_root() {
+    let theirs = keeps(
+        "leaf_without_children",
+        &[0, 0, 0, -1, -1],
+        &[1.0, 1.0, 1.0, 0.0, 0.0],
+        &[1.0],
+    );
+    assert_eq!(integers(&theirs["labels"]), [-1; 5]);
+    let (_, eom) = selection("eom_on_the_same_tree");
+    assert_eq!(integers(&eom["labels"]), [0, 0, 0, -1, -1]);
+}
+
+/// Intended: with fewer points than `min_cluster_size` nothing is a cluster,
+/// even with `allow_single_cluster`; hdbscan returns one cluster of all points.
+#[test]
+fn fewer_points_than_a_cluster_are_all_noise() {
+    let theirs = keeps("fewer_points_than_a_cluster", &[-1; 5], &[0.0; 5], &[]);
+    assert_eq!(integers(&theirs["labels"]), [0; 5]);
+}
+
+/// Intended: at `cluster_selection_epsilon` exactly equal to a birth distance
+/// raso keeps the cluster born there; hdbscan treats those points as noise. Just
+/// past the boundary the two agree (`selection_cases_on_which_both_agree`).
+#[test]
+fn an_epsilon_equal_to_a_birth_distance_keeps_that_cluster() {
+    let theirs = keeps(
+        "epsilon_at_a_birth",
+        &[0, 0, 0, 0, 1, 1],
+        &[1.0; 6],
+        &[1.0 / 3.0, 5.0 / 6.0],
+    );
+    assert_eq!(integers(&theirs["labels"]), [-1, -1, -1, -1, 1, 1]);
+    assert_eq!(selection("epsilon_past_a_birth").0.labels, [0; 6]);
+}
+
+/// Intended: persistence is clamped to [0, 1]; hdbscan reports 4/3 here.
+#[test]
+fn persistence_is_at_most_one() {
+    let theirs = keeps(
+        "eom_on_the_same_tree",
+        &[0, 0, 0, -1, -1],
+        &[1.0, 1.0, 1.0, 0.0, 0.0],
+        &[1.0],
+    );
+    values_close(
+        "hdbscan",
+        &numbers(&theirs["persistence"]),
+        &[4.0 / 3.0],
+        TOL,
+        1.0,
+    );
+}
+
+/// Intended: a cluster with no labelled members has persistence 0; hdbscan
+/// reports 1.
+#[test]
+fn an_empty_cluster_has_no_persistence() {
+    // `compare` matches persistence through labelled points, and there are none.
+    let (ours, theirs) = selection("epsilon_leaves_a_cluster_empty");
+    assert_eq!(ours.labels, [-1; 5]);
+    assert_eq!(integers(&theirs["labels"]), [-1; 5]);
+    assert_eq!(ours.cluster_persistence, [0.0]);
+    assert_eq!(numbers(&theirs["persistence"]), [1.0]);
 }

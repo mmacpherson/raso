@@ -268,3 +268,51 @@ def agreement(raso_labels):
 
 
 agreement(on_raso_tree())
+
+
+def selection_cases():
+    """Small integer line data (as (x, 0) rows) on which cluster selection turns
+    on a boundary: exact stability ties, where the definition keeps the parent,
+    and the cases where raso keeps its own result."""
+    near = 1 - 1e-9
+    tie = dict(min_cluster_size=2, single=True)
+    leaf = dict(min_cluster_size=3, method="leaf", single=True)
+    eom = dict(min_cluster_size=3, single=True)
+    born = dict(min_cluster_size=2, method="leaf", single=True)
+    cases = {
+        # Distances are powers of two, so every stability here is exact.
+        "tie_root": ([0, 1, 2, 4, 5], tie),
+        "tie_root_mcs3": ([0, 1, 2, 4, 5, 6], eom),
+        "tie_inner": ([0, 1, 3, 5, 9, 10], tie),
+        "tie_inner_without_single": ([0, 1, 3, 5, 9, 10], dict(min_cluster_size=2)),
+        "tie_inner_mcs3": ([0, 2, 4, 8, 10, 11, 13, 14, 15], eom),
+        "tie_inner_mcs3_without_single": ([0, 2, 4, 8, 10, 11, 13, 14, 15], dict(min_cluster_size=3)),
+        "near_tie": ([0, 1, 2, 4, 4 + near, 4 + 2 * near], tie),
+        "leaf_without_children": ([0, 1, 2, 4, 5], leaf),
+        "eom_on_the_same_tree": ([0, 1, 2, 4, 5], eom),
+        "fewer_points_than_a_cluster": ([0, 1, 2, 4, 5], dict(min_cluster_size=6, single=True)),
+        "epsilon_at_a_birth": ([0, 1, 3, 4, 10, 11], dict(born, epsilon=6.0)),
+        "epsilon_past_a_birth": ([0, 1, 3, 4, 10, 11], dict(born, epsilon=6.0000001)),
+        "epsilon_leaves_a_cluster_empty": ([0, 1, 2, 4, 5], dict(eom, epsilon=0.1)),
+    }
+    records = []
+    for name, (line, settings) in cases.items():
+        s = dict(method="eom", epsilon=0.0, single=False, metric="euclidean", min_samples=1)
+        s.update(settings)
+        x = np.column_stack([np.array(line, float), np.zeros(len(line))])
+        model = hdbscan.HDBSCAN(
+            min_cluster_size=s["min_cluster_size"], min_samples=s["min_samples"],
+            cluster_selection_method=s["method"], cluster_selection_epsilon=s["epsilon"],
+            allow_single_cluster=s["single"], algorithm="generic", approx_min_span_tree=False,
+        ).fit(x)
+        records.append({
+            "name": name, "data": x.tolist(),
+            "min_cluster_size": s["min_cluster_size"], "min_samples": s["min_samples"],
+            "method": s["method"], "epsilon": s["epsilon"], "allow_single_cluster": s["single"],
+            "metric": s["metric"],
+            "hdbscan": record(model.labels_, model.probabilities_, model.cluster_persistence_),
+        })
+    write("hdbscan/selection.json", "hdbscan_reference.py", {"hdbscan": version("hdbscan"), "numpy": np.__version__}, {"cases": records})
+
+
+selection_cases()
