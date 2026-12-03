@@ -232,7 +232,6 @@ fn umap_negative_min_dist_and_zero_components_are_rejected() {
 
 /// `test_umap_bad_too_large_min_dist`: `min_dist` above `spread`.
 #[test]
-#[ignore = "being fixed: raso accepts min_dist above spread; umap-learn rejects it"]
 fn umap_min_dist_above_spread_is_rejected() {
     let x = matrix(&inputs()["nn_data"]);
     assert!(Umap::new().min_dist(2.0).n_epochs(5).fit(x.view()).is_err());
@@ -240,7 +239,6 @@ fn umap_min_dist_above_spread_is_rejected() {
 
 /// `test_umap_negative_learning_rate`.
 #[test]
-#[ignore = "being fixed: raso accepts a negative learning rate; umap-learn rejects it"]
 fn umap_negative_learning_rate_is_rejected() {
     let x = matrix(&inputs()["nn_data"]);
     assert!(

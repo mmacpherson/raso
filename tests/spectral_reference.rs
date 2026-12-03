@@ -104,7 +104,6 @@ fn sklearn_affinity_at_the_same_k_has_one_neighbor_fewer() {
 
 /// scikit-learn's own `rbf_kernel` output is symmetric only to rounding.
 #[test]
-#[ignore = "being fixed: an affinity asymmetric by 6e-17 is rejected; scikit-learn accepts it"]
 fn affinity_symmetric_to_rounding_is_accepted() {
     let input = load(include_str!("fixtures/spectral/weighted_rbf.json"));
     let raw = matrix(&input["affinity_as_computed"]);

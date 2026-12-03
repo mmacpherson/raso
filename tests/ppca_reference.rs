@@ -102,10 +102,7 @@ macro_rules! golden {
     };
 }
 
-golden!(
-    tall,
-    #[ignore = "being fixed: EM stalls 1.1e-6 to 1.9e-6 (relative) from the closed-form covariance"]
-);
+golden!(tall);
 golden!(wider);
 golden!(one_factor);
 
@@ -114,7 +111,6 @@ golden!(one_factor);
 /// <https://github.com/JuliaStats/MultivariateStats.jl/blob/v0.10.5/test/ppca.jl>.
 /// Reconstructing PPCA scores equals reconstructing PCA scores.
 #[test]
-#[ignore = "being fixed: inverse_transform keeps posterior shrinkage; MultivariateStats removes it"]
 fn multivariatestats_reconstruction_equals_pca_reconstruction() {
     let x = normal(1000, 5, 81) * &ndarray::array![0.7, 0.55, 0.3, 0.22, 0.22];
     let mut ppca = Ppca::new().n_components(4).tol(1e-15).max_iter(200_000);
