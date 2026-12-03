@@ -611,12 +611,11 @@ fn hdbscan_no_clusters_when_min_cluster_size_exceeds_n() {
     assert!(partition(&labels).is_empty());
 }
 
-/// Ported from `test_hdbscan_min_cluster_size` (hdbscan). Upstream tries every
-/// size up to n; every seventh is tried here to keep debug runs quick.
+/// Ported from `test_hdbscan_min_cluster_size` (hdbscan).
 #[test]
 fn hdbscan_clusters_are_at_least_min_cluster_size() {
     let (x, _) = upstream_blobs();
-    for size in (2..=x.nrows()).step_by(7) {
+    for size in 2..=x.nrows() {
         let labels = labels_of(Hdbscan::new().min_cluster_size(size), &x);
         for group in partition(&labels) {
             assert!(group.len() >= size, "min_cluster_size={size}");
