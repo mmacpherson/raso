@@ -12,6 +12,8 @@ use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;
 
+const START_TOL: f64 = 1e-9;
+
 fn splitmix64(x: u64) -> u64 {
     let mut x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -103,6 +105,27 @@ fn default_pairs_within_reference_spread(fixture: &str) {
     );
 }
 
+/// The default start is the reference's (0.01 times the first two principal
+/// scores of the preprocessed data, each column up to sign), here as computed
+/// with an exact decomposition. The reference casts its input to float32 first,
+/// so raso is given the same rounded values. A learning rate of `f64::MIN_POSITIVE` leaves
+/// the one required iteration without effect, so the embedding is the start.
+fn default_start(fixture: &str) {
+    let f = load(fixture);
+    let y = Pacmap::new()
+        .num_iters([1, 0, 0])
+        .learning_rate(f64::MIN_POSITIVE)
+        .fit_transform(input(&f).mapv(|v| f64::from(v as f32)).view())
+        .expect("fit");
+    columns_up_to_sign(
+        "start",
+        &y,
+        &matrix(&f["exact_default_start"]),
+        START_TOL,
+        None,
+    );
+}
+
 /// With `apply_pca(false)` on both sides, neighbours come from the raw geometry.
 fn raw_pairs(fixture: &str) {
     let f = load(fixture);
@@ -190,6 +213,11 @@ macro_rules! dataset {
             $(#[$s])?
             fn default_neighbor_pairs_are_within_the_reference_spread() {
                 default_pairs_within_reference_spread(F);
+            }
+
+            #[test]
+            fn default_start_matches_the_exact_pca_start() {
+                default_start(F);
             }
 
             #[test]
