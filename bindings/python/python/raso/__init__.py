@@ -143,7 +143,12 @@ class MDS:
 
 
 class TSNE:
-    """Exact t-SNE (van der Maaten & Hinton, 2008)."""
+    """Exact t-SNE (van der Maaten & Hinton, 2008).
+
+    ``early_exaggeration_iter`` (default 250, as in scikit-learn) is the length
+    of the early-exaggeration phase; if ``n_iter`` is at or below it, every
+    iteration is exaggerated. scikit-learn rejects ``max_iter < 250``.
+    """
 
     def __init__(
         self,
@@ -153,6 +158,7 @@ class TSNE:
         learning_rate: float = 200.0,
         n_iter: int = 1000,
         early_exaggeration: float = 12.0,
+        early_exaggeration_iter: int = 250,
         metric: Metric = "euclidean",
         random_state: int | None = None,
     ) -> None:
@@ -161,6 +167,7 @@ class TSNE:
         self.learning_rate = learning_rate
         self.n_iter = n_iter
         self.early_exaggeration = early_exaggeration
+        self.early_exaggeration_iter = early_exaggeration_iter
         self.metric = metric
         self.random_state = random_state
         self.embedding_: NDArray[np.float64] | None = None
@@ -174,6 +181,7 @@ class TSNE:
             learning_rate=self.learning_rate,
             n_iter=self.n_iter,
             early_exaggeration=self.early_exaggeration,
+            early_exaggeration_iter=self.early_exaggeration_iter,
             metric=self.metric,
             random_state=self.random_state,
         )

@@ -171,7 +171,7 @@ fn joint_probabilities_symmetric_normalized_and_zero_diagonal() {
 #[test]
 fn blobs_separated_and_kl_divergence_finite_non_negative() {
     let (data, labels) = make_blobs(25, &[[0.0, 0.0], [12.0, 12.0], [24.0, 0.0]], 0.5, 42);
-    let mut model = Tsne::new().perplexity(15.0).n_iter(300).random_state(42);
+    let mut model = Tsne::new().perplexity(15.0).n_iter(1000).random_state(42);
     let emb = model.fit_transform(data.view()).unwrap();
 
     assert_eq!(emb.shape(), &[75, 2]);

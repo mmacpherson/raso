@@ -356,7 +356,7 @@ fn _mds_fit_transform<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, metric="euclidean", random_state=None))]
+#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, early_exaggeration_iter=250, metric="euclidean", random_state=None))]
 #[allow(clippy::too_many_arguments)]
 fn _tsne_fit_transform<'py>(
     py: Python<'py>,
@@ -366,6 +366,7 @@ fn _tsne_fit_transform<'py>(
     learning_rate: f64,
     n_iter: usize,
     early_exaggeration: f64,
+    early_exaggeration_iter: usize,
     metric: &str,
     random_state: Option<u64>,
 ) -> PyResult<(Bound<'py, PyArray2<f64>>, f64)> {
@@ -376,6 +377,7 @@ fn _tsne_fit_transform<'py>(
         .learning_rate(learning_rate)
         .n_iter(n_iter)
         .early_exaggeration(early_exaggeration)
+        .early_exaggeration_iter(early_exaggeration_iter)
         .metric(metric);
     if let Some(seed) = random_state {
         model = model.random_state(seed);

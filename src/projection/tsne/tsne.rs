@@ -16,6 +16,7 @@ pub struct Tsne {
     learning_rate: f64,
     n_iter: usize,
     early_exaggeration: f64,
+    early_exaggeration_iter: usize,
     metric: DistanceMetric,
     random_state: Option<u64>,
     embedding: Option<Array2<f64>>,
@@ -36,6 +37,7 @@ impl Tsne {
             learning_rate: 200.0,
             n_iter: 1000,
             early_exaggeration: 12.0,
+            early_exaggeration_iter: 250,
             metric: DistanceMetric::default(),
             random_state: None,
             embedding: None,
@@ -65,6 +67,22 @@ impl Tsne {
 
     pub fn early_exaggeration(mut self, exag: f64) -> Self {
         self.early_exaggeration = exag;
+        self
+    }
+
+    /// Length of the early-exaggeration phase in iterations (default 250, as
+    /// in scikit-learn and openTSNE). During this phase affinities are
+    /// multiplied by [`early_exaggeration`](Self::early_exaggeration) and the
+    /// momentum is 0.5; afterwards exaggeration is 1 and momentum 0.8.
+    ///
+    /// If `n_iter` is at or below this length, every iteration is in the
+    /// exaggeration phase and the result is the exaggerated layout.
+    /// scikit-learn 1.9.1 behaves the same at `max_iter == 250` but rejects
+    /// `max_iter < 250`; raso accepts any `n_iter`. Set 0 to disable early
+    /// exaggeration. Before 0.4 the phase lasted `min(n_iter / 4, 250)`
+    /// iterations; pass `n_iter / 4` to reproduce that schedule.
+    pub fn early_exaggeration_iter(mut self, n: usize) -> Self {
+        self.early_exaggeration_iter = n;
         self
     }
 
@@ -142,7 +160,7 @@ impl Tsne {
         let mut grad = Array2::zeros((n, d));
         let mut q_num = Array2::zeros((n, n));
 
-        let exag_stop = (self.n_iter / 4).min(250);
+        let exag_stop = self.early_exaggeration_iter.min(self.n_iter);
         let min_gain = 0.01_f64;
 
         for iter in 0..self.n_iter {
