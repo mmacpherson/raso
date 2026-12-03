@@ -6,7 +6,7 @@
 mod reference_support;
 
 use ndarray::{Array2, Axis, array};
-use raso::projection::Umap;
+use raso::projection::{Umap, UmapInit};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;
@@ -17,10 +17,11 @@ struct Fits {
     preservation: Vec<f64>,
 }
 
-fn fits(fixture: &Value) -> Fits {
+fn fits(fixture: &Value, init: UmapInit) -> Fits {
     let x = matrix(&fixture["data"]);
     let one = |seed: u64| {
         let y = Umap::new()
+            .init(init)
             .random_state(seed)
             .fit_transform(x.view())
             .expect("fit");
@@ -41,8 +42,13 @@ fn fits(fixture: &Value) -> Fits {
 
 /// Margin rule, as for t-SNE and PaCMAP: the mean of 10 raso seeds within one
 /// observed range of 20 reference seeds around their mean.
-fn quality(shared: &(Value, Fits), reference: &str, measure_name: &str) {
-    let (f, ours) = shared;
+fn quality(shared: &(Value, Fits, Fits), reference: &str, measure_name: &str) {
+    let (f, spectral, random) = shared;
+    let ours = match reference {
+        "reference_spectral_init" => spectral,
+        "reference_random_init" => random,
+        other => panic!("unknown reference {other}"),
+    };
     let values = match measure_name {
         "trustworthiness" => &ours.trustworthiness,
         _ => &ours.preservation,
@@ -57,12 +63,13 @@ macro_rules! dataset {
             const F: &str = include_str!(concat!("fixtures/umap/", stringify!($name), ".json"));
             const OLD: &str = include_str!(concat!("fixtures/umap/", stringify!($name), ".0512.json"));
 
-            fn shared() -> &'static (Value, Fits) {
-                static CACHE: OnceLock<(Value, Fits)> = OnceLock::new();
+            fn shared() -> &'static (Value, Fits, Fits) {
+                static CACHE: OnceLock<(Value, Fits, Fits)> = OnceLock::new();
                 CACHE.get_or_init(|| {
                     let fixture = load(F);
-                    let fits = fits(&fixture);
-                    (fixture, fits)
+                    let spectral = fits(&fixture, UmapInit::Spectral);
+                    let random = fits(&fixture, UmapInit::Random);
+                    (fixture, spectral, random)
                 })
             }
 
@@ -177,6 +184,7 @@ fn umap_trustworthiness_on_uniform_data() {
     let y = Umap::new()
         .n_neighbors(10)
         .min_dist(0.01)
+        .init(UmapInit::Random)
         .random_state(42)
         .n_epochs(200)
         .fit_transform(x.view())
