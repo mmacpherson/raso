@@ -146,3 +146,11 @@ required-features = ["svd"]
 [[test]]
 name = "kernel_pca_reference"
 required-features = ["kernel-pca"]
+
+[[test]]
+name = "isomap_reference"
+required-features = ["isomap"]
+
+[[test]]
+name = "spectral_reference"
+required-features = ["spectral"]
