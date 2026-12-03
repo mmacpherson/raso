@@ -163,11 +163,20 @@ class GaussianMixture(_ClusterEstimator):
     None are estimated from each restart's k-means labelling, and supplied ones are
     reused by every restart. When all three are supplied the fit runs once.
 
-    EM stops where scikit-learn 1.9.1 does from the same start, with the same
-    parameters, ``n_iter_`` and ``converged_`` (including when ``max_iter`` is
-    reached). ``lower_bound_`` differs: it is the mean log likelihood of the
-    returned parameters, while scikit-learn reports that of the parameters one
-    M step earlier, the value its convergence test last used.
+    Each fresh EM restart uses scikit-learn 1.9.1's iteration ordering and
+    convergence test, including when ``max_iter`` is reached. With matching
+    initial parameters, well-conditioned fits agree numerically, including
+    ``n_iter_`` and ``converged_``. Empty components, degenerate covariance
+    arithmetic and the choice among restarts can differ.
+
+    ``lower_bound_`` is the mean log likelihood of the returned parameters;
+    scikit-learn reports the bound from the E step before the final M step.
+    The two need not be within ``tol``. raso also ranks restarts by the
+    likelihood of the returned parameters, scikit-learn by that preceding
+    bound.
+
+    With ``reg_covar=0`` a component that collapses onto a single point raises
+    an error; a positive ``reg_covar`` is the remedy.
     """
     def __init__(self, n_components=1, *, covariance_type="full", reg_covar=1e-6, max_iter=100, tol=1e-3, n_init=1, random_state=None,
                  weights_init=None, means_init=None, precisions_init=None):

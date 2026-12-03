@@ -76,25 +76,34 @@ struct State {
 ///
 /// `reg_covar` is added to each covariance diagonal in the original data
 /// units. Positive regularization is recommended for singular or duplicate
-/// observations. Each restart uses a deterministic seed derived from
+/// observations: with `reg_covar` = 0, a component whose covariance collapses
+/// onto a single point is a numerical error, and a positive value is the
+/// remedy. Each restart uses a deterministic seed derived from
 /// `random_state`; the highest final mean log likelihood wins.
 ///
 /// # Stopping rule
 ///
-/// EM stops where scikit-learn 1.9.1 does from the same start, with the same
-/// parameters and `n_iter`: each iteration evaluates the mean log likelihood
-/// of the current parameters (E step), updates them (M step), and then stops
-/// if that likelihood changed by less than `tol` since the previous
-/// iteration. The returned parameters are therefore one M step past the
-/// first likelihood change below `tol`. Exhausting `max_iter` returns the
-/// parameters after `max_iter` M steps with `converged() == false`, also as
+/// Each fresh EM restart follows scikit-learn 1.9.1's iteration ordering and
+/// convergence test: each iteration evaluates the mean log likelihood of the
+/// current parameters (E step), updates them (M step), and then stops if
+/// that likelihood changed by less than `tol` since the previous iteration.
+/// The returned parameters are therefore one M step past the first
+/// likelihood change below `tol`. Exhausting `max_iter` returns the
+/// parameters after `max_iter` M steps with `converged() == false`, as
 /// scikit-learn does (which warns).
 ///
+/// With matching initial parameters, well-conditioned fits agree with
+/// scikit-learn numerically, including `n_iter`. Empty components (raso
+/// re-anchors an empty component on an observation), degenerate covariance
+/// arithmetic and the selection among restarts can differ.
+///
 /// `lower_bound()` is the mean log likelihood of the returned parameters.
-/// scikit-learn's `lower_bound_` is that of the parameters one M step
-/// earlier (the value its convergence test last used), so the two differ by
-/// the final step's improvement, at most about `tol` after convergence.
-/// Restarts are compared on raso's value.
+/// scikit-learn's `lower_bound_` is the bound from the E step before the
+/// final M step (the value its convergence test last used). The stopping
+/// test bounds the previous likelihood change, not the change made by that
+/// final M step, so the two values need not be within `tol`. raso reports
+/// and ranks restarts by the likelihood of the returned parameters;
+/// scikit-learn ranks them by the preceding E step's bound.
 /// Unrepresentable model parameters or mixture likelihoods return a numerical
 /// error; individual vanishing component densities are allowed. Failed fits
 /// retain any previous fitted model. Prediction always uses the fitted state,
@@ -183,6 +192,9 @@ impl GaussianMixture {
         self
     }
     /// Set the nonnegative diagonal covariance regularization.
+    ///
+    /// With 0, a component that collapses onto a single point returns a
+    /// numerical error; a positive value is the remedy.
     pub fn reg_covar(mut self, value: f64) -> Self {
         self.reg_covar = value;
         self
