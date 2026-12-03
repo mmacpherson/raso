@@ -1,949 +1,558 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import Comparison from "./lib/components/Comparison.svelte";
   import {
-    BookOpen,
-    Code2,
-    Cpu,
-    ExternalLink,
-    Package,
-    RefreshCw,
-    SlidersHorizontal,
-    Sparkles,
+    Upload,
+    Play,
+    Square,
+    ArrowUpRight,
+    ChartScatter,
+    ChevronRight,
   } from "@lucide/svelte";
   import { DATASETS, type Dataset } from "./lib/datasets";
-  import initWasm, { hdbscan_fit, umap_fit_transform } from "./wasm/raso_wasm";
-
-  interface HdbscanResult {
-    labels: number[];
-    probabilities: number[];
-    clusterPersistence: number[];
+  import { makeTable, type Table, type Selection } from "./lib/table";
+  import { METHODS } from "./lib/projection";
+  import { CLUSTER_METHODS } from "./lib/clustering";
+  import {
+    defaultProjection,
+    defaultClustering,
+    sizeAdvisory,
+    type Mode,
+    type ProjectionConfig,
+    type Coloring,
+    type RunResult,
+    type RunConfig,
+  } from "./lib/playground";
+  import type { Request, Reply, Completed } from "./lib/playground.worker";
+  import ProjectionControls from "./lib/components/ProjectionControls.svelte";
+  import ClusterControls from "./lib/components/ClusterControls.svelte";
+  import Scatter from "./lib/components/Scatter.svelte";
+  function builtIn(d: Dataset): Table {
+    return makeTable(
+      d.label,
+      [
+        ...Array.from({ length: d.nFeatures }, (_, j) => `Feature ${j + 1}`),
+        "ID",
+      ],
+      Array.from({ length: d.nSamples }, (_, i) => [
+        ...d.data.slice(i * d.nFeatures, (i + 1) * d.nFeatures),
+        `Point ${i + 1}`,
+      ]),
+    );
   }
-
-  const PALETTE = [
-    "#58a6ff",
-    "#f78166",
-    "#3fb950",
-    "#d2a8ff",
-    "#ffa657",
-    "#39c5cf",
-    "#ff7b72",
-    "#79c0ff",
-    "#e3b341",
-    "#a5d6ff",
-  ];
-
-  let comparisonMode = $state(true);
-  let wasmReady = $state(false);
-  let errorMsg = $state<string | null>(null);
-
-  let datasetId = $state(DATASETS[0].id);
-  let dataset = $derived<Dataset>(
-    DATASETS.find((d) => d.id === datasetId) ?? DATASETS[0],
+  let table = $state<Table>(builtIn(DATASETS[0]));
+  let uploaded = $state<Table | null>(null),
+    source = $state(DATASETS[0].id);
+  let selected = $state<number[]>(
+      Array.from({ length: DATASETS[0].nFeatures }, (_, i) => i),
+    ),
+    label = $state<number | null>(DATASETS[0].nFeatures);
+  let standardize = $state(false),
+    subsample = $state(false),
+    sampleSize = $state(1000),
+    sampleSeed = $state(42);
+  let mode = $state<Mode>("compare");
+  let a = $state<ProjectionConfig>({
+      method: "pca",
+      options: defaultProjection(),
+    }),
+    b = $state<ProjectionConfig>({
+      method: "mds",
+      options: defaultProjection(),
+    });
+  let coloring = $state<Coloring>("none"),
+    clustering = $state(defaultClustering());
+  let result = $state<RunResult | null>(null),
+    error = $state<string | null>(null),
+    busy = $state(false),
+    status = $state("Ready"),
+    highlighted = $state<number | null>(null),
+    dragging = $state(false),
+    acceptedLarge = $state(false);
+  let worker: Worker | undefined;
+  let resultKey = $state("");
+  const config = $derived<RunConfig>({ mode, a, b, coloring, clustering });
+  const selection = $derived<Selection>({
+    features: selected,
+    label,
+    standardize,
+    sample: subsample ? sampleSize : null,
+    seed: sampleSeed,
+  });
+  const key = $derived(JSON.stringify({ source, selection, config }));
+  const advisory = $derived(
+    sizeAdvisory(
+      Math.min(table.rows.length, subsample ? sampleSize : table.rows.length),
+      selected.length,
+      config,
+    ),
   );
-
-  // UMAP controls
-  let nNeighbors = $state(DATASETS[0].defaults.nNeighbors);
-  let minDist = $state(DATASETS[0].defaults.minDist);
-  let nEpochs = $state(250);
-  let umapMetric = $state<"euclidean" | "cosine" | "manhattan">("euclidean");
-  let seed = $state(42);
-
-  // HDBSCAN controls
-  let minClusterSize = $state(DATASETS[0].defaults.minClusterSize);
-  let minSamples = $state(0); // 0 = default (same as minClusterSize)
-  let selectionMethod = $state<"eom" | "leaf">("eom");
-  let epsilon = $state(0.0);
-  let allowSingleCluster = $state(false);
-  let clusterOnUmap = $state(DATASETS[0].defaults.clusterOnUmap);
-
-  // Results
-  let coords = $state<Float64Array>(new Float64Array());
-  let hdbscan = $state<HdbscanResult | null>(null);
-  let umapMs = $state(0);
-  let hdbscanMs = $state(0);
-  let hoveredIdx = $state<number | null>(null);
-
-  let canvasEl = $state<HTMLCanvasElement | null>(null);
-  let screenPoints: { x: number; y: number }[] = [];
-
-  let nClusters = $derived.by(() => {
-    if (!hdbscan) return 0;
-    return new Set(hdbscan.labels.filter((l) => l >= 0)).size;
+  const stale = $derived(result !== null && resultKey !== key);
+  $effect(() => {
+    key;
+    acceptedLarge = false;
   });
-
-  let nNoise = $derived.by(() => {
-    if (!hdbscan) return 0;
-    return hdbscan.labels.filter((l) => l === -1).length;
-  });
-
-  function selectDataset(id: string) {
-    datasetId = id;
-    const ds = DATASETS.find((d) => d.id === id) ?? DATASETS[0];
-    nNeighbors = ds.defaults.nNeighbors;
-    minDist = ds.defaults.minDist;
-    minClusterSize = ds.defaults.minClusterSize;
-    clusterOnUmap = ds.defaults.clusterOnUmap;
-    if (!comparisonMode) runPipeline();
+  function stop(message = "Cancelled. Change settings or run again.") {
+    worker?.terminate();
+    worker = undefined;
+    busy = false;
+    status = message;
   }
-
-  function runPipeline() {
-    if (!wasmReady || comparisonMode) return;
-    errorMsg = null;
-    try {
-      const ds = dataset;
-      const t0 = performance.now();
-      const rawCoords = umap_fit_transform(
-        ds.data,
-        ds.nSamples,
-        ds.nFeatures,
-        Math.min(nNeighbors, ds.nSamples - 1),
-        2,
-        minDist,
-        umapMetric,
-        nEpochs,
-        BigInt(seed),
-      );
-      umapMs = performance.now() - t0;
-      coords = new Float64Array(rawCoords);
-
-      runClusteringOnly();
-    } catch (err) {
-      errorMsg = String(err);
-    }
+  function setTable(next: Table) {
+    table = next;
+    selected = next.numeric.flatMap((yes, i) => (yes ? [i] : []));
+    label = next.columns.findIndex((_, i) => !next.numeric[i]);
+    if (label === -1) label = null;
+    standardize = false;
+    subsample = false;
+    result = null;
+    error = null;
+    highlighted = null;
   }
-
-  function runClusteringOnly() {
-    if (!wasmReady || coords.length === 0) return;
-    errorMsg = null;
-    try {
-      const ds = dataset;
-      const clusterInput = clusterOnUmap ? coords : ds.data;
-      const clusterDims = clusterOnUmap ? 2 : ds.nFeatures;
-      const t1 = performance.now();
-      const res = hdbscan_fit(
-        clusterInput,
-        ds.nSamples,
-        clusterDims,
-        minClusterSize,
-        minSamples,
-        "euclidean",
-        selectionMethod,
-        epsilon,
-        allowSingleCluster,
-      ) as HdbscanResult;
-      hdbscanMs = performance.now() - t1;
-      hdbscan = res;
-      drawCanvas();
-    } catch (err) {
-      errorMsg = String(err);
-    }
+  function changeSource() {
+    stop("Ready");
+    setTable(
+      source === "uploaded"
+        ? uploaded!
+        : builtIn(DATASETS.find((d) => d.id === source)!),
+    );
   }
-
-  function drawCanvas() {
-    if (!canvasEl || coords.length === 0 || !hdbscan) return;
-    const ctx = canvasEl.getContext("2d");
-    if (!ctx) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvasEl.getBoundingClientRect();
-    const width = Math.max(300, Math.round(rect.width));
-    const height = Math.max(260, Math.round(rect.height));
-    if (canvasEl.width !== width * dpr || canvasEl.height !== height * dpr) {
-      canvasEl.width = width * dpr;
-      canvasEl.height = height * dpr;
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    ctx.fillStyle = "#0d1117";
-    ctx.fillRect(0, 0, width, height);
-
-    const n = coords.length / 2;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < n; i++) {
-      const x = coords[i * 2];
-      const y = coords[i * 2 + 1];
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-    const pad = 34;
-    const spanX = maxX - minX || 1;
-    const spanY = maxY - minY || 1;
-
-    // Subtle grid
-    ctx.strokeStyle = "rgba(255,255,255,0.04)";
-    ctx.lineWidth = 1;
-    for (let g = 1; g < 4; g++) {
-      const gx = pad + ((width - pad * 2) * g) / 4;
-      const gy = pad + ((height - pad * 2) * g) / 4;
-      ctx.beginPath();
-      ctx.moveTo(gx, pad);
-      ctx.lineTo(gx, height - pad);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(pad, gy);
-      ctx.lineTo(width - pad, gy);
-      ctx.stroke();
-    }
-
-    screenPoints = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const sx = pad + ((coords[i * 2] - minX) / spanX) * (width - pad * 2);
-      const sy =
-        height - pad - ((coords[i * 2 + 1] - minY) / spanY) * (height - pad * 2);
-      screenPoints[i] = { x: sx, y: sy };
-
-      const label = hdbscan.labels[i];
-      const prob = hdbscan.probabilities[i];
-      const isHovered = hoveredIdx === i;
-
-      if (label < 0) {
-        ctx.fillStyle = "rgba(139, 148, 158, 0.45)";
-      } else {
-        const hex = PALETTE[label % PALETTE.length];
-        const alpha = 0.35 + 0.65 * prob;
-        ctx.fillStyle = hexToRgba(hex, alpha);
+  function start(request: Request, onComplete: (message: Completed) => void) {
+    stop();
+    busy = true;
+    error = null;
+    status = request.kind === "parse" ? "Reading file…" : "Preparing rows…";
+    const active = new Worker(
+      new URL("./lib/playground.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    worker = active;
+    active.onmessage = ({ data }: MessageEvent<Reply>) => {
+      if (worker !== active) return;
+      if (data.kind === "progress") {
+        status = data.message;
+        return;
       }
-
-      ctx.beginPath();
-      ctx.arc(sx, sy, isHovered ? 7 : label < 0 ? 3.2 : 4.6, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (isHovered) {
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2;
-        ctx.stroke();
+      stop(data.kind === "error" ? "Could not finish." : "Ready");
+      if (data.kind === "error") {
+        error = data.message;
+        return;
       }
-    }
-  }
-
-  function hexToRgba(hex: string, alpha: number): string {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
-  }
-
-  function handleMouseMove(e: MouseEvent) {
-    if (!canvasEl || screenPoints.length === 0) return;
-    const rect = canvasEl.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    let best: number | null = null;
-    let bestDist = 14 * 14;
-    for (let i = 0; i < screenPoints.length; i++) {
-      const dx = screenPoints[i].x - mx;
-      const dy = screenPoints[i].y - my;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestDist) {
-        bestDist = d2;
-        best = i;
-      }
-    }
-    if (best !== hoveredIdx) {
-      hoveredIdx = best;
-      drawCanvas();
-    }
-  }
-
-  function handleMouseLeave() {
-    if (hoveredIdx !== null) {
-      hoveredIdx = null;
-      drawCanvas();
-    }
-  }
-
-  onMount(async () => {
+      if (data.kind === "table" || data.kind === "result") onComplete(data);
+    };
+    active.onerror = (e) => {
+      if (worker !== active) return;
+      stop("Could not finish.");
+      error =
+        e.message || "The run ran out of resources. Try fewer rows or columns.";
+    };
+    active.onmessageerror = () => {
+      if (worker !== active) return;
+      stop("Could not finish.");
+      error = "Could not read the result. Try a smaller table.";
+    };
     try {
-      await initWasm();
-      wasmReady = true;
-      runPipeline();
-    } catch (err) {
-      errorMsg = `Failed to initialize WebAssembly module: ${err}`;
+      active.postMessage(request);
+    } catch (e) {
+      stop("Could not start.");
+      error = String(e);
     }
+  }
+  function upload(file?: File) {
+    if (!file) return;
+    start({ kind: "parse", file }, (message) => {
+      if (message.kind !== "table") return;
+      uploaded = message.table;
+      source = "uploaded";
+      setTable(message.table);
+      status = `Loaded ${table.name}. Choose features, then run.`;
+    });
+  }
+  function drop(event: DragEvent) {
+    event.preventDefault();
+    dragging = false;
+    if (busy) return;
+    const files = event.dataTransfer?.files;
+    if (files?.length !== 1) {
+      error = "Choose one CSV or Parquet file at a time.";
+      return;
+    }
+    upload(files[0]);
+  }
+  function run() {
+    if (advisory && !acceptedLarge) return;
+    const runKey = key;
+    highlighted = null;
+    start(
+      {
+        kind: "run",
+        table: $state.snapshot(table),
+        selection: $state.snapshot(selection),
+        config: $state.snapshot(config),
+      },
+      (message) => {
+        if (message.kind !== "result") return;
+        result = message.result;
+        resultKey = runKey;
+        status = "Finished";
+      },
+    );
+  }
+  function toggleColumn(index: number, checked: boolean) {
+    selected = checked
+      ? [...selected, index].sort((x, y) => x - y)
+      : selected.filter((i) => i !== index);
+  }
+  function changeLabel() {
+    if (label !== null) selected = selected.filter((i) => i !== label);
+  }
+  onMount(() => {
+    run();
+    return () => worker?.terminate();
   });
 </script>
 
-<main class="shell">
-  <header class="hero">
-    <div class="hero-top">
-      <div class="brand">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="28"
-          height="28"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" />
-          <circle cx="16" cy="7" r="4" />
-          <path d="M11 14h7v6h-7" />
-        </svg>
-        <h1>raso</h1>
-        <span class="pill">high dimensions, low profile.</span>
-      </div>
-      <nav class="links">
-        <a href="https://github.com/mmacpherson/raso" target="_blank" rel="noreferrer">
-          <Code2 size={16} /> GitHub
-        </a>
-        <a href="https://pypi.org/project/raso/" target="_blank" rel="noreferrer">
-          <Package size={16} /> PyPI
-        </a>
-        <a href="https://crates.io/crates/raso" target="_blank" rel="noreferrer">
-          <Package size={16} /> crates.io
-        </a>
-      </nav>
-    </div>
-    <p class="subtitle">
-      Pure-Rust <strong>linear and nonlinear projections</strong> and
-      <strong>clustering</strong> — running 100% in your browser.
-    </p>
+<svelte:head
+  ><title>raso · Explore your data</title><meta
+    name="description"
+    content="Explore tables with ten projection methods and five clustering methods. Open CSV and Parquet files locally in your browser."
+  /></svelte:head
+>
+<div class="shell">
+  <header class="masthead">
+    <a class="brand" href="https://github.com/mmacpherson/raso"
+      ><svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="26"
+        height="26"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        ><path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" /><circle
+          cx="16"
+          cy="7"
+          r="4"
+        /><path d="M11 14h7v6h-7" /></svg
+      ><span>raso</span><small>data playground</small></a
+    ><a class="source-link" href="https://github.com/mmacpherson/raso"
+      >Source <ArrowUpRight size={15} /></a
+    >
   </header>
-
-  <div class="mode-switch" aria-label="Demo mode">
-    <button aria-pressed={comparisonMode} class:active={comparisonMode} onclick={() => { comparisonMode = true; }}>Compare two methods</button>
-    <button aria-pressed={!comparisonMode} class:active={!comparisonMode} onclick={() => { comparisonMode = false; setTimeout(runPipeline, 0); }}>UMAP + HDBSCAN</button>
-  </div>
-  <section class="playground" class:comparing={comparisonMode}>
-    <aside class="controls">
-      <div class="group">
-        <h2><Sparkles size={15} /> Dataset</h2>
-        <div class="dataset-buttons">
-          {#each DATASETS as ds}
-            <button
-              class:active={datasetId === ds.id}
-              onclick={() => selectDataset(ds.id)}
-            >
-              {ds.label}
-            </button>
-          {/each}
-        </div>
-        <p class="hint">{dataset.summary}</p>
+  <section class="intro">
+    <p class="eyebrow">A different view of your data</p>
+    <h1>Find the shape.<br class="mobile-break" /> Compare the story.</h1>
+    <p>
+      Turn a table into a map of points. Choose how to place them and how to
+      group them.
+    </p>
+  </section>
+  <section class="dataset-bar" aria-label="Dataset">
+    <div class="dataset-top">
+      <div>
+        <span class="step">01</span>
+        <h2>Your data</h2>
       </div>
-
-      <div class="group">
-        <h2><SlidersHorizontal size={15} /> UMAP (Projection)</h2>
-        <label>
-          <span>n_neighbors <b>{nNeighbors}</b></span>
-          <input
-            type="range"
-            min="3"
-            max="40"
-            step="1"
-            value={nNeighbors}
-            oninput={(e) => {
-              nNeighbors = Number(e.currentTarget.value);
-            }}
-            onchange={(e) => {
-              nNeighbors = Number(e.currentTarget.value);
-              runPipeline();
-            }}
-          />
-        </label>
-        <label>
-          <span>min_dist <b>{minDist.toFixed(2)}</b></span>
-          <input
-            type="range"
-            min="0"
-            max="0.95"
-            step="0.05"
-            value={minDist}
-            oninput={(e) => {
-              minDist = Number(e.currentTarget.value);
-            }}
-            onchange={(e) => {
-              minDist = Number(e.currentTarget.value);
-              runPipeline();
-            }}
-          />
-        </label>
-        <label>
-          <span>n_epochs <b>{nEpochs}</b></span>
-          <input
-            type="range"
-            min="50"
-            max="500"
-            step="50"
-            value={nEpochs}
-            oninput={(e) => {
-              nEpochs = Number(e.currentTarget.value);
-            }}
-            onchange={(e) => {
-              nEpochs = Number(e.currentTarget.value);
-              runPipeline();
-            }}
-          />
-        </label>
-        <div class="row">
-          <label class="inline">
-            <span>Metric</span>
-            <select
-              value={umapMetric}
-              onchange={(e) => {
-                umapMetric = e.currentTarget.value as "euclidean" | "cosine" | "manhattan";
-                runPipeline();
-              }}
-            >
-              <option value="euclidean">Euclidean</option>
-              <option value="cosine">Cosine</option>
-              <option value="manhattan">Manhattan</option>
-            </select>
-          </label>
-          <button
-            class="seed-btn"
-            onclick={() => {
-              seed = (seed + 1) % 1000;
-              runPipeline();
-            }}
-          >
-            <RefreshCw size={14} /> Seed {seed}
-          </button>
-        </div>
-      </div>
-
-      {#if !comparisonMode}
-      <div class="group">
-        <h2><Cpu size={15} /> HDBSCAN (Clustering)</h2>
-        <label>
-          <span>min_cluster_size <b>{minClusterSize}</b></span>
-          <input
-            type="range"
-            min="2"
-            max="30"
-            step="1"
-            value={minClusterSize}
-            oninput={(e) => {
-              minClusterSize = Number(e.currentTarget.value);
-              runClusteringOnly();
-            }}
-          />
-        </label>
-        <label>
-          <span>
-            min_samples <b>{minSamples === 0 ? `auto (${minClusterSize})` : minSamples}</b>
-          </span>
-          <input
-            type="range"
-            min="0"
-            max="20"
-            step="1"
-            value={minSamples}
-            oninput={(e) => {
-              minSamples = Number(e.currentTarget.value);
-              runClusteringOnly();
-            }}
-          />
-        </label>
-        <label>
-          <span>cluster_selection_epsilon <b>{epsilon.toFixed(2)}</b></span>
-          <input
-            type="range"
-            min="0"
-            max="3"
-            step="0.1"
-            value={epsilon}
-            oninput={(e) => {
-              epsilon = Number(e.currentTarget.value);
-              runClusteringOnly();
-            }}
-          />
-        </label>
-        <div class="row">
-          <label class="inline">
-            <span>Method</span>
-            <select
-              value={selectionMethod}
-              onchange={(e) => {
-                selectionMethod = e.currentTarget.value as "eom" | "leaf";
-                runClusteringOnly();
-              }}
-            >
-              <option value="eom">EOM</option>
-              <option value="leaf">Leaf</option>
-            </select>
-          </label>
-          <label class="checkbox">
-            <input
-              type="checkbox"
-              checked={clusterOnUmap}
-              onchange={(e) => {
-                clusterOnUmap = e.currentTarget.checked;
-                runClusteringOnly();
-              }}
-            />
-            Cluster on 2D UMAP
-          </label>
-        </div>
-        <label class="checkbox">
-          <input
-            type="checkbox"
-            checked={allowSingleCluster}
-            onchange={(e) => {
-              allowSingleCluster = e.currentTarget.checked;
-              runClusteringOnly();
-            }}
-          />
-          allow_single_cluster
-        </label>
-      </div>
-      {/if}
-    </aside>
-
-    {#if comparisonMode}
-      <Comparison {dataset} ready={wasmReady} initializationError={errorMsg} options={{ nNeighbors, minDist, nEpochs, metric: umapMetric, seed, ppcaMaxIter: 300, ppcaTol: 1e-6 }} />
-    {:else}
-    <div class="stage">
-      <div class="metrics">
-        <span>Points: <b>{dataset.nSamples}</b> ({dataset.nFeatures}D → 2D)</span>
-        <span>Clusters: <b>{nClusters}</b></span>
-        <span>Noise: <b>{nNoise}</b></span>
-        <span>UMAP: <b>{umapMs.toFixed(1)} ms</b></span>
-        <span>HDBSCAN: <b>{hdbscanMs.toFixed(1)} ms</b></span>
-      </div>
-
-      {#if errorMsg}
-        <div class="error">{errorMsg}</div>
-      {/if}
-
-      <div class="canvas-wrap">
-        <canvas
-          bind:this={canvasEl}
-          onmousemove={handleMouseMove}
-          onmouseleave={handleMouseLeave}
-        ></canvas>
-        {#if hoveredIdx !== null && hdbscan}
-          {@const lbl = hdbscan.labels[hoveredIdx]}
-          {@const prob = hdbscan.probabilities[hoveredIdx]}
-          <div class="tooltip">
-            <b>Point #{hoveredIdx}</b> ·
-            {lbl < 0 ? "Noise (-1)" : `Cluster ${lbl}`} ·
-            prob {prob.toFixed(2)}
-            {#if lbl >= 0 && hdbscan.clusterPersistence[lbl] !== undefined}
-              · persistence {hdbscan.clusterPersistence[lbl].toFixed(2)}
-            {/if}
+      <span class="privacy">Files stay in your browser</span>
+    </div>
+    <fieldset disabled={busy}>
+      <div class="data-sources">
+        <label class="dataset-select"
+          >Dataset<select
+            aria-label="Dataset"
+            bind:value={source}
+            onchange={changeSource}
+            >{#each DATASETS as ds}<option value={ds.id}>{ds.label}</option
+              >{/each}{#if uploaded}<option value="uploaded"
+                >{uploaded.name}</option
+              >{/if}</select
+          ></label
+        >
+        <div
+          class:dragging
+          class="dropzone"
+          role="region"
+          aria-label="File drop area"
+          ondragover={(e) => {
+            e.preventDefault();
+            dragging = true;
+          }}
+          ondragleave={() => {
+            dragging = false;
+          }}
+          ondrop={drop}
+        >
+          <Upload size={20} />
+          <div>
+            <label class="file-label" for="table-upload"
+              >Open CSV or Parquet</label
+            ><span> or drop a file here</span>
           </div>
-        {/if}
+          <input
+            id="table-upload"
+            aria-label="Upload CSV or Parquet"
+            type="file"
+            accept=".csv,.parquet"
+            onchange={(e) => {
+              upload(e.currentTarget.files?.[0]);
+              e.currentTarget.value = "";
+            }}
+          />
+        </div>
       </div>
-      <p class="caption">
-        Point opacity reflects HDBSCAN membership probability; muted gray points
-        are classified as noise (<code>-1</code>). Hover any point to inspect.
+      <div class="table-overview">
+        <strong>{table.name}</strong><span
+          >{table.rows.length.toLocaleString()} rows</span
+        ><span>{selected.length} selected features</span>
+      </div>
+      <details class="data-options">
+        <summary>Columns & preparation <ChevronRight size={15} /></summary>
+        <div class="preparation">
+          <div>
+            <h3>Feature columns</h3>
+            <p class="hint">
+              Numeric columns are selected automatically. Uncheck IDs or
+              unwanted features.
+            </p>
+            <div class="columns">
+              {#each table.columns as column, i}<label class="check"
+                  ><input
+                    type="checkbox"
+                    aria-label={`Feature ${column}`}
+                    checked={selected.includes(i)}
+                    disabled={label === i}
+                    onchange={(e) => toggleColumn(i, e.currentTarget.checked)}
+                  /><span>{column}</span>{#if !table.numeric[i]}<small
+                      >text / mixed</small
+                    >{/if}</label
+                >{/each}
+            </div>
+          </div>
+          <div class="prep-controls">
+            <label
+              >Point label / ID<select
+                aria-label="Point label / ID"
+                bind:value={label}
+                onchange={changeLabel}
+                ><option value={null}>Row number</option
+                >{#each table.columns as c, i}<option value={i}>{c}</option
+                  >{/each}</select
+              ></label
+            >
+            <label class="check"
+              ><input type="checkbox" bind:checked={standardize} />Standardize
+              features (z-score)</label
+            >
+            <p class="hint">
+              Give columns with different units comparable weight. Constant
+              columns become zero. Uses the rows included in this run.
+            </p>
+            <label class="check"
+              ><input type="checkbox" bind:checked={subsample} />Seeded random
+              subsample</label
+            >
+            {#if subsample}<div class="inline-fields">
+                <label
+                  >Sample rows<input
+                    aria-label="Sample rows"
+                    type="number"
+                    min="2"
+                    max="100000"
+                    step="1"
+                    bind:value={sampleSize}
+                  /></label
+                ><label
+                  >Sample seed<input
+                    aria-label="Sample seed"
+                    type="number"
+                    min="0"
+                    max="4294967295"
+                    step="1"
+                    bind:value={sampleSeed}
+                  /></label
+                >
+              </div>{/if}
+            <p class="hint">
+              Rows missing a selected feature or containing a non-finite value
+              are dropped before sampling. The result reports the count.
+            </p>
+          </div>
+        </div>
+      </details>
+    </fieldset>
+    <p class="limits">
+      Up to 64 MiB per file, 100,000 rows, 256 columns and 5 million cells.
+      Parquet must be a flat table, with at most 256 MiB of decoded data. Limits
+      apply before sampling.
+    </p>
+  </section>
+  <section class="workspace" aria-label="Projection playground">
+    <div class="workspace-top">
+      <div>
+        <span class="step">02</span>
+        <h2>Your view</h2>
+      </div>
+      <div class="mode-switch" aria-label="View mode">
+        <button
+          class:active={mode === "single"}
+          aria-pressed={mode === "single"}
+          disabled={busy}
+          onclick={() => (mode = "single")}>Single method</button
+        ><button
+          class:active={mode === "compare"}
+          aria-pressed={mode === "compare"}
+          disabled={busy}
+          onclick={() => (mode = "compare")}>Compare two methods</button
+        >
+      </div>
+    </div>
+    <fieldset disabled={busy}>
+      <div class="control-grid" class:compare={mode === "compare"}>
+        <ProjectionControls
+          heading={mode === "single" ? "Projection" : "Projection A"}
+          bind:method={a.method}
+          bind:options={a.options}
+        />
+        {#if mode === "compare"}<ProjectionControls
+            heading="Projection B"
+            bind:method={b.method}
+            bind:options={b.options}
+          />{/if}
+        <ClusterControls bind:method={coloring} bind:options={clustering} />
+      </div>
+    </fieldset>
+    {#if advisory}<aside class="advisory">
+        <strong>Check the size before running</strong>
+        <p>{advisory}</p>
+        <label class="check"
+          ><input
+            type="checkbox"
+            bind:checked={acceptedLarge}
+            disabled={busy}
+          />Run with these rows and methods</label
+        >
+      </aside>{/if}
+    <div class="run-bar">
+      <button
+        class="primary"
+        onclick={run}
+        disabled={busy ||
+          !selected.length ||
+          Boolean(advisory && !acceptedLarge)}
+        ><Play size={16} />{mode === "compare"
+          ? "Run comparison"
+          : "Run projection"}</button
+      >{#if busy}<button class="cancel" onclick={() => stop()}
+          ><Square size={14} />Cancel</button
+        >{/if}
+      <p role="status">
+        {busy
+          ? status
+          : stale
+            ? "Settings changed. Run to update the view."
+            : status}
       </p>
     </div>
-    {/if}
+    {#if error}<p role="alert" class="error">{error}</p>{/if}
+    {#if result}
+      <div class="result-summary">
+        <span
+          ><strong>{result.input.nSamples.toLocaleString()}</strong> plotted rows</span
+        ><span
+          >{result.input.nFeatures} features{result.input.standardized
+            ? " · standardized"
+            : ""}</span
+        ><span
+          >{result.input.dropped.toLocaleString()} incomplete rows dropped</span
+        >{#if result.input.nSamples < result.input.complete}<span
+            >Sampled from {result.input.complete.toLocaleString()} complete rows</span
+          >{/if}<span
+          >{result.config.coloring === "none"
+            ? "No clustering"
+            : `${CLUSTER_METHODS.find((m) => m.id === result!.config.coloring)?.label} · ${result.clusterMs.toFixed(1)} ms`}</span
+        >
+      </div>
+      {#if result.converged === false}<p class="warning">
+          The Gaussian mixture reached its iteration limit. Increase it to give
+          the fit more time to converge.
+        </p>{/if}
+      <div class="plots" class:single={!result.b} class:stale={stale || busy}>
+        {#each [result.a, ...(result.b ? [result.b] : [])] as projection, i}<article
+            class="plot"
+          >
+            <header>
+              <div>
+                <span class="plot-letter"
+                  >{result.b ? (i === 0 ? "A" : "B") : "01"}</span
+                >
+                <h3>
+                  {METHODS.find((m) => m.id === projection.method)?.label}
+                </h3>
+              </div>
+              <span class="time">{projection.elapsedMs.toFixed(1)} ms</span>
+            </header>
+            <Scatter
+              coords={projection.coords}
+              labels={result.labels}
+              pointLabels={result.input.labels}
+              title={`${result.b ? (i === 0 ? "A" : "B") : "Single"} projection`}
+              large={!result.b}
+              {highlighted}
+              onhighlight={(index) => (highlighted = index)}
+            />
+            <footer>
+              {projection.dimensions === 1
+                ? "One output dimension; vertical positions are zero."
+                : "Each view has its own scale; axis proportions are preserved."}
+            </footer>
+          </article>{/each}
+      </div>
+      <div class="point-info" aria-live="polite">
+        {#if highlighted !== null}<strong
+            >{result.input.labels[highlighted]}</strong
+          ><span>Source row {result.input.sourceRows[highlighted] + 1}</span
+          >{#if result.config.coloring !== "none"}<span
+              >{result.labels[highlighted] === -1
+                ? "Noise"
+                : `Cluster ${result.labels[highlighted] + 1}`}</span
+            >{/if}{:else}Hover a point to see its label{result.b
+            ? " and find it in both views"
+            : ""}.{/if}
+      </div>
+    {:else}<div class="empty">
+        <ChartScatter size={36} />
+        <h3>A new perspective starts here</h3>
+        <p>Choose your features and methods, then run the projection.</p>
+      </div>{/if}
   </section>
-
-  <section class="explainer">
-    <h2><BookOpen size={18} /> How it works</h2>
-    <p class="projection-guide">Start with PCA for a deterministic view of variance and global linear structure. PPCA adds a linear latent-variable model with isotropic noise, fitted by EM without a full feature covariance matrix. Classical MDS starts from distances; with Euclidean feature distances it matches PCA up to rotation/reflection. Uncentered SVD retains the mean direction; kernel PCA adds nonlinear feature similarities. Spectral embedding preserves graph neighborhoods, Isomap approximates geodesic distances, and PaCMAP balances nearby and distant pairs. Use UMAP or t-SNE to inspect nonlinear neighborhoods, but do not read their cluster gaps as original distances. A visually cleaner separation alone does not establish better preservation.</p>
-    <div class="cards">
-      <article>
-        <h3>1. Projections — Flattening high-D structure</h3>
-        <p>
-          High-dimensional embeddings are hard to inspect directly. Linear
-          methods (PCA, PPCA, SVD, MDS) preserve global geometry and variance,
-          while nonlinear methods (Kernel PCA, Spectral Embedding, Isomap,
-          PaCMAP, t-SNE, UMAP) unfold curved manifolds and local neighborhoods
-          into 2D.
-        </p>
-      </article>
-      <article>
-        <h3>2. Clustering — Grouping original features</h3>
-        <p>
-          k-Means assigns points to the nearest of <em>k</em> centroids. Gaussian
-          mixtures fit overlapping ellipsoidal groups and estimate membership
-          probabilities. Agglomerative clustering builds a hierarchy with the
-          selected linkage; Ward minimizes the increase in within-cluster variance.
-          DBSCAN finds connected dense regions at a fixed radius, while HDBSCAN
-          extracts persistent groups across density levels. Both density methods
-          can mark sparse points as noise. The comparison view fits these methods
-          to original features and shares their labels across both projections.
-        </p>
-      </article>
+  <section class="guide">
+    <h2>Choose a method that fits the question</h2>
+    <div>
+      <p>
+        <strong>Start with the broad picture.</strong> PCA and SVD find strong directions
+        in a table; PPCA fits a related model with noise. They are useful starting
+        points for large tables. MDS tries to preserve distances between points.
+      </p>
+      <p>
+        <strong>Look for local structure.</strong> Kernel PCA, spectral embedding,
+        Isomap, PaCMAP, t-SNE and UMAP offer different views of curved or local relationships.
+        Gaps on a map do not automatically mean groups are far apart in the original
+        data.
+      </p>
+      <p>
+        <strong>Choose grouping separately.</strong> k-Means finds compact groups,
+        Gaussian mixtures allow overlapping groups, and agglomerative clustering builds
+        a hierarchy. DBSCAN and HDBSCAN find dense regions and can leave points as
+        noise. Colors always come from the original selected features.
+      </p>
     </div>
-
-    <h3>Go deeper — recommended explainers</h3>
-    <ul class="reading">
-      <li>
-        <a
-          href="https://pair-code.github.io/understanding-umap/"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Google PAIR: Understanding UMAP <ExternalLink size={13} />
-        </a>
-        — interactive visual guide to how <code>n_neighbors</code> and
-        <code>min_dist</code> trade off local vs. global structure.
-      </li>
-      <li>
-        <a
-          href="https://umap-learn.readthedocs.io/en/latest/how_umap_works.html"
-          target="_blank"
-          rel="noreferrer"
-        >
-          UMAP Documentation: How UMAP Works <ExternalLink size={13} />
-        </a>
-        — accessible walkthrough of fuzzy simplicial sets by Leland McInnes
-        (<a href="https://arxiv.org/abs/1802.03426" target="_blank" rel="noreferrer">arXiv:1802.03426</a>).
-      </li>
-      <li>
-        <a
-          href="https://hdbscan.readthedocs.io/en/latest/how_hdbscan_works.html"
-          target="_blank"
-          rel="noreferrer"
-        >
-          HDBSCAN Documentation: How HDBSCAN Works <ExternalLink size={13} />
-        </a>
-        — step-by-step diagrams of mutual reachability, the condensed tree, and
-        Excess of Mass stability.
-      </li>
-    </ul>
   </section>
-</main>
-
-<style>
-  .mode-switch { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
-  .mode-switch button { color: var(--muted); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 8px; padding: .65rem 1rem; cursor: pointer; }
-  .mode-switch button.active { color: var(--accent); border-color: var(--accent); }
-  .projection-guide { color: var(--muted); line-height: 1.7; }
-  .comparing { grid-template-columns: 230px minmax(0, 1fr); }
-
-  .shell {
-    max-width: 1120px;
-    margin: 0 auto;
-    padding: 2rem 1.25rem 4rem;
-  }
-
-  .hero {
-    margin-bottom: 1.75rem;
-  }
-
-  .hero-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 1rem;
-  }
-
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    color: var(--accent);
-  }
-
-  .brand h1 {
-    margin: 0;
-    font-size: 1.75rem;
-    color: var(--text);
-    letter-spacing: -0.02em;
-  }
-
-  .pill {
-    font-size: 0.75rem;
-    padding: 0.15rem 0.55rem;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 600;
-  }
-
-  .links {
-    display: flex;
-    gap: 1rem;
-    font-size: 0.9rem;
-  }
-
-  .links a {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    color: var(--muted);
-  }
-
-  .links a:hover {
-    color: var(--text);
-  }
-
-  .subtitle {
-    margin: 0.6rem 0 0;
-    color: var(--muted);
-    max-width: 70ch;
-  }
-
-  .playground {
-    display: grid;
-    grid-template-columns: 310px 1fr;
-    gap: 1.25rem;
-    align-items: start;
-  }
-
-  @media (max-width: 820px) {
-    .playground {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .controls {
-    background: var(--panel);
-    border: 1px solid var(--panel-border);
-    border-radius: var(--radius);
-    padding: 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.1rem;
-  }
-
-  .group h2 {
-    margin: 0 0 0.6rem;
-    font-size: 0.85rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .dataset-buttons {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.4rem;
-  }
-
-  .dataset-buttons button {
-    background: transparent;
-    border: 1px solid var(--panel-border);
-    color: var(--text);
-    border-radius: 6px;
-    padding: 0.4rem 0.5rem;
-    font-size: 0.82rem;
-    cursor: pointer;
-  }
-
-  .dataset-buttons button.active {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 600;
-  }
-
-  .hint {
-    margin: 0.5rem 0 0;
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    font-size: 0.83rem;
-    margin-bottom: 0.5rem;
-  }
-
-  label span {
-    display: flex;
-    justify-content: space-between;
-    color: var(--muted);
-  }
-
-  label b {
-    color: var(--text);
-    font-weight: 600;
-  }
-
-  input[type="range"] {
-    width: 100%;
-    accent-color: var(--accent);
-  }
-
-  select {
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--panel-border);
-    border-radius: 6px;
-    padding: 0.3rem 0.45rem;
-    font-size: 0.82rem;
-  }
-
-  .row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.25rem;
-  }
-
-  .inline {
-    margin-bottom: 0;
-  }
-
-  .checkbox {
-    flex-direction: row;
-    align-items: center;
-    gap: 0.45rem;
-    color: var(--muted);
-    cursor: pointer;
-    margin-bottom: 0.25rem;
-  }
-
-  .seed-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--panel-border);
-    border-radius: 6px;
-    padding: 0.35rem 0.6rem;
-    font-size: 0.82rem;
-    cursor: pointer;
-  }
-
-  .seed-btn:hover {
-    border-color: var(--accent);
-  }
-
-  .stage {
-    background: var(--panel);
-    border: 1px solid var(--panel-border);
-    border-radius: var(--radius);
-    padding: 1rem;
-  }
-
-  .metrics {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.9rem;
-    font-size: 0.83rem;
-    color: var(--muted);
-    margin-bottom: 0.75rem;
-  }
-
-  .metrics b {
-    color: var(--text);
-  }
-
-  .canvas-wrap {
-    position: relative;
-    width: 100%;
-    height: 460px;
-    border-radius: 8px;
-    overflow: hidden;
-    border: 1px solid var(--panel-border);
-  }
-
-  canvas {
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
-
-  .tooltip {
-    position: absolute;
-    left: 12px;
-    bottom: 12px;
-    background: rgba(15, 18, 22, 0.92);
-    border: 1px solid var(--panel-border);
-    border-radius: 6px;
-    padding: 0.35rem 0.65rem;
-    font-size: 0.8rem;
-    pointer-events: none;
-  }
-
-  .caption {
-    margin: 0.6rem 0 0;
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  .error {
-    background: rgba(248, 81, 73, 0.14);
-    border: 1px solid #f85149;
-    color: #ffa198;
-    border-radius: 6px;
-    padding: 0.5rem 0.75rem;
-    font-size: 0.85rem;
-    margin-bottom: 0.75rem;
-  }
-
-  .explainer {
-    margin-top: 2.5rem;
-    padding-top: 1.75rem;
-    border-top: 1px solid var(--panel-border);
-  }
-
-  .explainer h2 {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    margin: 0 0 1rem;
-    font-size: 1.25rem;
-  }
-
-  .cards {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-    margin-bottom: 1.5rem;
-  }
-
-  @media (max-width: 720px) {
-    .cards {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  article {
-    background: var(--panel);
-    border: 1px solid var(--panel-border);
-    border-radius: var(--radius);
-    padding: 1rem 1.15rem;
-  }
-
-  article h3 {
-    margin: 0 0 0.5rem;
-    font-size: 1rem;
-  }
-
-  article p {
-    margin: 0 0 0.6rem;
-    font-size: 0.9rem;
-    color: var(--muted);
-  }
-
-  .reading {
-    list-style: none;
-    padding: 0;
-    margin: 0.5rem 0 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    font-size: 0.9rem;
-    color: var(--muted);
-  }
-
-  .reading a {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-weight: 500;
-  }
-
-  code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.88em;
-    color: var(--text);
-  }
-</style>
+  <footer class="site-footer">
+    <span>raso · high dimensions, low profile.</span><a
+      href="https://github.com/mmacpherson/raso"
+      >Documentation & source <ArrowUpRight size={14} /></a
+    >
+  </footer>
+</div>

@@ -98,9 +98,22 @@ All algorithms live in one `raso` crate organized into two feature-gated namespa
 | `raso::projection` | `projection` (`pca`, `svd`, `kernel-pca`, `mds`, `spectral`, `isomap`, `pacmap`, `tsne`, `umap`) | PCA, PPCA, Truncated SVD, Kernel PCA, Classical MDS, Spectral Embedding, Isomap, PaCMAP, t-SNE, UMAP |
 | `raso::cluster` | `cluster` (`hdbscan`, `kmeans`, `dbscan`, `agglomerative`, `gmm`) | HDBSCAN, k-Means (k-Means++), DBSCAN, Agglomerative (Ward/Complete/Average/Single), Gaussian Mixture Models |
 
-## Browser comparison
+## Browser playground
 
-The [Pages demo](https://mmacpherson.github.io/raso/) opens directly on **Compare two methods**, running all projection methods in the browser. Both panels receive the same source data, share source-space HDBSCAN colors and linked point highlighting, and display independent projection timings. Axis aspect ratios are preserved within each view; each view fits its own scale. PPCA on a 2D input uses one latent dimension (the vertical display coordinate is zero).
+The [Pages demo](https://mmacpherson.github.io/raso/) offers **Single method** and
+**Compare two methods** with all ten projection methods and five clusterers,
+plus unclustered coloring. Both modes use the same built-in or locally uploaded
+CSV/Parquet table. Compare panels share source-space colors and linked hover,
+with independent projection settings and timing. Axis proportions are preserved;
+PPCA on a two-feature input has one output dimension.
+
+Uploads support feature selection, a label/ID column, optional z-score
+standardization, and seeded subsampling. Missing/non-finite feature rows are
+counted and removed. File limits are 64 MiB, 100,000 rows, 256 columns, and five
+million cells (Parquet also has a 256 MiB decoded-size limit). Dense methods get
+size advisories rather than a 2,000-row cap. Parsing and fitting run in a
+cancellable worker; data is never sent to a server. See [web/README.md](web/README.md)
+for exact preparation semantics and reproducible browser checks.
 
 ```bash
 wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack

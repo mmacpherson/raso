@@ -1,0 +1,159 @@
+<script lang="ts">
+  import { CLUSTER_METHODS, type ClusterOptions } from "../clustering";
+  import type { Coloring } from "../playground";
+  let {
+    method = $bindable(),
+    options = $bindable(),
+  }: { method: Coloring; options: ClusterOptions } = $props();
+</script>
+
+<section class="control-card">
+  <h3>Color by cluster</h3>
+  <label
+    >Clustering method<select aria-label="Clustering method" bind:value={method}
+      ><option value="none">None — one color</option
+      >{#each CLUSTER_METHODS as m}<option value={m.id}>{m.label}</option
+        >{/each}</select
+    ></label
+  >
+  <p class="hint">
+    Groups are fitted to the selected original features, before projection. {method ===
+    "none"
+      ? "All points use one color."
+      : "Gray points are noise."}
+  </p>
+  {#if ["kmeans", "agglomerative", "gmm"].includes(method)}<label
+      >Number of clusters<input
+        aria-label="Cluster count"
+        type="number"
+        min="1"
+        step="1"
+        bind:value={options.nClusters}
+      /></label
+    >{/if}
+  {#if method === "dbscan"}<label
+      >Neighborhood radius<input
+        aria-label="DBSCAN radius"
+        type="number"
+        min="0.000001"
+        step="0.1"
+        bind:value={options.eps}
+      /></label
+    >{/if}
+  {#if method === "hdbscan"}
+    <label
+      >Minimum cluster size<input
+        aria-label="Minimum cluster size"
+        type="number"
+        min="2"
+        step="1"
+        bind:value={options.minClusterSize}
+      /></label
+    >
+    <label
+      >Selection<select bind:value={options.selection}
+        ><option value="eom">Persistent groups</option><option value="leaf"
+          >Smallest groups</option
+        ></select
+      ></label
+    >
+    <label
+      >Merge radius<input
+        type="number"
+        min="0"
+        step="0.1"
+        bind:value={options.clusterEpsilon}
+      /></label
+    >
+    <label class="check"
+      ><input type="checkbox" bind:checked={options.allowSingle} />Allow a
+      single cluster</label
+    >
+  {/if}
+  {#if ["dbscan", "hdbscan"].includes(method)}<label
+      >Minimum samples<input
+        aria-label="Minimum samples"
+        type="number"
+        min="1"
+        step="1"
+        bind:value={options.minSamples}
+      /></label
+    >{/if}
+  {#if method === "agglomerative"}<label
+      >Linkage<select aria-label="Linkage" bind:value={options.linkage}
+        ><option value="ward">Ward</option><option value="complete"
+          >Complete</option
+        ><option value="average">Average</option><option value="single"
+          >Single</option
+        ></select
+      ></label
+    >{/if}
+  {#if ["dbscan", "hdbscan", "agglomerative"].includes(method)}<label
+      >Distance<select aria-label="Cluster distance" bind:value={options.metric}
+        ><option value="euclidean">Euclidean</option><option value="cosine"
+          >Cosine</option
+        ><option value="manhattan">Manhattan</option></select
+      ></label
+    >{#if method === "agglomerative" && options.linkage === "ward"}<p
+        class="hint"
+      >
+        Ward requires Euclidean distance.
+      </p>{/if}{/if}
+  {#if method === "gmm"}
+    <label
+      >Covariance<select
+        aria-label="Covariance"
+        bind:value={options.covarianceType}
+        ><option value="diag">Diagonal</option><option value="full">Full</option
+        ><option value="spherical">Spherical</option><option value="tied"
+          >Tied</option
+        ></select
+      ></label
+    >
+    <label
+      >Regularization<input
+        type="number"
+        min="0"
+        step="0.000001"
+        bind:value={options.regCovar}
+      /></label
+    >
+  {/if}
+  {#if ["kmeans", "gmm"].includes(method)}
+    <label
+      >Restarts<input
+        aria-label="Clustering restarts"
+        type="number"
+        min="1"
+        step="1"
+        bind:value={options.nInit}
+      /></label
+    >
+    <label
+      >Iteration limit<input
+        type="number"
+        min="1"
+        step="1"
+        bind:value={options.maxIter}
+      /></label
+    >
+    <label
+      >Convergence tolerance<input
+        type="number"
+        min="0"
+        step="0.0001"
+        bind:value={options.tol}
+      /></label
+    >
+    <label
+      >Random seed<input
+        aria-label="Clustering seed"
+        type="number"
+        min="0"
+        max="4294967295"
+        step="1"
+        bind:value={options.seed}
+      /></label
+    >
+  {/if}
+</section>
