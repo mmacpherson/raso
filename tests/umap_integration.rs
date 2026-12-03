@@ -556,3 +556,42 @@ fn all_identical_and_large_scale_inputs_remain_finite_and_separable() {
     assert!(emb_large.iter().all(|v| v.is_finite()));
     assert!(cluster_separation_ratio(emb_large.view(), &labels) > 1.5);
 }
+
+#[test]
+fn min_dist_above_spread_and_negative_learning_rate_are_rejected() {
+    let data = Array2::from_shape_fn((20, 3), |(i, j)| (i * 3 + j) as f64 * 0.1);
+    assert!(matches!(
+        Umap::new()
+            .n_neighbors(5)
+            .min_dist(1.5)
+            .spread(1.0)
+            .fit(data.view()),
+        Err(UmapError::MinDistAboveSpread { .. })
+    ));
+    assert!(
+        Umap::new()
+            .n_neighbors(5)
+            .min_dist(1.0)
+            .spread(1.0)
+            .n_epochs(5)
+            .fit(data.view())
+            .is_ok()
+    );
+    for lr in [-0.5, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            Umap::new()
+                .n_neighbors(5)
+                .learning_rate(lr)
+                .fit(data.view()),
+            Err(UmapError::InvalidLearningRate(_))
+        ));
+    }
+    assert!(
+        Umap::new()
+            .n_neighbors(5)
+            .learning_rate(0.0)
+            .n_epochs(5)
+            .fit(data.view())
+            .is_ok()
+    );
+}

@@ -27,6 +27,12 @@ pub enum UmapError {
     #[error("spread must be positive, got {0}")]
     InvalidSpread(f64),
 
+    #[error("min_dist ({min_dist}) must not exceed spread ({spread})")]
+    MinDistAboveSpread { min_dist: f64, spread: f64 },
+
+    #[error("learning_rate must be finite and non-negative, got {0}")]
+    InvalidLearningRate(f64),
+
     #[error("input contains non-finite values (NaN or Inf)")]
     NonFiniteInput,
 

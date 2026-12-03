@@ -74,6 +74,8 @@ impl Umap {
         self
     }
 
+    /// Minimum distance between embedded points (default 0.1). Must be finite,
+    /// non-negative and at most `spread`, as umap-learn requires.
     pub fn min_dist(mut self, d: f64) -> Self {
         self.min_dist = d;
         self
@@ -97,6 +99,8 @@ impl Umap {
         self
     }
 
+    /// Initial SGD learning rate (default 1.0). Must be finite and
+    /// non-negative; 0 is accepted, as in umap-learn.
     pub fn learning_rate(mut self, lr: f64) -> Self {
         self.learning_rate = lr;
         self
@@ -134,6 +138,18 @@ impl Umap {
         }
         if !self.spread.is_finite() || self.spread <= 0.0 {
             return Err(UmapError::InvalidSpread(self.spread));
+        }
+        // umap-learn 0.6.0 umap_.py:2892-2893: min_dist must not exceed spread.
+        if self.min_dist > self.spread {
+            return Err(UmapError::MinDistAboveSpread {
+                min_dist: self.min_dist,
+                spread: self.spread,
+            });
+        }
+        // umap_.py:2919-2920 rejects learning_rate < 0 and allows 0; raso also
+        // rejects NaN and infinity.
+        if !self.learning_rate.is_finite() || self.learning_rate < 0.0 {
+            return Err(UmapError::InvalidLearningRate(self.learning_rate));
         }
         if !data.iter().all(|v| v.is_finite()) {
             return Err(UmapError::NonFiniteInput);
