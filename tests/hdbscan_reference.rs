@@ -229,17 +229,137 @@ fn labels_match_r_dbscan_where_references_agree() {
     assert_none((compared, out));
 }
 
+/// Points whose assignment differs once each of `theirs`'s clusters is matched
+/// to the cluster of `ours` it shares most points with.
+fn reassigned(ours: &[i64], theirs: &[i64]) -> Vec<usize> {
+    let to_ours = |label: i64| {
+        if label < 0 {
+            return -1;
+        }
+        let members: Vec<i64> = (0..theirs.len())
+            .filter(|&i| theirs[i] == label && ours[i] >= 0)
+            .map(|i| ours[i])
+            .collect();
+        members
+            .iter()
+            .copied()
+            .max_by_key(|&c| members.iter().filter(|&&m| m == c).count())
+            .unwrap_or(i64::MIN)
+    };
+    (0..ours.len())
+        .filter(|&i| ours[i] != to_ours(theirs[i]))
+        .collect()
+}
+
+fn same_partition(a: &[i64], b: &[i64]) -> bool {
+    noise(a) == noise(b) && partition(a) == partition(b)
+}
+
+/// raso follows the python hdbscan package where R's `dbscan::hdbscan` differs.
+/// The arbiter is `definitional`, an HDBSCAN* written from its definitions with
+/// no spanning-tree order (`tests/fixtures/generate/hdbscan_definitional.py`,
+/// which cites them). The parameters are equivalent: R's `minPts = m` is
+/// `min_cluster_size = m`, `min_samples = m - 1`.
+///
+/// R disagrees with hdbscan on six runs:
+/// - `blobs` 1, 2, 5 and `moons` 2, 5: ties. Every point the two assign
+///   differently is equidistant at a splitting level and is noise by the
+///   definition, which removes equal edges at once. Neither follows it.
+/// - `duplicates` 3: a difference of algorithm, where hdbscan (and raso) equal
+///   the definition. Read in R dbscan 1.3.0 `src/hdbscan.cpp`, `computeStability`
+///   (<https://github.com/mhahsler/dbscan/blob/dbscan_1.3.0/src/hdbscan.cpp>;
+///   GPL, read for behaviour only): a piece of two or more points but fewer than
+///   `minPts` keeps its parent's identity and is recorded as leaving later,
+///   instead of falling out at the split; and a leaf cluster of identical points
+///   gets a `NaN` stability, so its parent is selected over it.
 #[test]
-#[ignore = "undecided: R dbscan and python hdbscan disagree; raso does not match R on all of these"]
-fn labels_match_r_dbscan_where_references_disagree() {
-    let mut compared = 0;
-    let mut out = Vec::new();
+fn r_differences_from_hdbscan_are_ties_or_r_rules() {
+    let mut disagreeing = Vec::new();
     for dataset in DATASETS {
-        let (n, lines) = r_labels(dataset, false);
-        compared += n;
-        out.extend(lines);
+        let (input, r) = (load(input_of(dataset)), load(r_of(dataset)));
+        let x = matrix(&input["data"]);
+        for expected in r["runs"].as_array().expect("runs") {
+            let i = count(expected, "index");
+            let run = &input["runs"][i];
+            let theirs = integers(&expected["labels"]);
+            let python = integers(&run["references"]["hdbscan"]["labels"]);
+            if same_partition(&theirs, &python) {
+                continue;
+            }
+            disagreeing.push((dataset, i));
+            let ours = wide(fit(&x, run).labels.iter().copied());
+            if !TIE_RUNS.contains(&(dataset, i)) {
+                assert!(
+                    same_partition(&ours, &python),
+                    "{dataset} {i}: raso vs hdbscan"
+                );
+            }
+            if run["definitional"].is_null() {
+                panic!("{dataset} {i}: no definitional labels");
+            }
+            let definition = integers(&run["definitional"]);
+            if (dataset, i) == ("duplicates", 3) {
+                assert!(same_partition(&python, &definition));
+                assert!(same_partition(&ours, &definition));
+                assert!(!same_partition(&theirs, &definition));
+            } else {
+                for point in reassigned(&python, &theirs) {
+                    assert_eq!(definition[point], -1, "{dataset} {i}: point {point}");
+                }
+            }
+        }
     }
-    assert_none((compared, out));
+    assert_eq!(
+        disagreeing,
+        [
+            ("blobs", 1),
+            ("blobs", 2),
+            ("blobs", 5),
+            ("moons", 2),
+            ("moons", 5),
+            ("duplicates", 3)
+        ]
+    );
+}
+
+/// (runs compared, runs where `labels` equals the definition, runs where it
+/// calls a point noise that the definition clusters)
+fn against_definition(labels: impl Fn(&Array2<f64>, &Value) -> Vec<i64>) -> (usize, usize, usize) {
+    let (mut compared, mut equal, mut extra_noise) = (0, 0, 0);
+    for dataset in DATASETS {
+        let input = load(input_of(dataset));
+        let x = matrix(&input["data"]);
+        for run in input["runs"].as_array().expect("runs") {
+            if run["definitional"].is_null() {
+                continue;
+            }
+            let definition = integers(&run["definitional"]);
+            let ours = labels(&x, run);
+            compared += 1;
+            equal += usize::from(same_partition(&ours, &definition));
+            extra_noise += usize::from(noise(&ours).iter().any(|&i| definition[i] >= 0));
+        }
+    }
+    (compared, equal, extra_noise)
+}
+
+/// raso's documented behaviour: tied levels are processed in its own order, as
+/// hdbscan does in another. Points the definition leaves as noise are then often
+/// given a cluster; the reverse never happens on these runs.
+#[test]
+fn tied_levels_cluster_points_the_definition_leaves_as_noise() {
+    let raso = against_definition(|x, run| wide(fit(x, run).labels.iter().copied()));
+    let python = against_definition(|_, run| integers(&run["references"]["hdbscan"]["labels"]));
+    assert_eq!(raso, (23, 10, 0), "raso");
+    assert_eq!(python, (23, 9, 0), "hdbscan");
+}
+
+#[test]
+#[ignore = "undecided: tied levels are resolved into clusters; the HDBSCAN* definition makes those points noise"]
+fn labels_equal_the_hdbscan_star_definition() {
+    let (compared, equal, _) =
+        against_definition(|x, run| wide(fit(x, run).labels.iter().copied()));
+    assert_eq!(equal, compared);
 }
 
 // ------------------------------------------------------- intended differences

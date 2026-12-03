@@ -24,6 +24,7 @@ from sklearn.cluster import HDBSCAN
 from sklearn.datasets import make_blobs, make_moons
 
 from _common import write
+from hdbscan_definitional import check_without_ties, hdbscan_star
 
 CITYBLOCK = {"euclidean": "euclidean", "manhattan": "manhattan"}
 
@@ -134,7 +135,12 @@ for name, x, settings in cases():
         run = {**s, "references": references}
         if s["epsilon"] > 0:
             run["own_persistence"] = own_persistence(contrib)
+        if not s["epsilon"] and not s["allow_single_cluster"]:
+            run["definitional"] = hdbscan_star(
+                x, s["min_samples"], s["min_cluster_size"], s["metric"], s["method"]
+            ).tolist()
         runs.append(run)
+    print("tie-free checks", check_without_ties(x, [r for r in runs if "definitional" in r]))
     write(
         f"hdbscan/{name}.json",
         "hdbscan_reference.py",

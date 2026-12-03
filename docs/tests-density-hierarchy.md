@@ -71,6 +71,12 @@ Reference conventions and disagreements:
 | `min_samples` above n | intended difference from scikit-learn | Clamped, as hdbscan does |
 | Non-finite rows | intended difference | Rejected. Dropping them and labelling -1 reproduces hdbscan |
 | scikit-learn `TypeError` in `epsilon_search` | intended difference (reference fault) | raso agrees with hdbscan on those runs |
-| R `dbscan::hdbscan` partitions where it disagrees with hdbscan | open | Under diagnosis |
+| R `dbscan::hdbscan` on `blobs` 1, 2, 5 and `moons` 2, 5 | intended difference | Tie order; raso follows hdbscan |
+| R `dbscan::hdbscan` on `duplicates` 3 | intended difference (reference departs from the definition) | R keeps small pieces' identity and gives identical-point leaves a NaN stability |
+| Points tied between clusters at a splitting level | open (undecided) | The HDBSCAN* definition makes them noise; raso equals it on 10 of 23 runs, hdbscan on 9 |
 
 The identical-tree claims were checked once with a throwaway instrumented copy of the crate, replaying hdbscan's `label`, `condense_tree` and `get_clusters` over 1500 random inputs: all label differences were root-selected `allow_single_cluster` cases, probabilities never differed otherwise, and persistence differed only for EOM with epsilon.
+
+### How the R disagreement was arbitrated
+
+Campello, Moulavi and Sander (2013) and Campello et al. (2015) could not be retrieved. The arbiter is an independent implementation (`tests/fixtures/generate/hdbscan_definitional.py`) of the definitions as stated in open papers it cites, one co-authored by Campello and Sander. With every edge weight made distinct it agrees with hdbscan's own tree code on all 115 comparisons; the generator re-checks this. Not covered by those sources: which side wins an exact stability tie (raso keeps the children, `self > children`; hdbscan keeps the parent), and membership probabilities, which R defines from core distances.
