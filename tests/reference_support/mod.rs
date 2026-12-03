@@ -121,3 +121,23 @@ pub fn relative(label: &str, actual: &[f64], expected: &[f64], tol: f64) {
         close(&format!("{label}[{i}]"), a, e, tol * e.abs());
     }
 }
+
+/// Adjusted Rand index of two labellings with non-negative labels.
+pub fn adjusted_rand(a: &[i64], b: &[i64]) -> f64 {
+    let pairs = |n: usize| (n * n.saturating_sub(1)) as f64 / 2.0;
+    let mut table = BTreeMap::<(i64, i64), usize>::new();
+    let (mut rows, mut columns) = (BTreeMap::new(), BTreeMap::new());
+    for (&i, &j) in a.iter().zip(b) {
+        *table.entry((i, j)).or_default() += 1;
+        *rows.entry(i).or_insert(0) += 1;
+        *columns.entry(j).or_insert(0) += 1;
+    }
+    let sum = |counts: Vec<usize>| counts.into_iter().map(pairs).sum::<f64>();
+    let both = sum(table.into_values().collect());
+    let (rows, columns): (f64, f64) = (
+        sum(rows.into_values().collect()),
+        sum(columns.into_values().collect()),
+    );
+    let expected = rows * columns / pairs(a.len());
+    (both - expected) / ((rows + columns) / 2.0 - expected)
+}
