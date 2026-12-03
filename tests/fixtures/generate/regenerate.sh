@@ -31,6 +31,7 @@ py hdbscan_reference.py --with hdbscan==0.8.44
 py tsne.py --with openTSNE==1.0.4
 py pacmap_reference.py "${pacmap[@]}"
 py pacmap_highdim.py "${pacmap[@]}"
+py umap_symmetry.py --with numba==0.68.1 --with umap-learn==0.6.0
 for release in 0.6.0 0.5.12; do
     py umap_reference.py --with numba==0.68.1 --with "umap-learn==$release"
 done

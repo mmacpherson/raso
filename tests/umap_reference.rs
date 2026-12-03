@@ -282,3 +282,160 @@ fn umap_n_neighbors_at_or_above_sample_count_is_rejected() {
     }
     assert!(Umap::new().n_neighbors(9).n_epochs(5).fit(x.view()).is_ok());
 }
+
+// ------------------------------------------ spectral start on symmetric input
+// Inputs whose wanted eigenvectors an iterative solver can miss. The expected
+// answers are exact consequences of symmetry; a dense NumPy decomposition of
+// umap-learn's fuzzy graph agrees (`fixtures/umap/symmetric_starts.json`).
+
+/// `n_epochs(0)` leaves the initialisation as the embedding.
+fn start(x: &Array2<f64>, neighbours: usize, components: usize) -> Array2<f64> {
+    Umap::new()
+        .n_neighbors(neighbours)
+        .n_components(components)
+        .n_epochs(0)
+        .random_state(0)
+        .fit_transform(x.view())
+        .expect("fit")
+}
+
+fn circle(n: usize) -> Array2<f64> {
+    Array2::from_shape_fn((n, 2), |(i, j)| {
+        let angle = std::f64::consts::TAU * i as f64 / n as f64;
+        if j == 0 { angle.cos() } else { angle.sin() }
+    })
+}
+
+/// Fraction of a column's centred energy in the sine/cosine frequencies
+/// `1..=highest` around a circle of `column.len()` points.
+fn low_frequency_fraction(column: ndarray::ArrayView1<f64>, highest: usize) -> f64 {
+    let n = column.len();
+    let centred = &column - column.mean().unwrap();
+    let mut kept = 0.0;
+    for frequency in 1..=highest {
+        let (mut cos, mut sin) = (0.0, 0.0);
+        for (i, v) in centred.iter().enumerate() {
+            let angle = std::f64::consts::TAU * (frequency * i % n) as f64 / n as f64;
+            cos += v * angle.cos();
+            sin += v * angle.sin();
+        }
+        // The Nyquist frequency of an even circle has a cosine only.
+        let norm = if 2 * frequency == n { 1.0 } else { 2.0 };
+        kept += (cos * cos + sin * sin) * norm / n as f64;
+    }
+    kept / centred.dot(&centred)
+}
+
+/// The two smallest nontrivial eigenvectors of a cycle are the first sine and
+/// cosine, so both columns of the start lie in the first frequency.
+fn circle_start_is_the_first_frequency(sizes: &[usize]) {
+    let mut wrong = Vec::new();
+    for &n in sizes {
+        let y = start(&circle(n), 2, 2);
+        let fractions: Vec<f64> = y
+            .columns()
+            .into_iter()
+            .map(|c| low_frequency_fraction(c, 1))
+            .collect();
+        if fractions.iter().any(|&f| f < 0.999) {
+            wrong.push(format!("n={n}: {fractions:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn spectral_start_of_a_small_circle() {
+    circle_start_is_the_first_frequency(&[60, 100]);
+}
+
+#[test]
+#[ignore = "divergence: from n = 101 the second column is in the second frequency (first-frequency fraction 4e-12 at 101, 1e-13 at 1000)"]
+fn spectral_start_of_a_large_circle() {
+    circle_start_is_the_first_frequency(&[101, 102, 128, 200, 400, 1000]);
+}
+
+/// Two mirrored irregular chains on a line, `gap` apart.
+fn chains(half: usize, gap: f64) -> Array2<f64> {
+    let mut at = gap / 2.0;
+    let positions: Vec<f64> = (0..half)
+        .map(|i| {
+            let here = at;
+            at += 1.0 + ((17 * i) % 31) as f64 / 31.0;
+            here
+        })
+        .collect();
+    Array2::from_shape_fn((2 * half, 1), |(i, _)| {
+        if i < half {
+            -positions[i]
+        } else {
+            positions[i - half]
+        }
+    })
+}
+
+/// The first nontrivial mode of two weakly joined mirror images separates them:
+/// it changes sign under the mirror (which maps point `i` to `i + half`).
+fn chain_start_separates_the_chains(sizes: &[usize]) {
+    let fixture = load(include_str!("fixtures/umap/symmetric_starts.json"));
+    let mut wrong = Vec::new();
+    for &n in sizes {
+        let recorded = fixture["chains"]
+            .as_array()
+            .expect("runs")
+            .iter()
+            .find(|r| count(r, "n") == n)
+            .expect("size is in the fixture");
+        assert!(numbers(&recorded["dense"])[0] > 0.999);
+        let y = start(&chains(n / 2, real(&fixture, "gap")), 3, 2);
+        let column = &y.column(0) - y.column(0).mean().unwrap();
+        let odd: f64 = (0..n)
+            .map(|i| ((column[i] - column[(i + n / 2) % n]) / 2.0).powi(2))
+            .sum();
+        let fraction = odd / column.dot(&column);
+        if fraction < 0.999 {
+            wrong.push(format!("n={n}: antisymmetric fraction {fraction:e}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn spectral_start_separates_short_mirrored_chains() {
+    chain_start_separates_the_chains(&[80, 100]);
+}
+
+#[test]
+#[ignore = "divergence: at 120, 160 and 200 points the separating mode is missing (antisymmetric fraction 0 to four decimals)"]
+fn spectral_start_separates_long_mirrored_chains() {
+    chain_start_separates_the_chains(&[120, 160, 200]);
+}
+
+/// `components` eigenvectors of an `n`-cycle span frequencies up to
+/// `components / 2`, rounded up. A uniform random start spreads about evenly
+/// over all of them.
+fn circle_start_stays_in_low_frequencies(n: usize, components: usize) {
+    let y = start(&circle(n), 2, components);
+    let least = y
+        .columns()
+        .into_iter()
+        .map(|c| low_frequency_fraction(c, components.div_ceil(2)))
+        .fold(1.0, f64::min);
+    assert!(
+        least > 0.999,
+        "n={n}, {components} columns: fraction {least}"
+    );
+}
+
+#[test]
+fn spectral_start_with_nearly_as_many_dimensions_as_points() {
+    circle_start_stays_in_low_frequencies(100, 49);
+}
+
+/// Above the dense solver's size. Seen from outside, the failure is only that
+/// the start looks like noise; which initialisation was used is not reported.
+#[test]
+#[ignore = "divergence: n = 102 with 51 dimensions starts from noise: least low-frequency fraction 0.37"]
+fn spectral_start_when_the_basis_exhausts_the_space() {
+    circle_start_stays_in_low_frequencies(102, 51);
+}
