@@ -232,7 +232,7 @@ fn umap_negative_min_dist_and_zero_components_are_rejected() {
 
 /// `test_umap_bad_too_large_min_dist`: `min_dist` above `spread`.
 #[test]
-#[ignore = "undecided: raso accepts min_dist above spread; umap-learn rejects it"]
+#[ignore = "being fixed: raso accepts min_dist above spread; umap-learn rejects it"]
 fn umap_min_dist_above_spread_is_rejected() {
     let x = matrix(&inputs()["nn_data"]);
     assert!(Umap::new().min_dist(2.0).n_epochs(5).fit(x.view()).is_err());
@@ -240,7 +240,7 @@ fn umap_min_dist_above_spread_is_rejected() {
 
 /// `test_umap_negative_learning_rate`.
 #[test]
-#[ignore = "undecided: raso accepts a negative learning rate; umap-learn rejects it"]
+#[ignore = "being fixed: raso accepts a negative learning rate; umap-learn rejects it"]
 fn umap_negative_learning_rate_is_rejected() {
     let x = matrix(&inputs()["nn_data"]);
     assert!(
@@ -252,17 +252,27 @@ fn umap_negative_learning_rate_is_rejected() {
     );
 }
 
-/// `test_bad_transform_data`: a one-row fit, then a transform that must fail.
+/// From `test_bad_transform_data`, which fits one row and expects the later
+/// transform to fail. umap-learn 0.6.0 fits whenever `n_neighbors >= n_samples`:
+/// it warns and truncates to `n - 1`, and returns zeros for a single row
+/// (<https://github.com/lmcinnes/umap/blob/release-0.6.0/umap/umap_.py#L3622-L3640>).
+/// raso intentionally stays strict. Conversion: pass `n_neighbors = n - 1`.
 #[test]
-#[ignore = "undecided: raso rejects n_neighbors >= n_samples; umap-learn fits one row and warns"]
-fn umap_one_row_fit_then_bad_transform() {
-    let mut model = Umap::new();
-    model
-        .fit(array![[1.0, 1.0, 1.0, 1.0]].view())
-        .expect("one-row fit");
+fn umap_n_neighbors_at_or_above_sample_count_is_rejected() {
     assert!(
-        model
-            .transform(array![[0.0, 0.0, 0.0, 0.0]].view())
+        Umap::new()
+            .fit(array![[1.0, 1.0, 1.0, 1.0]].view())
             .is_err()
     );
+    let x = normal(10, 4, 124);
+    for k in [10, 15] {
+        assert!(
+            Umap::new()
+                .n_neighbors(k)
+                .n_epochs(5)
+                .fit(x.view())
+                .is_err()
+        );
+    }
+    assert!(Umap::new().n_neighbors(9).n_epochs(5).fit(x.view()).is_ok());
 }

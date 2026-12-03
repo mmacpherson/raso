@@ -9,8 +9,8 @@ Embedding quality: trustworthiness and 10-nearest-neighbour preservation on blob
 | Behaviour | Status | Conversion or note |
 |---|---|---|
 | Embedding quality; iris trustworthiness and transform; transform stability; uniform and blob cases | matches reference | |
-| `min_dist` above `spread`; negative learning rate | open (undecided) | umap-learn rejects both |
-| Fit on fewer rows than `n_neighbors` | open (undecided) | umap-learn warns and fits; raso errors |
+| `min_dist` above `spread`; negative learning rate | open (being fixed) | raso is to reject both, as umap-learn does |
+| `n_neighbors >= n_samples` | intended difference | raso errors; umap-learn truncates to n - 1 with a warning. Pass n - 1 |
 | Spectral initialisation | open (being fixed) | No test here distinguishes it; needs an in-crate test |
 
 Not ported: sparse, precomputed and callable metrics, supervised and semi-supervised modes, densMAP, parametric and aligned UMAP, `unique`, initial-embedding input, warnings, the new 0.6 pipeline, internal smooth-kNN and graph cases.
