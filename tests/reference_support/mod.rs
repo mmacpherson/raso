@@ -1,0 +1,78 @@
+//! Helpers shared by the `*_reference` test targets.
+#![allow(dead_code)]
+
+use ndarray::{Array1, Array2};
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use rand_distr::{Distribution, StandardNormal};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub fn load(text: &str) -> Value {
+    serde_json::from_str(text).expect("fixture is valid JSON")
+}
+
+pub fn numbers(v: &Value) -> Vec<f64> {
+    v.as_array()
+        .expect("array")
+        .iter()
+        .map(|x| x.as_f64().expect("number"))
+        .collect()
+}
+
+pub fn integers(v: &Value) -> Vec<i64> {
+    numbers(v).into_iter().map(|x| x as i64).collect()
+}
+
+pub fn vector(v: &Value) -> Array1<f64> {
+    Array1::from(numbers(v))
+}
+
+pub fn matrix(v: &Value) -> Array2<f64> {
+    let rows: Vec<Vec<f64>> = v.as_array().expect("rows").iter().map(numbers).collect();
+    Array2::from_shape_fn((rows.len(), rows[0].len()), |(i, j)| rows[i][j])
+}
+
+pub fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().expect("string")
+}
+
+pub fn count(v: &Value, key: &str) -> usize {
+    v[key].as_u64().expect("count") as usize
+}
+
+pub fn real(v: &Value, key: &str) -> f64 {
+    v[key].as_f64().expect("number")
+}
+
+pub fn close(label: &str, actual: f64, expected: f64, allowed: f64) {
+    assert!(
+        (actual - expected).abs() <= allowed,
+        "{label}: got {actual:e}, expected {expected:e}, allowed {allowed:e}"
+    );
+}
+
+pub fn normal(rows: usize, cols: usize, seed: u64) -> Array2<f64> {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    Array2::from_shape_simple_fn((rows, cols), || StandardNormal.sample(&mut rng))
+}
+
+/// Clusters as sets of member indices, independent of label numbering.
+/// Negative labels are noise and are left out.
+pub fn partition(labels: &[i64]) -> BTreeSet<Vec<usize>> {
+    let mut groups = BTreeMap::<i64, Vec<usize>>::new();
+    for (i, &label) in labels.iter().enumerate() {
+        if label >= 0 {
+            groups.entry(label).or_default().push(i);
+        }
+    }
+    groups.into_values().collect()
+}
+
+pub fn noise(labels: &[i64]) -> Vec<usize> {
+    (0..labels.len()).filter(|&i| labels[i] < 0).collect()
+}
+
+pub fn wide(labels: impl IntoIterator<Item = i32>) -> Vec<i64> {
+    labels.into_iter().map(i64::from).collect()
+}

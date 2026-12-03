@@ -37,3 +37,11 @@ Known divergences, kept as ignored tests:
 R `hclust` lists some equal-height merges on the tied grid in a different order from the others, with the same tree.
 
 Not ported: connectivity constraints, distance thresholds, precomputed distances, weighted/centroid/median linkage, leaf ordering and dendrogram utilities.
+
+## DBSCAN reference suite (`tests/dbscan_reference.rs`)
+
+Cases ported from scikit-learn 1.9.1 (BSD-3-Clause) and Clustering.jl 0.15.8 (MIT); see `THIRD_PARTY_NOTICES`. Fixtures in `tests/fixtures/dbscan/` come from scikit-learn (`.json`), R dbscan 1.3.0 (`.r.json`, GPL, only run) and Clustering.jl (`.jl.json`). All comparisons are exact: labels and core indices against scikit-learn and R, core indices and core partition against Clustering.jl.
+
+Reference disagreement: Clustering.jl marks the neighbours of every explored point, core or not, as cluster members, so it assigns some points that scikit-learn, R and raso call noise, and resolves a shared border differently. Ignored divergences: that behaviour, and an empty input (raso errors, Clustering.jl returns no clusters).
+
+Not ported: sparse, precomputed and callable metrics, sample weights, tree algorithms, pickling.
