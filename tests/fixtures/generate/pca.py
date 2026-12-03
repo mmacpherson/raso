@@ -66,6 +66,8 @@ write(
     {"scikit-learn": sklearn.__version__, "numpy": np.__version__},
     {
         "data": x.tolist(),
-        "reconstruction": reconstructed.inverse_transform(reconstructed.transform(x)).tolist(),
+        "reconstruction": reconstructed.inverse_transform(
+            reconstructed.transform(x)
+        ).tolist(),
     },
 )

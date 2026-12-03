@@ -13,17 +13,21 @@ import numpy as np
 import openTSNE
 import sklearn
 from openTSNE.affinity import joint_probabilities_nn
-from scipy.spatial.distance import pdist, squareform
+from scipy.spatial.distance import squareform
+from sklearn.datasets import make_blobs
 from sklearn.manifold import TSNE
 from sklearn.manifold._t_sne import _joint_probabilities
 from sklearn.metrics import pairwise_distances
-from sklearn.datasets import make_blobs
 from threadpoolctl import threadpool_limits
 
 from _common import write
 from quality_data import NEIGHBORS, SEEDS, datasets, measure, summarise
 
-packages = {"scikit-learn": sklearn.__version__, "openTSNE": openTSNE.__version__, "numpy": np.__version__}
+packages = {
+    "scikit-learn": sklearn.__version__,
+    "openTSNE": openTSNE.__version__,
+    "numpy": np.__version__,
+}
 
 
 def sklearn_p(distances, perplexity):
@@ -63,7 +67,9 @@ def converged_p(distances, perplexity):
             q = np.exp(-np.exp(middle) * d)
             q /= q.sum()
             entropy = -(q[q > 0] * np.log(q[q > 0])).sum()
-            low, high = (middle, high) if entropy > np.log(perplexity) else (low, middle)
+            low, high = (
+                (middle, high) if entropy > np.log(perplexity) else (low, middle)
+            )
         conditional[i, others] = q
     p = conditional + conditional.T
     return p / p.sum()
@@ -89,7 +95,12 @@ for name, x, perplexities, metrics in cases():
             }
             for perplexity in perplexities
         ]
-        write(f"tsne/{name}_{metric}.json", "tsne.py", packages, {"metric": metric, "data": x.tolist(), "runs": runs})
+        write(
+            f"tsne/{name}_{metric}.json",
+            "tsne.py",
+            packages,
+            {"metric": metric, "data": x.tolist(), "runs": runs},
+        )
 
 # Embedding quality, with raso's default optimiser settings and random start.
 PERPLEXITY, RATE, ITERATIONS = 20.0, 200.0, 1000
@@ -133,10 +144,22 @@ x, _ = make_blobs(n_features=3, random_state=np.random.RandomState(0))
 with threadpool_limits(limits=1):
     reported = {
         str(n): float(
-            TSNE(n_components=2, init="random", perplexity=10, learning_rate=100.0, max_iter=n, random_state=0)
+            TSNE(
+                n_components=2,
+                init="random",
+                perplexity=10,
+                learning_rate=100.0,
+                max_iter=n,
+                random_state=0,
+            )
             .fit(x)
             .kl_divergence_
         )
         for n in [250, 300, 350]
     }
-write("tsne/sklearn_blobs_input.json", "tsne.py", packages, {"data": x.tolist(), "sklearn_kl_divergence": reported})
+write(
+    "tsne/sklearn_blobs_input.json",
+    "tsne.py",
+    packages,
+    {"data": x.tolist(), "sklearn_kl_divergence": reported},
+)

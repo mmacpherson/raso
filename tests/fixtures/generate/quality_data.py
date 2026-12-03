@@ -16,7 +16,9 @@ NEIGHBORS = 10
 
 
 def datasets():
-    x, _ = make_blobs(n_samples=150, n_features=10, centers=5, cluster_std=2.5, random_state=0)
+    x, _ = make_blobs(
+        n_samples=150, n_features=10, centers=5, cluster_std=2.5, random_state=0
+    )
     yield "blobs", np.round(x, 5)
     x, _ = make_s_curve(n_samples=200, noise=0.05, random_state=0)
     yield "s_curve", np.round(x, 5)
@@ -31,7 +33,11 @@ def preservation(x, y, k=NEIGHBORS):
     def graph(z):
         return NearestNeighbors(n_neighbors=k).fit(z).kneighbors(return_distance=False)
 
-    return float(np.mean([len(set(a) & set(b)) / k for a, b in zip(graph(x), graph(y))]))
+    return float(
+        np.mean(
+            [len(set(a) & set(b)) / k for a, b in zip(graph(x), graph(y), strict=True)]
+        )
+    )
 
 
 def measure(x, y):

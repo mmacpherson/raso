@@ -17,13 +17,17 @@ shrinks, none means it disappears; every other point leaves at density 1/w.
 Selection is bottom-up with the root excluded. The parent wins an exact stability
 tie, as in scikit-learn-contrib/hdbscan; that rule was not checked in a paper.
 """
+
 import math
+
 import numpy as np
 from sklearn.metrics import pairwise_distances
 
 
 def mutual_reachability(x, ms, metric):
-    d = pairwise_distances(x, metric={"euclidean": "euclidean", "manhattan": "manhattan"}[metric])
+    d = pairwise_distances(
+        x, metric={"euclidean": "euclidean", "manhattan": "manhattan"}[metric]
+    )
     core = np.sort(d, axis=1)[:, min(ms, len(x) - 1)]  # ms-th other point
     m = np.maximum(d, np.maximum(core[:, None], core[None, :]))
     return m, core
@@ -57,10 +61,14 @@ def hdbscan_star(x, ms, mcs, metric, method="eom", graph=None):
         while current:
             inside = [m[i, j] for k, i in enumerate(current) for j in current[k + 1 :]]
             # The largest level at which this set stops being one component.
-            levels = sorted({v for v in inside} | {core[i] for i in current}, reverse=True)
+            levels = sorted(set(inside) | {core[i] for i in current}, reverse=True)
             for w in levels:
-                parts = [p for p in components(current, m, w)]
-                parts = [p for p in parts if not (len(p) == 1 and core[p[0]] >= w - 1e-12 * w)]
+                parts = list(components(current, m, w))
+                parts = [
+                    p
+                    for p in parts
+                    if not (len(p) == 1 and core[p[0]] >= w - 1e-12 * w)
+                ]
                 gone = set(current) - {i for p in parts for i in p}
                 if len(parts) != 1 or gone:
                     break
@@ -86,7 +94,9 @@ def hdbscan_star(x, ms, mcs, metric, method="eom", graph=None):
     root = grow(range(n), 0.0)
 
     def stability(c):
-        return sum(0.0 if v == c["birth"] else v - c["birth"] for v in c["leave"].values())
+        return sum(
+            0.0 if v == c["birth"] else v - c["birth"] for v in c["leave"].values()
+        )
 
     def select(c):
         own = stability(c)
@@ -102,8 +112,14 @@ def hdbscan_star(x, ms, mcs, metric, method="eom", graph=None):
     if method == "eom":
         chosen = select(root)[1]
     else:
+
         def leaves(c):
-            return [c] if not c["children"] else [s for k in c["children"] for s in leaves(k)]
+            return (
+                [c]
+                if not c["children"]
+                else [s for k in c["children"] for s in leaves(k)]
+            )
+
         chosen = leaves(root)
     chosen = [c for c in chosen if c is not root]
     labels = np.full(n, -1)
@@ -128,11 +144,30 @@ def check_without_ties(x, runs):
             # SciPy treats weights below 1e-8 as absent edges.
             jittered = m * (1 + 1e-7 * u) + 1e-6 * (1 + u)
             np.fill_diagonal(jittered, 0)
-            ours = hdbscan_star(x, run["min_samples"], run["min_cluster_size"], run["metric"], run["method"], (jittered, core))
+            ours = hdbscan_star(
+                x,
+                run["min_samples"],
+                run["min_cluster_size"],
+                run["metric"],
+                run["method"],
+                (jittered, core),
+            )
             t = minimum_spanning_tree(np.triu(jittered, 1)).tocoo()
-            edges = np.array(sorted(zip(t.row, t.col, t.data), key=lambda e: e[2]), dtype=float)
+            edges = np.array(
+                sorted(zip(t.row, t.col, t.data, strict=True), key=lambda e: e[2]),
+                dtype=float,
+            )
             tree = condense_tree(label(edges), run["min_cluster_size"])
-            theirs = get_clusters(tree, compute_stability(tree), run["method"], False, False, 0.0, 0, float("inf"))[0]
+            theirs = get_clusters(
+                tree,
+                compute_stability(tree),
+                run["method"],
+                False,
+                False,
+                0.0,
+                0,
+                float("inf"),
+            )[0]
             assert partition(ours) == partition(theirs), (run, seed)
             compared += 1
     return compared
@@ -140,5 +175,9 @@ def check_without_ties(x, runs):
 
 def partition(labels):
     labels = list(labels)
-    clusters = frozenset(frozenset(i for i, v in enumerate(labels) if v == u) for u in set(labels) if u >= 0)
+    clusters = frozenset(
+        frozenset(i for i, v in enumerate(labels) if v == u)
+        for u in set(labels)
+        if u >= 0
+    )
     return clusters, frozenset(i for i, v in enumerate(labels) if v < 0)

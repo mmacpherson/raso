@@ -31,7 +31,9 @@ def cases():
 
 
 for name, train, test, neighbors, k in cases():
-    model = Isomap(n_neighbors=neighbors, n_components=k, eigen_solver="dense", path_method="FW")
+    model = Isomap(
+        n_neighbors=neighbors, n_components=k, eigen_solver="dense", path_method="FW"
+    )
     scores = model.fit_transform(train)
     write(
         f"isomap/{name}.json",
@@ -55,7 +57,11 @@ write(
     "isomap/sklearn_disconnected.json",
     "isomap.py",
     packages,
-    {"data": line.tolist(), "n_neighbors": 2, "sklearn_embedding": Isomap(n_neighbors=2).fit_transform(line).tolist()},
+    {
+        "data": line.tolist(),
+        "n_neighbors": 2,
+        "sklearn_embedding": Isomap(n_neighbors=2).fit_transform(line).tolist(),
+    },
 )
 
 # Input of scikit-learn's test_transform: an S-curve and its noisy copy.

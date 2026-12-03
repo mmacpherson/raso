@@ -21,11 +21,25 @@ threadpool_limits(limits=1)
 
 
 def cases():
-    x, _ = make_blobs(n_samples=45, centers=[[0, 0], [10, 0], [4, 9]], cluster_std=0.8, random_state=1)
+    x, _ = make_blobs(
+        n_samples=45, centers=[[0, 0], [10, 0], [4, 9]], cluster_std=0.8, random_state=1
+    )
     yield "separated", x, 3
-    x, _ = make_blobs(n_samples=48, n_features=5, centers=4, cluster_std=1.0, center_box=(-15, 15), random_state=6)
+    x, _ = make_blobs(
+        n_samples=48,
+        n_features=5,
+        centers=4,
+        cluster_std=1.0,
+        center_box=(-15, 15),
+        random_state=6,
+    )
     yield "five_dimensional", x, 4
-    x, _ = make_blobs(n_samples=60, centers=[[0, 0], [3, 0], [1.5, 2.5]], cluster_std=1.0, random_state=2)
+    x, _ = make_blobs(
+        n_samples=60,
+        centers=[[0, 0], [3, 0], [1.5, 2.5]],
+        cluster_std=1.0,
+        random_state=2,
+    )
     yield "overlapping", x, 3
     yield "single_cluster", np.random.default_rng(3).normal(size=(20, 3)) + 7, 1
     yield "one_per_point", np.random.default_rng(4).normal(size=(6, 2)) * 3, 6
@@ -33,7 +47,14 @@ def cases():
 
 
 for name, x, k in cases():
-    model = KMeans(n_clusters=k, n_init=100, tol=0, max_iter=1000, algorithm="lloyd", random_state=0).fit(x)
+    model = KMeans(
+        n_clusters=k,
+        n_init=100,
+        tol=0,
+        max_iter=1000,
+        algorithm="lloyd",
+        random_state=0,
+    ).fit(x)
     write(
         f"kmeans/{name}.json",
         "kmeans.py",
@@ -51,13 +72,24 @@ for name, x, k in cases():
 # convergence. Starts are data rows chosen so that several iterations follow.
 ITERATIONS = [1, 2, 3, 1000]
 datasets = {name: (x, k) for name, x, k in cases()}
-for name, start in [("overlapping", [0, 1, 2]), ("five_dimensional", [0, 1, 2, 3]), ("separated", [0, 3, 6])]:
+for name, start in [
+    ("overlapping", [0, 1, 2]),
+    ("five_dimensional", [0, 1, 2, 3]),
+    ("separated", [0, 3, 6]),
+]:
     x, k = datasets[name]
     init = x[start]
     assert len(init) == k
     runs = []
     for iterations in ITERATIONS:
-        model = KMeans(n_clusters=k, init=init, n_init=1, tol=0, max_iter=iterations, algorithm="lloyd").fit(x)
+        model = KMeans(
+            n_clusters=k,
+            init=init,
+            n_init=1,
+            tol=0,
+            max_iter=iterations,
+            algorithm="lloyd",
+        ).fit(x)
         runs.append(
             {
                 "max_iter": iterations,

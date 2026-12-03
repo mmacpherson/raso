@@ -20,9 +20,12 @@ def write(relative, generator, packages, payload):
         old = json.loads(path.read_text())
         if {**old, "generated": None} == {**record, "generated": None}:
             record["generated"] = old["generated"]
+
+    def encode(value: object) -> str:
+        return json.dumps(value, separators=(",", ":"), allow_nan=False)
+
     body = ",\n".join(
-        f" {json.dumps(key)}: {json.dumps(value, separators=(',', ':'), allow_nan=False)}"
-        for key, value in record.items()
+        f" {json.dumps(key)}: {encode(value)}" for key, value in record.items()
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{\n" + body + "\n}\n")

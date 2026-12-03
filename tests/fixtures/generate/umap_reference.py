@@ -25,7 +25,10 @@ from quality_data import NEIGHBORS, SEEDS, datasets, measure, summarise
 
 warnings.filterwarnings("ignore")
 RELEASE = version("umap-learn")
-packages = {name: version(name) for name in ["umap-learn", "pynndescent", "numba", "numpy", "scikit-learn"]}
+packages = {
+    name: version(name)
+    for name in ["umap-learn", "pynndescent", "numba", "numpy", "scikit-learn"]
+}
 legacy = {"compatibility_layout": True} if RELEASE.startswith("0.6") else {}
 suffix = "" if RELEASE.startswith("0.6") else ".0512"
 
@@ -64,7 +67,12 @@ if not suffix:
         {
             "iris": iris.tolist(),
             # umap/tests/conftest.py: iris_selection and nn_data (SEED = 189212).
-            "iris_selection": np.random.RandomState(189212 + 5).choice([True, False], 150, replace=True, p=[0.75, 0.25]).tolist(),
-            "nn_data": np.round(np.random.RandomState(189212 + 2).uniform(0, 1, size=(1000, 5))[:150], 12).tolist(),
+            "iris_selection": np.random.RandomState(189212 + 5)
+            .choice([True, False], 150, replace=True, p=[0.75, 0.25])
+            .tolist(),
+            "nn_data": np.round(
+                np.random.RandomState(189212 + 2).uniform(0, 1, size=(1000, 5))[:150],
+                12,
+            ).tolist(),
         },
     )

@@ -20,8 +20,20 @@ def cases():
     yield "rbf", x[:18], x[18:], 4, dict(kernel="rbf", gamma=0.25)
     # Nearly constant Gram matrix.
     yield "rbf_flat", x[:18], x[18:], 3, dict(kernel="rbf", gamma=1e-3)
-    yield "poly2", x[:18], x[18:], 4, dict(kernel="poly", gamma=0.5, degree=2, coef0=1.0)
-    yield "poly3", x[:18], x[18:], 4, dict(kernel="poly", gamma=0.3, degree=3, coef0=0.0)
+    yield (
+        "poly2",
+        x[:18],
+        x[18:],
+        4,
+        dict(kernel="poly", gamma=0.5, degree=2, coef0=1.0),
+    )
+    yield (
+        "poly3",
+        x[:18],
+        x[18:],
+        4,
+        dict(kernel="poly", gamma=0.3, degree=3, coef0=0.0),
+    )
     yield "cosine", x[:18] + 1.0, x[18:] + 1.0, 4, dict(kernel="cosine")
 
 

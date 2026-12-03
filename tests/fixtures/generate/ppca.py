@@ -24,9 +24,17 @@ from _common import write
 
 def cases():
     rng = np.random.default_rng(20261202)
-    for name, n, d, k, noise in [("tall", 60, 5, 2, 0.3), ("wider", 40, 8, 3, 0.5), ("one_factor", 200, 4, 1, 1.0)]:
+    for name, n, d, k, noise in [
+        ("tall", 60, 5, 2, 0.3),
+        ("wider", 40, 8, 3, 0.5),
+        ("one_factor", 200, 4, 1, 1.0),
+    ]:
         w = rng.normal(size=(k, d)) * np.arange(k + 2, 2, -1)[:, None] / 2
-        x = rng.normal(size=(n, k)) @ w + noise * rng.normal(size=(n, d)) + rng.normal(size=d) * 3
+        x = (
+            rng.normal(size=(n, k)) @ w
+            + noise * rng.normal(size=(n, d))
+            + rng.normal(size=d) * 3
+        )
         yield name, x, k
 
 
@@ -37,7 +45,9 @@ for name, x, k in cases():
     values, vectors = np.linalg.eigh(np.cov(x, rowvar=False, bias=True))
     values, vectors = values[::-1], vectors[:, ::-1]
     sigma2 = values[k:].mean()
-    covariance = (vectors[:, :k] * (values[:k] - sigma2)) @ vectors[:, :k].T + sigma2 * np.eye(x.shape[1])
+    covariance = (vectors[:, :k] * (values[:k] - sigma2)) @ vectors[
+        :, :k
+    ].T + sigma2 * np.eye(x.shape[1])
     model = PCA(n_components=k, svd_solver="full").fit(x)
     principal = vectors[:, :k]
     coordinates = (x[:ROWS] - mean) @ principal
@@ -54,7 +64,9 @@ for name, x, k in cases():
                 "covariance": covariance.tolist(),
                 "log_likelihood": multivariate_normal(mean, covariance).logpdf(x).sum(),
                 "reconstruction": (mean + coordinates @ principal.T).tolist(),
-                "observation_mean": (mean + coordinates * (1 - sigma2 / values[:k]) @ principal.T).tolist(),
+                "observation_mean": (
+                    mean + coordinates * (1 - sigma2 / values[:k]) @ principal.T
+                ).tolist(),
             },
             "sklearn": {
                 "noise_variance": model.noise_variance_,
