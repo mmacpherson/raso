@@ -207,7 +207,16 @@ impl Umap {
 
             // Find k nearest training neighbors
             let mut dists: Vec<(usize, f64)> = (0..n_train)
-                .map(|ti| (ti, self.metric.distance(query, state.training_data.row(ti))))
+                .map(|ti| {
+                    (
+                        ti,
+                        super::distance::metric_distance(
+                            self.metric,
+                            query,
+                            state.training_data.row(ti),
+                        ),
+                    )
+                })
                 .collect();
             dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
             dists.truncate(k);

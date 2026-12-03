@@ -13,7 +13,9 @@ use ndarray::Array2;
     feature = "tsne",
     feature = "kmeans",
     feature = "dbscan",
-    feature = "agglomerative"
+    feature = "agglomerative",
+    feature = "umap",
+    feature = "hdbscan"
 ))]
 use ndarray::ArrayView1;
 #[cfg(any(feature = "spectral", feature = "isomap", feature = "pacmap"))]
@@ -28,7 +30,9 @@ use std::cmp::Ordering;
     feature = "tsne",
     feature = "kmeans",
     feature = "dbscan",
-    feature = "agglomerative"
+    feature = "agglomerative",
+    feature = "umap",
+    feature = "hdbscan"
 ))]
 pub(crate) fn euclidean_hypot(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     a.iter()

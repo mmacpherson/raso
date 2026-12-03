@@ -15,6 +15,23 @@
 mod linalg;
 
 #[cfg(any(
+    feature = "umap",
+    feature = "tsne",
+    feature = "hdbscan",
+    feature = "dbscan",
+    feature = "agglomerative"
+))]
+mod metric;
+#[cfg(any(
+    feature = "umap",
+    feature = "tsne",
+    feature = "hdbscan",
+    feature = "dbscan",
+    feature = "agglomerative"
+))]
+pub use metric::{DistanceError, DistanceMetric};
+
+#[cfg(any(
     feature = "spectral",
     feature = "isomap",
     feature = "pacmap",
@@ -22,7 +39,8 @@ mod linalg;
     feature = "hdbscan",
     feature = "kmeans",
     feature = "dbscan",
-    feature = "agglomerative"
+    feature = "agglomerative",
+    feature = "umap"
 ))]
 mod pairwise;
 
