@@ -14,6 +14,7 @@ use thiserror::Error;
 /// summed squares). [`DistanceMetric::distance`] is the validated reference
 /// evaluation, not necessarily bit-identical to every algorithm's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum DistanceMetric {
     #[default]
     Euclidean,
