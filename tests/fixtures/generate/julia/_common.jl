@@ -1,4 +1,10 @@
 # Shared JSON writer for the Julia fixture generators.
+#
+# The committed Julia fixtures were produced with Julia 1.13.4; each fixture's
+# "packages" field records that and the package versions, which the two
+# Project.toml files pin exactly. To install them, from the repository root:
+#     julia --project=tests/fixtures/generate/julia -e 'using Pkg; Pkg.instantiate()'
+#     julia --project=tests/fixtures/generate/julia/manifold -e 'using Pkg; Pkg.instantiate()'
 using Dates, JSON, Pkg
 
 const FIXTURES = normpath(joinpath(@__DIR__, ".."), "..")
