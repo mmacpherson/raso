@@ -381,3 +381,31 @@ fn initial_embedding_is_validated_at_fit() {
         Err(TsneError::NonFiniteInitialEmbedding)
     ));
 }
+
+/// Codex's PR #19 case: a finite start whose squared distances overflow must
+/// not yield a fit with an unnormalizable Q and a meaningless KL, whether the
+/// overflow is met in the optimization or only in the final objective.
+#[test]
+fn initial_embedding_with_overflowing_distances_is_rejected() {
+    let data = ndarray::array![[0.0], [1.0], [2.0]];
+    let fit = |s: f64, n_iter: usize| {
+        let mut model = Tsne::new()
+            .n_components(1)
+            .perplexity(2.0)
+            .n_iter(n_iter)
+            .early_exaggeration_iter(0)
+            .initial_embedding(ndarray::array![[-s], [0.0], [s]]);
+        model
+            .fit_transform(data.view())
+            .map(|_| model.kl_divergence().unwrap())
+    };
+    for n_iter in [0, 1] {
+        assert_eq!(
+            fit(1e200, n_iter),
+            Err(TsneError::NumericalOverflow),
+            "n_iter {n_iter}"
+        );
+        let kl = fit(1e100, n_iter).unwrap();
+        assert!(kl.is_finite() && kl < 1.0, "n_iter {n_iter}: {kl}");
+    }
+}

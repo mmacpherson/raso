@@ -109,7 +109,9 @@ impl Tsne {
     /// instead of the default random Gaussian start (standard deviation
     /// 1e-4). The array is used as given, without rescaling, as scikit-learn
     /// does for an array `init`; with it set, `random_state` has no effect.
-    /// Shape and finiteness are checked by `fit_transform`.
+    /// Shape and finiteness are checked by `fit_transform`, which also
+    /// returns [`TsneError::NumericalOverflow`] if squared distances between
+    /// its rows overflow `f64` (coordinates beyond about `1e154`).
     pub fn initial_embedding(mut self, init: Array2<f64>) -> Self {
         self.initial_embedding = Some(init);
         self
@@ -219,23 +221,7 @@ impl Tsne {
             };
             let momentum = if iter < exag_stop { 0.5 } else { 0.8 };
 
-            // Student-t affinities: q_num[i, j] = 1 / (1 + ||y_i - y_j||^2)
-            let mut sum_q = 0.0;
-            for i in 0..n {
-                q_num[[i, i]] = 0.0;
-                for j in (i + 1)..n {
-                    let mut dist_sq = 0.0;
-                    for k in 0..d {
-                        let diff = y[[i, k]] - y[[j, k]];
-                        dist_sq += diff * diff;
-                    }
-                    let inv = 1.0 / (1.0 + dist_sq);
-                    q_num[[i, j]] = inv;
-                    q_num[[j, i]] = inv;
-                    sum_q += 2.0 * inv;
-                }
-            }
-            let inv_sum_q = if sum_q > 0.0 { 1.0 / sum_q } else { 0.0 };
+            let inv_sum_q = 1.0 / student_t(&y, &mut q_num)?;
 
             // Gradient: dC/dy_i = 4 * sum_j (exag * P_ij - Q_ij) * (y_i - y_j) * q_num[i, j]
             grad.fill(0.0);
@@ -291,24 +277,7 @@ impl Tsne {
         }
 
         // Compute final KL(P || Q)
-        let mut sum_q = 0.0;
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let mut dist_sq = 0.0;
-                for k in 0..d {
-                    let diff = y[[i, k]] - y[[j, k]];
-                    dist_sq += diff * diff;
-                }
-                let inv = 1.0 / (1.0 + dist_sq);
-                q_num[[i, j]] = inv;
-                q_num[[j, i]] = inv;
-                sum_q += 2.0 * inv;
-            }
-        }
-        if !sum_q.is_finite() {
-            return Err(TsneError::NumericalOverflow);
-        }
-        let inv_sum_q = if sum_q > 0.0 { 1.0 / sum_q } else { 0.0 };
+        let inv_sum_q = 1.0 / student_t(&y, &mut q_num)?;
         let mut kl = 0.0;
         for i in 0..n {
             for j in 0..n {
@@ -325,5 +294,40 @@ impl Tsne {
         self.kl_divergence = Some(kl.max(0.0));
         self.embedding = Some(y.clone());
         Ok(y)
+    }
+}
+
+/// Student-t affinities `q_num[i, j] = 1 / (1 + |y_i - y_j|^2)` (zero
+/// diagonal); returns their sum, the normalizer of Q.
+///
+/// A squared embedding distance that overflows would make its weight exactly
+/// zero and, once every distance overflows, leave Q without a normalizer
+/// while a floored KL still looks finite. That is reported as
+/// [`TsneError::NumericalOverflow`], for a supplied initial embedding as for
+/// a diverged optimization; a supplied start is never rescaled.
+fn student_t(y: &Array2<f64>, q_num: &mut Array2<f64>) -> Result<f64, TsneError> {
+    let (n, d) = y.dim();
+    let mut sum_q = 0.0;
+    for i in 0..n {
+        q_num[[i, i]] = 0.0;
+        for j in (i + 1)..n {
+            let mut dist_sq = 0.0;
+            for k in 0..d {
+                let diff = y[[i, k]] - y[[j, k]];
+                dist_sq += diff * diff;
+            }
+            if !dist_sq.is_finite() {
+                return Err(TsneError::NumericalOverflow);
+            }
+            let inv = 1.0 / (1.0 + dist_sq);
+            q_num[[i, j]] = inv;
+            q_num[[j, i]] = inv;
+            sum_q += 2.0 * inv;
+        }
+    }
+    if sum_q > 0.0 && sum_q.is_finite() {
+        Ok(sum_q)
+    } else {
+        Err(TsneError::NumericalOverflow)
     }
 }
