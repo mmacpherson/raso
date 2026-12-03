@@ -921,11 +921,6 @@
     color: var(--muted);
   }
 
-  article .note {
-    margin-bottom: 0;
-    font-size: 0.83rem;
-  }
-
   .reading {
     list-style: none;
     padding: 0;
