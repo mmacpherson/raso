@@ -170,6 +170,12 @@ class TSNE:
     ``(n_samples, n_components)`` used as given; with an array,
     ``random_state`` has no effect.
 
+    Difference from scikit-learn: momentum and adaptive gains carry over from
+    the early-exaggeration phase into the main phase, as in van der Maaten's
+    reference implementations and openTSNE; scikit-learn resets them. The
+    trajectory just after exaggeration therefore differs from scikit-learn's;
+    final results agree within seed-to-seed variation.
+
     Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
     vector and 0 from another zero vector.
     """

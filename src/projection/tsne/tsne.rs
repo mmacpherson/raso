@@ -10,6 +10,15 @@ use super::error::TsneError;
 ///
 /// Uses Gaussian perplexity-matched affinities, early exaggeration, momentum
 /// switching, and adaptive per-coordinate gains.
+///
+/// # Differences from scikit-learn
+///
+/// Momentum (velocity) and the adaptive gains carry over from the
+/// early-exaggeration phase into the main phase, as in van der Maaten's
+/// reference implementations (`tsne.py`, `tsne_p.m`, `bhtsne`) and in
+/// openTSNE 1.0.4. scikit-learn 1.9.1 resets both when exaggeration ends,
+/// so raso's trajectory just after that phase differs from scikit-learn's;
+/// final results agree with it within seed-to-seed variation.
 pub struct Tsne {
     n_components: usize,
     perplexity: f64,
@@ -194,6 +203,14 @@ impl Tsne {
         let exag_stop = self.early_exaggeration_iter.min(self.n_iter);
         let min_gain = 0.01_f64;
 
+        // Velocity and gains deliberately carry across the end of early
+        // exaggeration (exag_stop), as in van der Maaten's tsne.py, tsne_p.m
+        // and bhtsne and in openTSNE 1.0.4 (one optimizer object kept across
+        // its two optimize calls). scikit-learn 1.9.1 resets both there, as a
+        // side effect of calling _gradient_descent once per phase. Measured on
+        // three small datasets (blobs, s_curve, nested; n_iter 1000): no
+        // significant difference at 10 seeds; at 50 seeds the reset gave
+        // slightly lower final KL on two of the three. Kept as is by decision.
         for iter in 0..self.n_iter {
             let exag = if iter < exag_stop {
                 self.early_exaggeration
@@ -235,7 +252,12 @@ impl Tsne {
                 }
             }
 
-            // Adaptive gains + momentum update
+            // Adaptive gains + momentum update. The gain rule is tsne.py's
+            // (grow by 0.2 when gradient and velocity signs differ, else shrink
+            // by 0.8, floor 0.01). Implementations differ only when the
+            // previous update is exactly zero: scikit-learn always shrinks,
+            // bhtsne/tsne_p.m/openTSNE grow for any nonzero gradient, and
+            // tsne.py (and raso) grow if the gradient is positive.
             for i in 0..n {
                 for k in 0..d {
                     let g = grad[[i, k]];
