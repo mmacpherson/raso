@@ -153,9 +153,7 @@ impl Hdbscan {
         if ms < 1 {
             return Err(HdbscanError::InvalidMinSamples(ms));
         }
-        if let Some(explicit) = self.min_samples
-            && explicit >= n
-        {
+        if let Some(explicit) = self.min_samples.filter(|&m| m >= n) {
             return Err(HdbscanError::MinSamplesTooLarge {
                 min_samples: explicit,
                 n_samples: n,
