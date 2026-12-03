@@ -220,8 +220,23 @@
 <div class="shell">
   <header class="masthead">
     <a class="brand" href="https://github.com/mmacpherson/raso"
-      ><ChartScatter size={28} /><span>raso</span><small>data playground</small
-      ></a
+      ><svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="26"
+        height="26"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        ><path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" /><circle
+          cx="16"
+          cy="7"
+          r="4"
+        /><path d="M11 14h7v6h-7" /></svg
+      ><span>raso</span><small>data playground</small></a
     ><a class="source-link" href="https://github.com/mmacpherson/raso"
       >Source <ArrowUpRight size={15} /></a
     >
