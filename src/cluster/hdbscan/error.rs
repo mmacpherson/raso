@@ -15,12 +15,6 @@ pub enum HdbscanError {
     #[error("cluster_selection_epsilon must be >= 0.0, got {0}")]
     InvalidEpsilon(f64),
 
-    /// Not returned by any current code path; kept so existing matches compile.
-    /// Non-finite input is reported as [`HdbscanError::NonFiniteInput`].
-    #[deprecated(note = "never returned; non-finite input is HdbscanError::NonFiniteInput")]
-    #[error("all pairwise distances are zero — cannot cluster")]
-    DegenerateDistances,
-
     #[error("input contains non-finite values (NaN or Inf)")]
     NonFiniteInput,
 }
