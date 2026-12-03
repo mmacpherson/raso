@@ -52,7 +52,7 @@ jobs:
           tier=full
           if [ "$EVENT" = pull_request ]; then
             builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/))'
-            code='^(crates/|bindings/|web/)'
+            code='^(src/|tests/|bindings/|web/)'
             if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
               echo "::warning::could not list changed files; running full tier"
             elif changed=$(grep -E "$builds" <<<"$files"); then
@@ -123,15 +123,15 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
       - name: Run tests (default features)
-        run: cargo test --workspace
+        run: cargo test
       - name: Run tests (single-threaded / no rayon)
-        run: cargo test --workspace --no-default-features
+        run: cargo test --no-default-features --features projection,cluster
       - name: Check wasm32-unknown-unknown build
         run: |
-          cargo check --workspace --no-default-features --target wasm32-unknown-unknown
-          cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds,svd,kernel-pca,spectral,isomap,pacmap,cluster --target wasm32-unknown-unknown
+          cargo check --no-default-features --target wasm32-unknown-unknown
+          cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
 
   msrv:
     name: Rust MSRV (1.85)

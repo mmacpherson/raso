@@ -1,0 +1,98 @@
+use super::{ManifoldError, validate_data};
+use ndarray::{Array2, ArrayView1, ArrayView2};
+
+/// Exact Euclidean k-nearest-neighbor graph shared by Isomap and spectral embedding.
+///
+/// `k` excludes self; ties break by sample index. Spectral weights are the average
+/// of directed binary adjacency and its transpose. Shortest paths use the union
+/// of directed distance edges. A zero-length edge between duplicates is retained.
+#[derive(Debug, Clone)]
+pub struct KnnGraph {
+    affinity: Array2<f64>,
+    edges: Array2<f64>,
+}
+
+pub(crate) fn distance(
+    a: ArrayView1<'_, f64>,
+    b: ArrayView1<'_, f64>,
+) -> Result<f64, ManifoldError> {
+    let d = a.iter().zip(b).fold(0.0_f64, |d, (x, y)| d.hypot(x - y));
+    if d.is_finite() {
+        Ok(d)
+    } else {
+        Err(ManifoldError::NumericalRange)
+    }
+}
+
+pub(crate) fn connected(a: &Array2<f64>) -> bool {
+    let n = a.nrows();
+    let mut visited = vec![false; n];
+    visited[0] = true;
+    let mut stack = vec![0];
+    while let Some(i) = stack.pop() {
+        for j in 0..n {
+            if !visited[j] && a[[i, j]] > 0.0 {
+                visited[j] = true;
+                stack.push(j);
+            }
+        }
+    }
+    visited.into_iter().all(|v| v)
+}
+
+impl KnnGraph {
+    pub fn from_data(data: ArrayView2<'_, f64>, k: usize) -> Result<Self, ManifoldError> {
+        validate_data(data)?;
+        let n = data.nrows();
+        if k == 0 || k >= n {
+            return Err(ManifoldError::InvalidNeighbors);
+        }
+        let mut directed = Array2::<f64>::zeros((n, n));
+        let mut edges = Array2::from_elem((n, n), f64::INFINITY);
+        for i in 0..n {
+            edges[[i, i]] = 0.0;
+            let mut neighbors = Vec::with_capacity(n - 1);
+            for j in 0..n {
+                if i != j {
+                    neighbors.push((distance(data.row(i), data.row(j))?, j));
+                }
+            }
+            neighbors.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            for &(dist, j) in neighbors.iter().take(k) {
+                directed[[i, j]] = 1.0;
+                edges[[i, j]] = dist;
+                edges[[j, i]] = dist;
+            }
+        }
+        let affinity =
+            Array2::from_shape_fn((n, n), |(i, j)| 0.5 * (directed[[i, j]] + directed[[j, i]]));
+        Ok(Self { affinity, edges })
+    }
+
+    pub fn affinity(&self) -> &Array2<f64> {
+        &self.affinity
+    }
+
+    /// Floyd–Warshall shortest paths. Disconnected or unrepresentable results error.
+    pub fn shortest_paths(&self) -> Result<Array2<f64>, ManifoldError> {
+        if !connected(&self.affinity) {
+            return Err(ManifoldError::DisconnectedGraph);
+        }
+        let n = self.edges.nrows();
+        let mut d = self.edges.clone();
+        for k in 0..n {
+            for i in 0..n {
+                for j in 0..n {
+                    let candidate = d[[i, k]] + d[[k, j]];
+                    if candidate < d[[i, j]] {
+                        d[[i, j]] = candidate;
+                    }
+                }
+            }
+        }
+        if d.iter().any(|v| !v.is_finite()) {
+            return Err(ManifoldError::NumericalRange);
+        }
+        Ok(d)
+    }
+}

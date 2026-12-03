@@ -4,15 +4,15 @@ default: test
 
 lint:
 	cargo fmt --all -- --check
-	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy --all-targets -- -D warnings
 
 test:
-	cargo test --workspace
-	cargo test --workspace --no-default-features
+	cargo test
+	cargo test --no-default-features --features projection,cluster
 
 test-wasm:
-	cargo check --workspace --no-default-features --target wasm32-unknown-unknown
-	cargo check -p raso --no-default-features --features umap,hdbscan,tsne,pca,mds,svd,kernel-pca,spectral,isomap,pacmap,cluster --target wasm32-unknown-unknown
+	cargo check --no-default-features --target wasm32-unknown-unknown
+	cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
 
 test-python:
 	cd bindings/python && uvx maturin build --release --locked --out wheels

@@ -3,13 +3,13 @@ mod dr_suite;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use raso::hdbscan::{
+use raso::cluster::hdbscan::{
     ClusterSelectionMethod, DistanceMetric as HdbscanMetric, Hdbscan as RustHdbscan,
 };
-use raso::mds::Mds as RustMds;
-use raso::pca::{Pca as RustPca, Ppca as RustPpca};
-use raso::tsne::{DistanceMetric as TsneMetric, Tsne as RustTsne};
-use raso::umap::{DistanceMetric as UmapMetric, Umap as RustUmap};
+use raso::projection::mds::Mds as RustMds;
+use raso::projection::pca::{Pca as RustPca, Ppca as RustPpca};
+use raso::projection::tsne::{DistanceMetric as TsneMetric, Tsne as RustTsne};
+use raso::projection::umap::{DistanceMetric as UmapMetric, Umap as RustUmap};
 
 fn parse_umap_metric(metric: &str) -> PyResult<UmapMetric> {
     match metric {
@@ -349,7 +349,7 @@ fn _mds_fit_transform<'py>(
                 model.fit_transform(owned.view())?
             };
             let evals = model.eigenvalues().cloned().unwrap_or_default();
-            Ok::<_, raso::mds::MdsError>((emb, evals))
+            Ok::<_, raso::projection::mds::MdsError>((emb, evals))
         })
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok((embedding.into_pyarray(py), eigenvalues.into_pyarray(py)))
@@ -384,7 +384,7 @@ fn _tsne_fit_transform<'py>(
     let (embedding, kl) = py
         .allow_threads(|| {
             let emb = model.fit_transform(owned.view())?;
-            Ok::<_, raso::tsne::TsneError>((emb, model.kl_divergence().unwrap_or(0.0)))
+            Ok::<_, raso::projection::tsne::TsneError>((emb, model.kl_divergence().unwrap_or(0.0)))
         })
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok((embedding.into_pyarray(py), kl))

@@ -1,6 +1,6 @@
 [package]
 name = "raso-python"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -14,4 +14,4 @@ crate-type = ["cdylib"]
 ndarray = "0.16"
 numpy = "0.24"
 pyo3 = { version = "0.24", features = ["extension-module", "abi3-py311"] }
-raso = { path = "../../crates/raso" }
+raso = { path = "../.." }

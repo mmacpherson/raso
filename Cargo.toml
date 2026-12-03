@@ -1,32 +1,51 @@
-[workspace]
-members = ["crates/*"]
-exclude = ["bindings/wasm", "bindings/python"]
-resolver = "2"
-
-[workspace.package]
-authors = ["Mike Macpherson"]
+[package]
+name = "raso"
+version = "0.3.0"
 edition = "2024"
-homepage = "https://github.com/mmacpherson/raso"
+rust-version = "1.85"
+authors = ["Mike Macpherson"]
+description = "Pure-Rust dimensionality reduction and clustering"
 license = "MIT"
 repository = "https://github.com/mmacpherson/raso"
-rust-version = "1.85"
-version = "0.2.0"
+homepage = "https://github.com/mmacpherson/raso"
+readme = "README.md"
+exclude = ["assets/", "bindings/", "docs/", "scripts/", "web/", ".github/", "Makefile"]
+categories = ["science", "algorithms"]
+keywords = ["umap", "hdbscan", "clustering", "embedding", "manifold"]
 
-[workspace.dependencies]
-raso-cluster = { path = "crates/raso-cluster", version = "0.2.0", default-features = false }
-approx = "0.5"
+[workspace]
+exclude = ["bindings/wasm", "bindings/python"]
+
+[features]
+default = ["projection", "cluster", "parallel"]
+projection = ["pca", "svd", "kernel-pca", "mds", "spectral", "isomap", "pacmap", "tsne", "umap"]
+cluster = ["hdbscan", "kmeans", "dbscan", "agglomerative", "gmm"]
+pca = []
+svd = ["pca"]
+kernel-pca = ["pca"]
+mds = []
+spectral = []
+isomap = ["mds"]
+pacmap = []
+tsne = []
+umap = []
+hdbscan = []
+kmeans = []
+dbscan = []
+agglomerative = []
+gmm = ["kmeans"]
+parallel = ["dep:rayon"]
+
+[dependencies]
 ndarray = "0.16"
 num-traits = "0.2"
-proptest = "1"
 rand = { version = "0.9", default-features = false }
 rand_chacha = "0.9"
 rand_distr = "0.5"
-rayon = "1.10"
+rayon = { version = "1.10", optional = true }
 thiserror = "2"
-raso-hdbscan = { path = "crates/raso-hdbscan", version = "0.2.0", default-features = false }
-raso-tsne = { path = "crates/raso-tsne", version = "0.2.0", default-features = false }
-raso-umap = { path = "crates/raso-umap", version = "0.2.0", default-features = false }
-raso-pca = { path = "crates/raso-pca", version = "0.2.0", default-features = false }
-raso-mds = { path = "crates/raso-mds", version = "0.2.0", default-features = false }
-raso-manifold = { path = "crates/raso-manifold", version = "0.2.0", default-features = false }
-raso-pacmap = { path = "crates/raso-pacmap", version = "0.2.0", default-features = false }
+
+[dev-dependencies]
+approx = "0.5"
+proptest = "1"
+rand = { version = "0.9", features = ["std_rng"] }
