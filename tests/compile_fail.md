@@ -868,6 +868,7 @@ No constructor and no default: there is no empty model.
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<PcaModel> = None;
 let _ = Pca::new();
 # Ok(())
 # }
@@ -881,6 +882,7 @@ let _ = Pca::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<PcaModel> = None;
 let _ = PcaModel::new();
 # Ok(())
 # }
@@ -894,6 +896,7 @@ let _ = PcaModel::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<PcaModel> = None;
 let _ = Pca::default();
 # Ok(())
 # }
@@ -907,6 +910,7 @@ let _ = Pca::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<PcaModel> = None;
 let _ = PcaModel::default();
 # Ok(())
 # }
@@ -920,6 +924,7 @@ let _ = PcaModel::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<UmapModel> = None;
 let _ = Umap::new();
 # Ok(())
 # }
@@ -933,6 +938,7 @@ let _ = Umap::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<UmapModel> = None;
 let _ = UmapModel::new();
 # Ok(())
 # }
@@ -946,6 +952,7 @@ let _ = UmapModel::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<UmapModel> = None;
 let _ = Umap::default();
 # Ok(())
 # }
@@ -959,6 +966,7 @@ let _ = Umap::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<UmapModel> = None;
 let _ = UmapModel::default();
 # Ok(())
 # }
@@ -972,6 +980,7 @@ let _ = UmapModel::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<DbscanModel> = None;
 let _ = Dbscan::new();
 # Ok(())
 # }
@@ -985,6 +994,7 @@ let _ = Dbscan::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<DbscanModel> = None;
 let _ = DbscanModel::new();
 # Ok(())
 # }
@@ -998,6 +1008,7 @@ let _ = DbscanModel::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<DbscanModel> = None;
 let _ = Dbscan::default();
 # Ok(())
 # }
@@ -1011,6 +1022,7 @@ let _ = Dbscan::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<DbscanModel> = None;
 let _ = DbscanModel::default();
 # Ok(())
 # }
@@ -1024,6 +1036,7 @@ let _ = DbscanModel::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<GaussianMixtureModel> = None;
 let _ = GaussianMixture::new();
 # Ok(())
 # }
@@ -1037,6 +1050,7 @@ let _ = GaussianMixture::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<GaussianMixtureModel> = None;
 let _ = GaussianMixtureModel::new();
 # Ok(())
 # }
@@ -1050,6 +1064,7 @@ let _ = GaussianMixtureModel::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<GaussianMixtureModel> = None;
 let _ = GaussianMixture::default();
 # Ok(())
 # }
@@ -1063,6 +1078,7 @@ let _ = GaussianMixture::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<GaussianMixtureModel> = None;
 let _ = GaussianMixtureModel::default();
 # Ok(())
 # }
@@ -1076,6 +1092,7 @@ let _ = GaussianMixtureModel::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<HdbscanModel> = None;
 let _ = Hdbscan::new();
 # Ok(())
 # }
@@ -1089,6 +1106,7 @@ let _ = Hdbscan::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<HdbscanModel> = None;
 let _ = HdbscanModel::new();
 # Ok(())
 # }
@@ -1102,6 +1120,7 @@ let _ = HdbscanModel::new();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<HdbscanModel> = None;
 let _ = Hdbscan::default();
 # Ok(())
 # }
@@ -1115,6 +1134,7 @@ let _ = Hdbscan::default();
 # use raso::projection::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _: Option<HdbscanModel> = None;
 let _ = HdbscanModel::default();
 # Ok(())
 # }
