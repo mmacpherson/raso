@@ -1,7 +1,7 @@
 default: test
 
 .PHONY: lint lint-python lint-msrv test test-wasm test-python check-dist release-check \
-	fixtures fixtures-deps fixtures-check test-deep
+	fixtures fixtures-deps fixtures-check test-deep web-wasm test-web test-browser
 
 lint: lint-python lint-msrv
 	cargo fmt --all -- --check
@@ -53,6 +53,24 @@ test-deep: test fixtures-check
 test-wasm:
 	cargo check --no-default-features --target wasm32-unknown-unknown
 	cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
+
+# The web demo. CI and the Pages deploy pin this wasm-pack.
+WASM_PACK_VERSION = 0.15.1
+web-wasm:
+	@have=$$(wasm-pack --version | cut -d' ' -f2); \
+	if [ "$$have" != "$(WASM_PACK_VERSION)" ]; then \
+		echo "note: CI builds with wasm-pack $(WASM_PACK_VERSION); this is $$have"; \
+	fi
+	wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
+
+test-web: web-wasm
+	cd web && bun install --frozen-lockfile && bun run check && bun test tests && bun run build
+
+# Drives the built demo in a browser. Needs node and Chromium: either
+# Playwright's (cd web && bunx playwright install chromium) or CHROMIUM_PATH.
+SCREENSHOT_DIR ?= $(CURDIR)/web/test-results
+test-browser: test-web
+	cd web && SCREENSHOT_DIR="$(SCREENSHOT_DIR)" bun run test:browser
 
 test-python:
 	cd bindings/python && uvx maturin build --release --locked --out wheels

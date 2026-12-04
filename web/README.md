@@ -47,7 +47,7 @@ full distance matrix (`8 * n²` bytes), advises sampling and asks for an explici
 run acknowledgment. MDS, Kernel PCA, spectral embedding and Isomap can require
 cubic work; exact neighbor/density methods can require quadratic work. The
 estimate is not a peak-memory bound. Many features also trigger an advisory for
-PCA/SVD and full/tied GMM covariance.
+PCA, SVD, PPCA (when there are also many rows) and full/tied GMM covariance.
 
 Parsing, preparation and fitting run in a dedicated Web Worker. **Cancel**
 terminates that worker and any synchronous numerical work, and a fresh worker
@@ -61,25 +61,20 @@ still require using a smaller file/sample.
 From the repository root:
 
 ```sh
-wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
-cd web
-bun install --frozen-lockfile
-bun run check
-bun test tests
-bun run build
-bun run dev --host 127.0.0.1 --port 5199
+make test-web      # wasm-pack build, bun install, check, test, build
+make test-browser  # the same, then the built app driven in Chromium
+cd web && bun run dev --host 127.0.0.1 --port 5199
 ```
 
-In another terminal inside `web/`, run the persistent Chromium verification:
+CI and the Pages deploy pin the wasm-pack version named in the `Makefile`.
 
-```sh
-# Use an installed Chromium, or omit CHROMIUM_PATH after installing Playwright's browser.
-CHROMIUM_PATH=/usr/bin/chromium bun run test:browser
-```
-
-`PLAYGROUND_URL` defaults to `http://127.0.0.1:5199/raso/` and can target a
-production preview. `SCREENSHOT_DIR` defaults to `/tmp/raso-playground-browser`.
+The browser test needs node and Chromium: Playwright's own
+(`cd web && bunx playwright install chromium`) or `CHROMIUM_PATH=/usr/bin/chromium`.
+It serves `web/dist` itself on port 5199; set `PLAYGROUND_URL` to test a server
+that is already running. `make test-browser` writes screenshots to
+`web/test-results`; set `SCREENSHOT_DIR` to change that.
 The browser harness verifies both modes, real CSV and Snappy Parquet uploads,
 drag-and-drop, feature selection, standardization, label/linked hover, all five
 clusterers, a 20,000-row PCA run, dense-run cancellation, seeded subsampling,
-invalid-file recovery, 390px layouts, and no page errors or external requests.
+invalid-file recovery, 390px layouts, the settings offered for every method,
+refusal messages, and no page errors or external requests.

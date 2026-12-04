@@ -1,8 +1,14 @@
 import { chromium } from "playwright";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+const web = fileURLToPath(new URL("../..", import.meta.url));
 const base = process.env.PLAYGROUND_URL ?? "http://127.0.0.1:5199/raso/";
+const controls = JSON.parse(
+  await readFile(new URL("../support/controls.json", import.meta.url), "utf8"),
+);
 const output = process.env.SCREENSHOT_DIR ?? "/tmp/raso-playground-browser";
 await mkdir(output, { recursive: true });
 const csv =
@@ -20,6 +26,25 @@ const parquet = parquetWriteBuffer({
   ],
 });
 await writeFile(`${output}/fixture.parquet`, Buffer.from(parquet));
+// Without PLAYGROUND_URL, serve the built app (`bun run build`) for this run.
+// --strictPort makes a stale server on the port an error, not a silent target.
+let server;
+if (!process.env.PLAYGROUND_URL) {
+  server = spawn(
+    `${web}/node_modules/.bin/vite`,
+    ["preview", "--host", "127.0.0.1", "--port", "5199", "--strictPort"],
+    { cwd: web, stdio: ["ignore", "ignore", "inherit"] },
+  );
+  for (let attempt = 0; ; attempt++) {
+    assert.equal(server.exitCode, null, "the preview server exited");
+    try {
+      if ((await fetch(base)).ok) break;
+    } catch {}
+    assert.ok(attempt < 150, `no preview server at ${base}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  process.on("exit", () => server.kill());
+}
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_PATH
@@ -314,6 +339,60 @@ try {
   assert.match(await page.getByRole("alert").innerText(), /unique/);
   await run();
   await overflow();
+  // The page offers exactly the settings that the unit tests exercise.
+  const dataset = page.locator('select[aria-label="Dataset"]');
+  await dataset.selectOption("blobs-10d");
+  const offered = (picker) =>
+    page
+      .locator(".control-card")
+      .filter({ has: page.getByLabel(picker, { exact: true }) })
+      .locator("label")
+      .evaluateAll((labels) =>
+        labels.map((label) =>
+          [...label.childNodes]
+            .filter((node) => node.nodeType === Node.TEXT_NODE)
+            .map((node) => node.textContent)
+            .join("")
+            .replace(/\s+/g, " ")
+            .trim(),
+        ),
+      );
+  for (const [group, picker, title] of [
+    ["projection", "Projection", "Method"],
+    ["clustering", "Clustering method", "Clustering method"],
+  ])
+    for (const [method, settings] of Object.entries(controls[group])) {
+      await page.getByLabel(picker, { exact: true }).selectOption(method);
+      if (method === "kernel_pca")
+        await page.getByLabel("Projection kernel").selectOption("poly");
+      assert.deepEqual(
+        (await offered(picker)).filter((text) => text !== title).sort(),
+        Object.keys(settings).sort(),
+        `settings offered for ${method}`,
+      );
+    }
+  // Refusals reach the user as messages.
+  await page
+    .getByLabel("Clustering method", { exact: true })
+    .selectOption("none");
+  async function refused(message) {
+    await page
+      .getByRole("button", { name: "Run projection", exact: true })
+      .click();
+    await page.getByRole("alert").waitFor();
+    assert.match(await page.getByRole("alert").innerText(), message);
+  }
+  const projection = page.getByLabel("Projection", { exact: true });
+  await projection.selectOption("spectral");
+  await refused(/Raise Neighbors/);
+  await projection.selectOption("umap");
+  await page.getByLabel("Projection minimum spacing").fill("1.5");
+  await refused(/between 0 and 1/);
+  // t-SNE at its default settings, kept for inspection.
+  await dataset.selectOption("moons");
+  await projection.selectOption("tsne");
+  await run();
+  await page.screenshot({ path: `${output}/desktop-tsne.png`, fullPage: true });
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
@@ -333,4 +412,5 @@ try {
   );
 } finally {
   await browser.close();
+  server?.kill();
 }
