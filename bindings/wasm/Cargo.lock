@@ -221,6 +221,7 @@ dependencies = [
 name = "raso-wasm"
 version = "0.3.0"
 dependencies = [
+ "js-sys",
  "ndarray",
  "raso",
  "serde",

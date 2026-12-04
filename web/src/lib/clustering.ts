@@ -1,4 +1,4 @@
-import type * as Wasm from "../wasm/raso_wasm";
+import type { DemoBackend } from "./backend";
 export const CLUSTER_METHODS = [
   { id: "hdbscan", label: "HDBSCAN" },
   { id: "kmeans", label: "k-Means" },
@@ -28,7 +28,7 @@ export function cluster(
   method: ClusterMethod,
   input: { data: Float64Array; nSamples: number; nFeatures: number },
   o: ClusterOptions,
-  wasm: typeof Wasm,
+  wasm: DemoBackend,
 ): { labels: number[]; elapsedMs: number; converged?: boolean } {
   const positiveInteger = (value: number, name: string) => {
     if (!Number.isSafeInteger(value) || value < 1 || value > 0xffffffff)

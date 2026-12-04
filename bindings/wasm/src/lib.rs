@@ -1,240 +1,173 @@
+//! WebAssembly bindings for raso, consumed only by the hand-written TypeScript
+//! layer in `bindings/wasm/js`. Nothing here is public API: the generated
+//! module is private to the package, and its functions and classes may change
+//! in any release. See `js/src` for the published surface.
+//!
+//! Conventions shared by every estimator:
+//! - Data arrives as a row-major `&[f64]` with its row and column counts. The
+//!   TypeScript layer has already checked them; they are checked again here.
+//! - Options arrive as a plain JS object; absent fields keep the Rust
+//!   defaults. Unknown keys are rejected by the TypeScript layer only (its
+//!   `normalize`, tested in `js/tests`): `serde_wasm_bindgen` reads the
+//!   declared fields of a struct and never sees extra keys, so a check here
+//!   could not work through serde, and the raw binding has no other caller.
+//!   Wrong types and bad enum values for declared fields are rejected here.
+//! - Errors are thrown as plain objects `{ code, estimator, message,
+//!   details? }`, which the TypeScript layer turns into `RasoError`. Codes come
+//!   from the explicit tables in `codes`, not from Rust variant names.
+//! - Results are copied out of WASM memory: `Vec<f64>` becomes a
+//!   `Float64Array`, and 2-D results are `{ data, rows, cols }` objects.
+
 mod cluster;
-pub use cluster::*;
-mod dr_suite;
-pub use dr_suite::*;
-use ndarray::ArrayView2;
-use raso::cluster::hdbscan::{ClusterSelectionMethod, DistanceMetric as HdbscanMetric, Hdbscan};
-use raso::projection::umap::{DistanceMetric as UmapMetric, Umap};
-use serde::Serialize;
+mod codes;
+mod projection;
+
+use js_sys::{Array, Float64Array, Int32Array, Object, Reflect, Uint32Array};
+use ndarray::{Array1, Array2, ArrayView2};
+use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HdbscanOutput {
-    labels: Vec<i32>,
-    probabilities: Vec<f64>,
-    cluster_persistence: Vec<f64>,
+/// A thrown error object for the TypeScript layer.
+pub(crate) fn error(
+    estimator: &str,
+    code: &str,
+    message: &str,
+    details: Option<Object>,
+) -> JsValue {
+    let object = Object::new();
+    set(&object, "code", &JsValue::from_str(code));
+    set(&object, "estimator", &JsValue::from_str(estimator));
+    set(&object, "message", &JsValue::from_str(message));
+    if let Some(details) = details {
+        set(&object, "details", &details);
+    }
+    object.into()
 }
 
-fn parse_umap_metric(metric: &str) -> Result<UmapMetric, JsValue> {
-    match metric {
-        "euclidean" => Ok(UmapMetric::Euclidean),
-        "cosine" => Ok(UmapMetric::Cosine),
-        "manhattan" => Ok(UmapMetric::Manhattan),
-        other => Err(JsValue::from_str(&format!(
-            "unknown metric '{other}' (expected euclidean, cosine, or manhattan)"
-        ))),
+fn set(object: &Object, key: &str, value: &JsValue) {
+    // Setting a property on a fresh plain object cannot fail.
+    let _ = Reflect::set(object, &JsValue::from_str(key), value);
+}
+
+/// `{ expected, got }`, for feature-count mismatches.
+pub(crate) fn mismatch(expected: usize, got: usize) -> Object {
+    let details = Object::new();
+    set(&details, "expected", &JsValue::from(expected));
+    set(&details, "got", &JsValue::from(got));
+    details
+}
+
+/// A row-major view of `data`, or an `InvalidShape` error.
+pub(crate) fn view<'a>(
+    estimator: &str,
+    data: &'a [f64],
+    rows: usize,
+    cols: usize,
+) -> Result<ArrayView2<'a, f64>, JsValue> {
+    if rows.checked_mul(cols) != Some(data.len()) {
+        return Err(error(
+            estimator,
+            "InvalidShape",
+            &format!(
+                "data has {} values, expected rows * cols = {rows} * {cols}",
+                data.len()
+            ),
+            None,
+        ));
+    }
+    ArrayView2::from_shape((rows, cols), data)
+        .map_err(|e| error(estimator, "InvalidShape", &e.to_string(), None))
+}
+
+/// Options deserialised from a plain object; `undefined` and `null` give the
+/// defaults.
+pub(crate) fn options<T: DeserializeOwned + Default>(
+    estimator: &str,
+    value: JsValue,
+) -> Result<T, JsValue> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(T::default());
+    }
+    serde_wasm_bindgen::from_value(value)
+        .map_err(|e| error(estimator, "InvalidOption", &e.to_string(), None))
+}
+
+/// An `InvalidOption` error naming the option and the accepted values.
+pub(crate) fn invalid_option(estimator: &str, name: &str, value: &str, accepted: &str) -> JsValue {
+    error(
+        estimator,
+        "InvalidOption",
+        &format!("{name} must be one of {accepted}, got {value:?}"),
+        None,
+    )
+}
+
+/// `{ data: Float64Array, rows, cols }`, copied.
+pub(crate) fn matrix(array: &Array2<f64>) -> JsValue {
+    let (rows, cols) = array.dim();
+    let data: Vec<f64> = array.iter().copied().collect();
+    let object = Object::new();
+    set(&object, "data", &Float64Array::from(data.as_slice()));
+    set(&object, "rows", &JsValue::from(rows));
+    set(&object, "cols", &JsValue::from(cols));
+    object.into()
+}
+
+/// `{ data: Uint32Array, rows, cols }` for index arrays, copied.
+pub(crate) fn index_matrix(rows: usize, cols: usize, data: Vec<u32>) -> JsValue {
+    let object = Object::new();
+    set(&object, "data", &Uint32Array::from(data.as_slice()));
+    set(&object, "rows", &JsValue::from(rows));
+    set(&object, "cols", &JsValue::from(cols));
+    object.into()
+}
+
+/// An index as `u32`; wasm32 indices always fit.
+pub(crate) fn index(value: usize) -> u32 {
+    u32::try_from(value).expect("wasm32 indices fit u32")
+}
+
+/// A copy of a vector result.
+pub(crate) fn vector(array: &Array1<f64>) -> Vec<f64> {
+    array.to_vec()
+}
+
+/// A copy of a label vector.
+pub(crate) fn labels(values: &[i32]) -> Int32Array {
+    Int32Array::from(values)
+}
+
+/// `{ type, data, shape }` for GMM covariances.
+pub(crate) fn tagged(kind: &str, data: Vec<f64>, shape: &[usize]) -> JsValue {
+    let object = Object::new();
+    set(&object, "type", &JsValue::from_str(kind));
+    set(&object, "data", &Float64Array::from(data.as_slice()));
+    let dims = Array::new();
+    for &d in shape {
+        dims.push(&JsValue::from(d));
+    }
+    set(&object, "shape", &dims);
+    object.into()
+}
+
+/// A 2-D matrix option, sent by the TypeScript layer as
+/// `{ data: number[], rows, cols }`.
+#[derive(serde::Deserialize)]
+pub(crate) struct MatrixOption {
+    data: Vec<f64>,
+    rows: usize,
+    cols: usize,
+}
+
+impl MatrixOption {
+    pub(crate) fn into_array(self, estimator: &str, name: &str) -> Result<Array2<f64>, JsValue> {
+        Array2::from_shape_vec((self.rows, self.cols), self.data)
+            .map_err(|e| error(estimator, "InvalidOption", &format!("{name}: {e}"), None))
     }
 }
 
-fn parse_hdbscan_metric(metric: &str) -> Result<HdbscanMetric, JsValue> {
-    match metric {
-        "euclidean" => Ok(HdbscanMetric::Euclidean),
-        "cosine" => Ok(HdbscanMetric::Cosine),
-        "manhattan" => Ok(HdbscanMetric::Manhattan),
-        other => Err(JsValue::from_str(&format!(
-            "unknown metric '{other}' (expected euclidean, cosine, or manhattan)"
-        ))),
-    }
-}
-
-fn parse_selection_method(method: &str) -> Result<ClusterSelectionMethod, JsValue> {
-    match method {
-        "eom" => Ok(ClusterSelectionMethod::Eom),
-        "leaf" => Ok(ClusterSelectionMethod::Leaf),
-        other => Err(JsValue::from_str(&format!(
-            "unknown selection method '{other}' (expected eom or leaf)"
-        ))),
-    }
-}
-
-/// Run UMAP on a flat row-major `(n_samples, n_features)` slice and return
-/// a flat row-major `(n_samples, n_components)` embedding.
+/// The crate version, for the TypeScript `version` export.
 #[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-pub fn umap_fit_transform(
-    data: &[f64],
-    n_samples: usize,
-    n_features: usize,
-    n_neighbors: usize,
-    n_components: usize,
-    min_dist: f64,
-    metric: &str,
-    n_epochs: usize,
-    seed: u64,
-) -> Result<Vec<f64>, JsValue> {
-    let view = ArrayView2::from_shape((n_samples, n_features), data)
-        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    let metric = parse_umap_metric(metric)?;
-
-    let mut model = Umap::new()
-        .n_neighbors(n_neighbors)
-        .n_components(n_components)
-        .min_dist(min_dist)
-        .metric(metric)
-        .random_state(seed);
-    if n_epochs > 0 {
-        model = model.n_epochs(n_epochs);
-    }
-
-    let embedding = model
-        .fit_transform(view)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    Ok(embedding.into_raw_vec_and_offset().0)
-}
-
-/// Run HDBSCAN on a flat row-major `(n_samples, n_features)` slice and return
-/// `{ labels, probabilities, clusterPersistence }`.
-#[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-pub fn hdbscan_fit(
-    data: &[f64],
-    n_samples: usize,
-    n_features: usize,
-    min_cluster_size: usize,
-    min_samples: usize,
-    metric: &str,
-    method: &str,
-    epsilon: f64,
-    allow_single_cluster: bool,
-) -> Result<JsValue, JsValue> {
-    let view = ArrayView2::from_shape((n_samples, n_features), data)
-        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    let metric = parse_hdbscan_metric(metric)?;
-    let method = parse_selection_method(method)?;
-
-    let mut model = Hdbscan::new()
-        .min_cluster_size(min_cluster_size)
-        .metric(metric)
-        .cluster_selection_method(method)
-        .cluster_selection_epsilon(epsilon)
-        .allow_single_cluster(allow_single_cluster);
-    if min_samples > 0 {
-        model = model.min_samples(min_samples);
-    }
-
-    let result = model
-        .fit(view)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-    let output = HdbscanOutput {
-        probabilities: result.probabilities().to_vec(),
-        cluster_persistence: result.cluster_persistence().to_vec(),
-        labels: result.into_labels().to_vec(),
-    };
-    serde_wasm_bindgen::to_value(&output).map_err(|e| JsValue::from_str(&e.to_string()))
-}
-
-/// Exact centered PCA. Returns row-major scores with sample-variance axes.
-#[wasm_bindgen]
-pub fn pca_fit_transform(
-    data: &[f64],
-    n_samples: usize,
-    n_features: usize,
-    n_components: usize,
-) -> Result<Vec<f64>, JsValue> {
-    let view = ArrayView2::from_shape((n_samples, n_features), data)
-        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    raso::projection::pca::Pca::new()
-        .n_components(n_components)
-        .fit_transform(view)
-        .map(|x| x.into_raw_vec_and_offset().0)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
-}
-
-/// Probabilistic PCA (closed-form maximum likelihood); returns posterior latent
-/// means, not PCA scores. `max_iter` and `tol` are validated but only used by
-/// the EM solver, which this binding does not select; `seed` is unused.
-/// Requires 0 < n_components < n_features and n_components < n_samples.
-#[wasm_bindgen]
-pub fn ppca_fit_transform(
-    data: &[f64],
-    n_samples: usize,
-    n_features: usize,
-    n_components: usize,
-    max_iter: usize,
-    tol: f64,
-    seed: u64,
-) -> Result<Vec<f64>, JsValue> {
-    let view = ArrayView2::from_shape((n_samples, n_features), data)
-        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    raso::projection::pca::Ppca::new()
-        .n_components(n_components)
-        .max_iter(max_iter)
-        .tol(tol)
-        .random_state(seed)
-        .fit_transform(view)
-        .map(|x| x.into_raw_vec_and_offset().0)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
-}
-
-/// Classical MDS of Euclidean distances between input rows.
-#[wasm_bindgen]
-pub fn mds_fit_transform(
-    data: &[f64],
-    n_samples: usize,
-    n_features: usize,
-    n_components: usize,
-) -> Result<Vec<f64>, JsValue> {
-    let view = ArrayView2::from_shape((n_samples, n_features), data)
-        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    raso::projection::mds::Mds::new()
-        .n_components(n_components)
-        .fit_transform(view)
-        .map(|x| x.into_raw_vec_and_offset().0)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
-}
-
-/// Exact t-SNE on a flat row-major `(n_samples, n_features)` slice.
-///
-/// `early_exaggeration` and `early_exaggeration_iter` may be omitted
-/// (`undefined` in JavaScript) for the library defaults, 12 and 250. When
-/// `n_iter` is no larger than the exaggeration phase, every iteration is
-/// exaggerated and the layout is never refined, so a caller that runs few
-/// iterations should shorten the phase.
-#[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-pub fn tsne_fit_transform(
-    data: &[f64],
-    n_samples: usize,
-    n_features: usize,
-    n_components: usize,
-    perplexity: f64,
-    learning_rate: f64,
-    n_iter: usize,
-    metric: &str,
-    seed: u64,
-    early_exaggeration: Option<f64>,
-    early_exaggeration_iter: Option<usize>,
-) -> Result<Vec<f64>, JsValue> {
-    let view = ArrayView2::from_shape((n_samples, n_features), data)
-        .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
-    let metric = match metric {
-        "euclidean" => raso::projection::tsne::DistanceMetric::Euclidean,
-        "cosine" => raso::projection::tsne::DistanceMetric::Cosine,
-        "manhattan" => raso::projection::tsne::DistanceMetric::Manhattan,
-        other => {
-            return Err(JsValue::from_str(&format!(
-                "unknown metric '{other}' (expected euclidean, cosine, or manhattan)"
-            )));
-        }
-    };
-    let mut model = raso::projection::tsne::Tsne::new()
-        .n_components(n_components)
-        .perplexity(perplexity)
-        .learning_rate(learning_rate)
-        .n_iter(n_iter)
-        .metric(metric)
-        .random_state(seed);
-    if let Some(factor) = early_exaggeration {
-        model = model.early_exaggeration(factor);
-    }
-    if let Some(iterations) = early_exaggeration_iter {
-        model = model.early_exaggeration_iter(iterations);
-    }
-    model
-        .fit_transform(view)
-        .map(|x| x.into_raw_vec_and_offset().0)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
 }

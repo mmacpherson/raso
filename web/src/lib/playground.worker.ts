@@ -1,8 +1,9 @@
 import { estimateRun, needsEstimate } from "./estimate";
 import { parseFile, prepare, type Table, type Selection } from "./table";
 import { runPlayground, type RunConfig, type RunResult } from "./playground";
-import init, * as wasm from "../wasm/raso_wasm";
-import wasmUrl from "../wasm/raso_wasm_bg.wasm?url";
+import { init } from "@mmacpherson/raso";
+import wasmUrl from "@mmacpherson/raso/raso_bg.wasm?url";
+import { createBackend } from "./backend";
 export type Request =
   | { kind: "parse"; file: File }
   | {
@@ -28,7 +29,8 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     }
     self.postMessage({ kind: "progress", message: "Preparing rows…" });
     const input = prepare(event.data.table, event.data.selection);
-    await init({ module_or_path: wasmUrl });
+    await init(wasmUrl);
+    const wasm = createBackend();
     // Before a slow run too: the probes are also the warm-up that lets the fit
     // use optimized code, which the estimate assumes.
     if (needsEstimate(input.nSamples, event.data.config)) {

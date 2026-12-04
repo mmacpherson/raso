@@ -7,7 +7,7 @@ import {
 } from "./projection";
 import { cluster, type ClusterMethod, type ClusterOptions } from "./clustering";
 import type { Prepared } from "./table";
-import type * as Wasm from "../wasm/raso_wasm";
+import type { DemoBackend } from "./backend";
 export type Mode = "single" | "compare";
 export type Coloring = ClusterMethod | "none";
 export interface ProjectionConfig {
@@ -68,7 +68,7 @@ export function defaultClustering(): ClusterOptions {
 export function runPlayground(
   input: Prepared,
   config: RunConfig,
-  backend: typeof Wasm,
+  backend: DemoBackend,
   progress: (stage: string) => void = () => {},
 ): RunResult {
   progress("Grouping points…");

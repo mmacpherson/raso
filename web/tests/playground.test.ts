@@ -1,5 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
-import init, * as wasm from "../src/wasm/raso_wasm";
+import { loadWasm } from "./support/wasm";
 import {
   runPlayground,
   defaultClustering,
@@ -8,13 +8,8 @@ import {
   type RunConfig,
 } from "../src/lib/playground";
 import { parseCsv, prepare } from "../src/lib/table";
-beforeAll(async () => {
-  await init({
-    module_or_path: await Bun.file(
-      new URL("../src/wasm/raso_wasm_bg.wasm", import.meta.url),
-    ).arrayBuffer(),
-  });
-});
+let wasm: Awaited<ReturnType<typeof loadWasm>>;
+beforeAll(async () => { wasm = await loadWasm(); });
 const input = prepare(
   parseCsv("x,y,z\n0,0,1\n.1,.2,1\n.3,-.1,1\n10,9,2\n10.1,9.2,2\n9.9,8.8,2"),
   {
