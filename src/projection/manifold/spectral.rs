@@ -55,19 +55,20 @@ impl SpectralEmbedding {
         self
     }
     /// Embedding from the last successful fit, shape
-    /// `(n_samples, n_components)`.
+    /// `(n_samples, n_components)`. `None` before fitting.
     pub fn embedding(&self) -> Option<&Array2<f64>> {
         self.embedding.as_ref()
     }
-    /// Selected nontrivial Laplacian eigenvalues in ascending order.
+    /// Selected nontrivial Laplacian eigenvalues in ascending order. `None` before fitting.
     pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
         self.eigenvalues.as_ref()
     }
-    /// Symmetrised affinity matrix used by the last successful fit.
+    /// Symmetrised affinity matrix used by the last successful fit. `None` before fitting.
     pub fn affinity(&self) -> Option<&Array2<f64>> {
         self.affinity.as_ref()
     }
     /// Normalized Laplacian `I - D^-1/2 W D^-1/2` from the last successful fit.
+    /// `None` before fitting.
     pub fn normalized_laplacian(&self) -> Option<&Array2<f64>> {
         self.laplacian.as_ref()
     }

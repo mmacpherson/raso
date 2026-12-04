@@ -128,9 +128,12 @@ impl Hdbscan {
     }
 
     /// Distance threshold for merging selected clusters (default 0.0, no
-    /// merging): a selected cluster born at a distance below `eps` is replaced
-    /// by its parent, as with `hdbscan`'s `cluster_selection_epsilon`. Must be
-    /// finite and non-negative.
+    /// merging): selected sibling clusters born at a distance strictly below
+    /// `eps` are replaced by their parent, repeatedly, never merging into the
+    /// root unless `allow_single_cluster` is set; a cluster born exactly at
+    /// `eps` is kept. Must be finite and non-negative. See "Differences from
+    /// hdbscan" on [`Hdbscan`] for how this and the persistence of a promoted
+    /// cluster differ from `hdbscan`'s `cluster_selection_epsilon`.
     #[must_use]
     pub fn cluster_selection_epsilon(mut self, eps: f64) -> Self {
         self.cluster_selection_epsilon = eps;

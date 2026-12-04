@@ -2,22 +2,21 @@
 # Report API compatibility with the latest crates.io release of raso, for CI.
 #
 # Runs cargo-semver-checks and writes a one-line headline plus the full output
-# to $GITHUB_STEP_SUMMARY (or stdout when unset). Breaking changes are a
-# report, not a failure: the script exits 0 whether or not the tool finds
-# any. It fails only when the tool itself could not run. `make semver` runs
-# the tool directly, with its real exit code.
+# to $GITHUB_STEP_SUMMARY; without it (locally) both go to stdout once.
+# Breaking changes are a report, not a failure: the script exits 0 whether or
+# not the tool finds any. It fails only when the tool itself could not run.
+# `make semver` runs the tool directly, with its real exit code.
 set -uo pipefail
 
 out=$(cargo semver-checks --package raso 2>&1)
 code=$?
-printf '%s\n' "$out"
 
-baseline=$(sed -n 's/.*Checking raso v\([0-9.]*\) -> .*/\1/p' <<<"$out" | head -n 1)
+baseline=$(sed -n 's/.*Checking raso v\([0-9]*\.[0-9]*\.[0-9]*\) -> .*/\1/p' <<<"$out" | head -n 1)
 summary=$(sed -n 's/^ *Summary //p' <<<"$out" | head -n 1)
 
-# The smallest version that would be compatible with the reported changes.
-# Cargo treats 0.y as the major version, so a breaking change in 0.3.0 needs
-# 0.4.0 and an additive one 0.3.1.
+# The smallest version compatible with the reported changes. Cargo treats 0.y
+# as the major version, so a breaking change in 0.3.0 needs 0.4.0 and an
+# additive one 0.3.1.
 next_version() {
 	local level=$1 major minor patch
 	IFS=. read -r major minor patch <<<"$baseline"
@@ -30,15 +29,25 @@ next_version() {
 
 case $code in
 0)
-	headline="semver: no breaking changes since $baseline"
+	headline="semver: no breaking changes since ${baseline:-the latest release}"
 	;;
 100)
 	if [[ $summary == *"new major version"* ]]; then
-		count=$(sed -n 's/.*: \([0-9]*\) major.*/\1/p' <<<"$summary")
-		headline="semver: next release must be $(next_version major); $count major changes since $baseline"
+		level=major
+		count=$(sed -n 's/.*: \([0-9][0-9]*\) major.*/\1/p' <<<"$summary")
 	else
-		count=$(sed -n 's/.* \([0-9]*\) minor.*/\1/p' <<<"$summary")
-		headline="semver: next release must be at least $(next_version minor); $count minor changes since $baseline"
+		level=minor
+		count=$(sed -n 's/.* \([0-9][0-9]*\) minor.*/\1/p' <<<"$summary")
+	fi
+	if [ -n "$baseline" ] && [ -n "$count" ]; then
+		if [ "$level" = major ]; then
+			headline="semver: next release must be $(next_version major); $count major changes since $baseline"
+		else
+			headline="semver: next release must be at least $(next_version minor); $count minor changes since $baseline"
+		fi
+	else
+		# The tool's output format changed; quote it rather than guess a version.
+		headline="semver: changes found, but the report could not be parsed: ${summary:-no Summary line}"
 	fi
 	;;
 *)
@@ -46,14 +55,21 @@ case $code in
 	;;
 esac
 
-{
+report() {
 	echo "### $headline"
 	echo
 	echo '```'
 	printf '%s\n' "$out"
 	echo '```'
-} >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
-echo "$headline"
+}
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+	# The job log gets the full output and the headline once each.
+	printf '%s\n' "$out"
+	echo "$headline"
+	report >>"$GITHUB_STEP_SUMMARY"
+else
+	report
+fi
 
 if [ "$code" = 0 ] || [ "$code" = 100 ]; then
 	exit 0

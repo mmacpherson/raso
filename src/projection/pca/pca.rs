@@ -195,22 +195,22 @@ impl Pca {
         check_result(scores.dot(&fitted.components) + &fitted.mean)
     }
 
-    /// Fitted component axes, as `(n_components, n_features)` rows.
+    /// Fitted component axes, as `(n_components, n_features)` rows. `None` before fitting.
     pub fn components(&self) -> Option<&Array2<f64>> {
         self.fitted.as_ref().map(|s| &s.components)
     }
 
-    /// Training feature means.
+    /// Training feature means. `None` before fitting.
     pub fn mean(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|s| &s.mean)
     }
 
-    /// Sample variance along each retained axis, in descending order.
+    /// Sample variance along each retained axis, in descending order. `None` before fitting.
     pub fn explained_variance(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|s| &s.variance)
     }
 
-    /// Retained variances divided by the full input variance.
+    /// Retained variances divided by the full input variance. `None` before fitting.
     pub fn explained_variance_ratio(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|s| &s.variance_ratio)
     }

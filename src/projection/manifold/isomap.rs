@@ -70,11 +70,12 @@ impl Isomap {
         self.embedding.as_ref()
     }
     /// Full classical-MDS spectrum, including negative modes, in descending order.
+    /// `None` before fitting.
     pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
         self.eigenvalues.as_ref()
     }
     /// Shortest-path distances between training samples, shape
-    /// `(n_samples, n_samples)`.
+    /// `(n_samples, n_samples)`. `None` before fitting.
     pub fn geodesic_distances(&self) -> Option<&Array2<f64>> {
         self.geodesics.as_ref()
     }

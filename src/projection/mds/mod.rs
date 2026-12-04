@@ -82,6 +82,7 @@ impl Mds {
     }
 
     /// All centered-Gram eigenvalues in descending order after a successful fit.
+    /// `None` before fitting.
     pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
         self.eigenvalues.as_ref()
     }

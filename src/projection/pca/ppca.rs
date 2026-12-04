@@ -213,12 +213,12 @@ impl Ppca {
         self
     }
 
-    /// Training feature means.
+    /// Training feature means. `None` before fitting.
     pub fn mean(&self) -> Option<&Array1<f64>> {
         self.state.as_ref().map(|s| &s.mean)
     }
 
-    /// Loading vectors as `(n_components, n_features)` rows.
+    /// Loading vectors as `(n_components, n_features)` rows. `None` before fitting.
     ///
     /// The closed form returns `U (L - noise I)^(1/2)` with `U` the leading
     /// covariance eigenvectors, each signed so its largest-magnitude entry is
@@ -227,34 +227,34 @@ impl Ppca {
         self.state.as_ref().map(|s| &s.components)
     }
 
-    /// Fitted isotropic noise variance, in squared input units.
+    /// Fitted isotropic noise variance, in squared input units. `None` before fitting.
     pub fn noise_variance(&self) -> Option<f64> {
         self.state.as_ref().map(|s| s.noise_variance)
     }
 
     /// Total log likelihood. For EM: at initialization, then after each
     /// accepted update (non-decreasing up to rounding). For the closed form:
-    /// one entry, the maximized likelihood.
+    /// one entry, the maximized likelihood. `None` before fitting.
     pub fn log_likelihood_history(&self) -> Option<&[f64]> {
         self.state.as_ref().map(|s| s.history.as_slice())
     }
 
-    /// The solver that produced the fitted model.
+    /// The solver that produced the fitted model. `None` before fitting.
     pub fn solver_used(&self) -> Option<PpcaSolver> {
         self.state.as_ref().map(|s| s.solver)
     }
 
-    /// Why the fit stopped.
+    /// Why the fit stopped. `None` before fitting.
     pub fn stop_reason(&self) -> Option<PpcaStop> {
         self.state.as_ref().map(|s| s.stop)
     }
 
-    /// Whether the fit reached its tolerance (always for the closed form).
+    /// Whether the fit reached its tolerance (always for the closed form). `None` before fitting.
     pub fn converged(&self) -> Option<bool> {
         self.stop_reason().map(|s| s == PpcaStop::Converged)
     }
 
-    /// Accepted EM updates; zero for the closed form.
+    /// Accepted EM updates; zero for the closed form. `None` before fitting.
     pub fn n_iter(&self) -> Option<usize> {
         self.state.as_ref().map(|s| s.n_iter)
     }

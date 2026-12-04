@@ -238,12 +238,12 @@ impl KernelPca {
         Ok(result)
     }
     /// Retained eigenvalues of the centered Gram matrix, in descending order;
-    /// numerically zero modes are reported as 0.
+    /// numerically zero modes are reported as 0. `None` before fitting.
     pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|f| &f.eigenvalues)
     }
     /// Training embedding, shape `(n_samples, n_components)`: eigenvectors
-    /// scaled by the square roots of their eigenvalues.
+    /// scaled by the square roots of their eigenvalues. `None` before fitting.
     pub fn embedding(&self) -> Option<&Array2<f64>> {
         self.fitted.as_ref().map(|f| &f.embedding)
     }

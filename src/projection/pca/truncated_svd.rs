@@ -28,8 +28,9 @@ pub enum SvdError {
         /// Number of columns in the input.
         got: usize,
     },
-    /// Centered data, singular values, explained variances or output are not
-    /// finite in `f64`.
+    /// The input shifted by its first row (used only to compute explained
+    /// variance; the axes are uncentered), singular values, explained variances
+    /// or transformed output are not finite in `f64`.
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
     /// The symmetric eigensolver did not converge.
@@ -180,19 +181,19 @@ impl TruncatedSvd {
         result(data.dot(&fit.components))
     }
     /// Right singular vectors as `(n_components, n_features)` rows, each
-    /// signed so its largest-magnitude entry is positive.
+    /// signed so its largest-magnitude entry is positive. `None` before fitting.
     pub fn components(&self) -> Option<&Array2<f64>> {
         self.fitted.as_ref().map(|x| &x.components)
     }
-    /// Singular values of the uncentered input, in descending order.
+    /// Singular values of the uncentered input, in descending order. `None` before fitting.
     pub fn singular_values(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|x| &x.singular_values)
     }
-    /// Variance of the training scores along each axis, with divisor `n`.
+    /// Variance of the training scores along each axis, with divisor `n`. `None` before fitting.
     pub fn explained_variance(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|x| &x.variance)
     }
-    /// Explained variances divided by the total variance of all features.
+    /// Explained variances divided by the total variance of all features. `None` before fitting.
     pub fn explained_variance_ratio(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|x| &x.variance_ratio)
     }
