@@ -32,12 +32,9 @@
 )]
 
 mod linalg;
-
 mod metric;
 pub use metric::{DistanceError, DistanceMetric};
 
-mod pairwise;
-
-pub mod projection;
-
 pub mod cluster;
+mod pairwise;
+pub mod projection;

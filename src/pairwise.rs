@@ -66,7 +66,6 @@ pub(crate) fn nearest_first(a: (f64, usize), b: (f64, usize)) -> Ordering {
 
 #[cfg(test)]
 mod tests {
-    #[allow(unused_imports, reason = "each test is gated on a different feature")]
     use super::*;
 
     #[test]

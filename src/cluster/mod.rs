@@ -1,28 +1,18 @@
 //! Unsupervised clustering algorithms.
 
+pub mod agglomerative;
 mod common;
-
+pub mod dbscan;
+pub mod gmm;
 pub mod hdbscan;
-
 pub mod kmeans;
 
-pub mod dbscan;
-
-pub mod agglomerative;
-
-pub mod gmm;
-
 pub use crate::metric::DistanceMetric;
-
-pub use hdbscan::Hdbscan;
-
-pub use kmeans::KMeans;
-
-pub use dbscan::Dbscan;
-
 pub use agglomerative::{Agglomerative, Linkage};
-
+pub use dbscan::Dbscan;
 pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
+pub use hdbscan::Hdbscan;
+pub use kmeans::KMeans;
 
 /// Invalid parameters or input, or a numerical failure, for k-means, DBSCAN,
 /// agglomerative clustering and Gaussian mixtures.
