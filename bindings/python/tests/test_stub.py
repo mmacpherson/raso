@@ -1,7 +1,7 @@
 """The type stub of the compiled module names what the module really has.
 
-Parameter names and which of them have defaults are compared; types cannot be
-read from a PyO3 module and are checked by hand against ``src``.
+Parameter names and default values are compared; types cannot be read from a
+PyO3 module and are checked by hand against ``src``.
 """
 
 import ast
@@ -14,19 +14,29 @@ import raso._raso as compiled
 STUB = Path(compiled.__file__).parent / "_raso.pyi"
 
 
-def _stub_parameters(node: ast.FunctionDef) -> list[tuple[str, bool]]:
+def _stub_parameters(node: ast.FunctionDef) -> list[tuple[str, str]]:
     arguments = node.args.args
     first_default = len(arguments) - len(node.args.defaults)
     return [
-        (argument.arg, index >= first_default)
+        (
+            argument.arg,
+            repr(ast.literal_eval(node.args.defaults[index - first_default]))
+            if index >= first_default
+            else "required",
+        )
         for index, argument in enumerate(arguments)
         if argument.arg not in ("self", "cls")
     ]
 
 
-def _runtime_parameters(target: Callable[..., object]) -> list[tuple[str, bool]]:
+def _runtime_parameters(target: Callable[..., object]) -> list[tuple[str, str]]:
     return [
-        (parameter.name, parameter.default is not inspect.Parameter.empty)
+        (
+            parameter.name,
+            "required"
+            if parameter.default is inspect.Parameter.empty
+            else repr(parameter.default),
+        )
         for parameter in inspect.signature(target).parameters.values()
         if parameter.name not in ("self", "cls")
     ]

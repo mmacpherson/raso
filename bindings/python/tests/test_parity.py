@@ -178,6 +178,29 @@ def test_hdbscan_is_a_clusterer() -> None:
     labels = model.fit_predict(X)
     np.testing.assert_array_equal(labels, model.labels_)
     assert model.n_features_in_ == 4
+    # Cluster fringes are weaker members than cores, and real clusters persist.
+    assert np.ptp(model.probabilities_[labels >= 0]) > 0.0
+    assert np.all(model.cluster_persistence_ > 0.0)
+
+
+def test_array_valued_parameters_survive_clone() -> None:
+    estimators = [
+        KMeans(n_clusters=3, init=X[:3], n_init=1),
+        GaussianMixture(
+            n_components=3,
+            weights_init=[0.3, 0.3, 0.4],
+            means_init=X[[0, 15, 30]],
+            precisions_init=np.array([np.eye(4)] * 3),
+        ),
+        TSNE(init=X[:, :2].copy(), n_iter=260, perplexity=10.0),
+    ]
+    for estimator, result in zip(
+        estimators, ("cluster_centers_", "means_", "embedding_"), strict=True
+    ):
+        copy = clone(estimator)
+        np.testing.assert_array_equal(
+            getattr(copy.fit(X), result), getattr(estimator.fit(X), result)
+        )
 
 
 # UMAP init
@@ -249,7 +272,14 @@ def test_spectral_embedding_exposes_its_spectrum_and_graph() -> None:
     assert np.all(np.diff(model.eigenvalues_) >= 0.0)
     assert model.affinity_matrix_.shape == (n, n)
     np.testing.assert_array_equal(model.affinity_matrix_, model.affinity_matrix_.T)
-    np.testing.assert_allclose(np.diag(model.normalized_laplacian_), 1.0)
+    w = model.affinity_matrix_
+    degree = w.sum(axis=1)
+    laplacian = np.eye(n) - w / np.sqrt(np.outer(degree, degree))
+    np.testing.assert_allclose(model.normalized_laplacian_, laplacian, atol=1e-12)
+    # The smallest eigenvalue, zero for a connected graph, is the omitted one.
+    np.testing.assert_allclose(
+        model.eigenvalues_, np.linalg.eigvalsh(laplacian)[1:3], atol=1e-10
+    )
 
 
 def test_spectral_embedding_precomputed_affinity_reproduces_the_fit() -> None:
@@ -302,10 +332,28 @@ def test_pacmap_exposes_the_sampled_pairs() -> None:
         assert pairs.dtype == np.uintp
         assert np.all(pairs < n)
         assert np.all(pairs[:, 0] != pairs[:, 1])
-    k = model.pair_neighbors_.shape[0] // n
-    np.testing.assert_array_equal(
-        model.pair_neighbors_[:, 0], np.repeat(np.arange(n), k)
-    )
+    # Per sample: 5 neighbours, round_half_even(5 * 0.5) = 2 mid-near pairs and
+    # 5 * 2.0 = 10 further pairs.
+    for pairs, k in (
+        (model.pair_neighbors_, 5),
+        (model.pair_mid_near_, 2),
+        (model.pair_further_, 10),
+    ):
+        np.testing.assert_array_equal(pairs[:, 0], np.repeat(np.arange(n), k))
+    neighbors = {(i, j) for i, j in model.pair_neighbors_.tolist()}
+    assert not neighbors & {(i, j) for i, j in model.pair_further_.tolist()}
+
+
+# n_features_in_
+
+
+@pytest.mark.parametrize(
+    "estimator",
+    [PCA(), PPCA(), MDS(), TSNE(n_iter=260, perplexity=10.0), UMAP(n_epochs=5)],
+    ids=lambda e: type(e).__name__,
+)
+def test_converted_classes_record_the_number_of_features(estimator) -> None:
+    assert estimator.fit(X).n_features_in_ == X.shape[1] != X.shape[0]
 
 
 # GaussianMixture default seed
