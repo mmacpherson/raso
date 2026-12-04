@@ -1,4 +1,3 @@
-use ndarray::Array2;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::projection::manifold::{Isomap, IsomapModel};
@@ -314,12 +313,9 @@ fn _pacmap_fit_transform<'py>(
         })
         .map_err(value_error)?;
     let pairs = model.pairs();
-    let to_array = |list: &[[usize; 2]]| {
-        Array2::from_shape_fn((list.len(), 2), |(i, j)| list[i][j]).into_pyarray(py)
-    };
-    let neighbors = to_array(&pairs.neighbors);
-    let mid_near = to_array(&pairs.mid_near);
-    let further = to_array(&pairs.further);
+    let neighbors = pairs.neighbors().to_owned().into_pyarray(py);
+    let mid_near = pairs.mid_near().to_owned().into_pyarray(py);
+    let further = pairs.further().to_owned().into_pyarray(py);
     Ok((
         model.into_embedding().into_pyarray(py),
         neighbors,

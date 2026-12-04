@@ -438,7 +438,7 @@ impl PyPpcaModel {
     fn log_likelihood_history<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
         self.model
             .as_ref()
-            .map(|m| m.log_likelihood_history().to_vec().into_pyarray(py))
+            .map(|m| m.log_likelihood_history().to_owned().into_pyarray(py))
     }
 }
 
