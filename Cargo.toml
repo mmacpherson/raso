@@ -9,6 +9,7 @@ authors = ["Mike Macpherson"]
 description = "Pure-Rust dimensionality reduction and clustering"
 license = "MIT"
 repository = "https://github.com/mmacpherson/raso"
+homepage = "https://mmacpherson.github.io/raso/"
 readme = "README.md"
 exclude = ["assets/", "bindings/", "docs/", "scripts/", "web/", ".github/", "Makefile"]
 categories = ["science", "algorithms"]
