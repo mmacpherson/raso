@@ -1137,7 +1137,7 @@ let _ = model.labels();
 
 Reading an HDBSCAN result as a field, rejected:
 
-```compile_fail,E0615
+```compile_fail,E0616
 # use ndarray::array;
 # use raso::cluster::*;
 # use raso::projection::*;

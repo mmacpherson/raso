@@ -59,3 +59,9 @@ pub mod __internal {
     pub use crate::projection::umap::graph::{FuzzyGraph, fuzzy_simplicial_set};
     pub use crate::projection::umap::nn::{NnIndex, knn_search};
 }
+
+/// Compile-fail cases for the parameters/model API, with a compiling twin for
+/// each; see `tests/compile_fail.md`.
+#[cfg(doctest)]
+#[doc = include_str!("../tests/compile_fail.md")]
+struct CompileFail;
