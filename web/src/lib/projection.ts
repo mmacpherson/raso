@@ -135,12 +135,14 @@ export interface ProjectionResult {
 }
 
 /**
- * Length of t-SNE's early-exaggeration phase for a run of `iterations`: a
- * quarter of the run, at most the library's 250. The library's fixed 250 would
- * cover a whole short run and leave the layout unrefined.
+ * Length of t-SNE's early-exaggeration phase for a run of `iterations`: the
+ * library's 250, shortened so that at least 250 iterations remain to refine the
+ * layout, and skipped in runs of 250 or fewer.
  */
 export const tsneExaggerationIterations = (iterations: number) =>
-  Math.min(250, Math.floor(iterations / 4));
+  Math.max(0, Math.min(250, iterations - 250));
+
+export const TSNE_ITERATIONS = 1000;
 
 // The WASM export still takes the settings of the EM solver. It selects the
 // closed form, which only validates the first two and ignores the seed.
@@ -187,7 +189,7 @@ export function project(
   if (["isomap", "spectral", "pacmap"].includes(method))
     integer(options.graphNeighbors ?? options.nNeighbors, "Neighbors");
   if (method === "pacmap") integer(options.pacmapIter ?? 450, "Iterations");
-  if (method === "tsne") integer(options.tsneIter ?? 250, "Iterations");
+  if (method === "tsne") integer(options.tsneIter ?? TSNE_ITERATIONS, "Iterations");
   if (method === "kernel_pca" && options.kernel === "poly")
     integer(options.kernelDegree ?? 3, "Degree");
   const start = clock();
@@ -281,11 +283,11 @@ export function project(
         k,
         perp,
         200,
-        options.tsneIter ?? 250,
+        options.tsneIter ?? TSNE_ITERATIONS,
         options.metric,
         BigInt(options.seed),
         undefined,
-        tsneExaggerationIterations(options.tsneIter ?? 250),
+        tsneExaggerationIterations(options.tsneIter ?? TSNE_ITERATIONS),
       );
       break;
     }

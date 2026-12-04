@@ -1,5 +1,6 @@
 import {
   project,
+  TSNE_ITERATIONS,
   type ProjectionMethod,
   type ProjectionOptions,
   type ProjectionResult,
@@ -37,7 +38,7 @@ export function defaultProjection(): ProjectionOptions {
     metric: "euclidean",
     seed: 42,
     tsnePerplexity: 30,
-    tsneIter: 250,
+    tsneIter: TSNE_ITERATIONS,
     kernel: "rbf",
     kernelGamma: 0.1,
     kernelDegree: 3,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     METHODS,
+    tsneExaggerationIterations,
     type ProjectionMethod,
     type ProjectionOptions,
   } from "../projection";
@@ -108,7 +109,9 @@
       /></label
     >
     <p class="hint">
-      The first quarter of the iterations, at most 250, uses early exaggeration.
+      Early exaggeration takes the first 250 iterations. It is shortened to leave
+      250 to refine the layout, and skipped at 250 iterations or fewer. This run:
+      {tsneExaggerationIterations(options.tsneIter || 0)} exaggerated.
     </p>
   {/if}
   {#if ["umap", "tsne"].includes(method)}<label

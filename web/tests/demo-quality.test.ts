@@ -27,7 +27,7 @@ const FLOORS: Record<ProjectionMethod, (number | null)[]> = {
   svd: [0.28, 0.63, 0.99, 0.99],
   kernel_pca: [0.17, 0.46, 0.91, 0.22],
   umap: [0.43, 0.7, 0.8, 0.69],
-  tsne: [0.52, 0.59, 0.82, 0.8],
+  tsne: [0.52, 0.73, 0.86, 0.82],
   spectral: [null, 0.56, 0.79, 0.44],
   isomap: [null, 0.56, 0.85, 0.55],
   pacmap: [0.41, 0.66, 0.8, 0.66],
@@ -61,12 +61,24 @@ for (const method of ["spectral", "isomap"] as const)
     );
   });
 
-test("t-SNE's exaggeration phase never covers the whole run", () => {
+// Runs of 250 iterations or fewer were once exaggerated throughout.
+DATASETS.forEach((dataset, i) => {
+  test(`a 250-iteration t-SNE keeps neighborhoods on ${dataset.id}`, () => {
+    const options = { ...defaultProjection(), tsneIter: 250 };
+    const { coords } = project("tsne", dataset, options, wasm);
+    expect(preservation(dataset, coords)).toBeGreaterThan([0.52, 0.76, 0.86, 0.81][i]);
+  });
+});
+
+test("t-SNE's exaggeration phase leaves 250 iterations to refine", () => {
+  expect(defaultProjection().tsneIter).toBe(1000);
   for (let iterations = 1; iterations <= 2000; iterations++) {
     const phase = tsneExaggerationIterations(iterations);
-    expect(phase).toBeLessThan(iterations);
     expect(phase).toBeLessThanOrEqual(250);
+    expect(phase).toBeLessThan(iterations);
+    if (phase > 0) expect(iterations - phase).toBeGreaterThanOrEqual(250);
   }
-  expect(tsneExaggerationIterations(250)).toBe(62);
-  expect(tsneExaggerationIterations(1000)).toBe(250);
+  expect(
+    [250, 251, 400, 500, 1000, 5000].map(tsneExaggerationIterations),
+  ).toEqual([0, 1, 150, 250, 250, 250]);
 });
