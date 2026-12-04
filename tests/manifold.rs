@@ -365,7 +365,7 @@ fn spectral_affinity_symmetrised_within_relative_tolerance() {
         for (x, y) in e.iter().zip(f.iter()) {
             assert!((x.abs() - y.abs()).abs() <= 1e-9 * norm);
         }
-        let mut material = symmetric.clone();
+        let mut material = symmetric;
         material[[0, 1]] *= 1.0 + 1e-6;
         assert!(matches!(
             SpectralEmbedding::new()
