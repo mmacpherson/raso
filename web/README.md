@@ -56,6 +56,31 @@ their own settings and are marked stale after edits. An error never silently
 substitutes another method or truncates rows. Browser memory exhaustion may
 still require using a smaller file/sample.
 
+## Estimated time
+
+The WebAssembly calls report no progress, so nothing here tracks a running fit.
+For slow methods on more than a few hundred rows, the demo times each on a
+sample of the selected rows (`src/lib/estimate.ts`) and scales the timing to
+all of them: before a run in a separate worker, and again in the run's own
+worker before the fit. While fitting it shows elapsed time, and the estimated
+total and remainder; the bar is elapsed time against the estimate.
+
+| Method | Cost model, for n rows and T iterations |
+|---|---|
+| t-SNE | n² · setup + T · n² |
+| UMAP | n · setup + T · n |
+| PaCMAP | n² · setup + T · n |
+| Classical MDS | n^2.4 |
+| Kernel PCA, spectral embedding, Isomap | n^3.4 |
+| HDBSCAN, DBSCAN, agglomerative | n² |
+| PCA, SVD, PPCA | not estimated: quick at this size |
+| k-Means, Gaussian mixture | not estimated: depends on convergence |
+
+The column count enters through the timing itself. Under V8, estimates were
+mostly within about 25% on 700 to 8,000 rows; the cubic methods vary the most.
+Each worker runs every probe once before timing it, so that V8 has optimized the
+code: this also makes the following fit faster.
+
 ## Development and verification
 
 From the repository root:

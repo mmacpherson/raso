@@ -426,6 +426,17 @@ label {
   font-size: 0.8rem;
   margin: 0;
 }
+.estimate,
+.timing {
+  margin: 0.5rem 0;
+  font-size: 0.85rem;
+}
+.timing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
 .advisory {
   border: 1px solid #806d40;
   border-radius: 8px;

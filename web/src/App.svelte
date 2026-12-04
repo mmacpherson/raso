@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     Upload,
     Play,
@@ -14,6 +14,14 @@
   import { makeTable, type Table, type Selection } from "./lib/table";
   import { METHODS } from "./lib/projection";
   import { CLUSTER_METHODS } from "./lib/clustering";
+  import {
+    needsEstimate,
+    describeDuration,
+    describeProgress,
+    WORTH_SHOWING_MS,
+    unestimated,
+  } from "./lib/estimate";
+  import { jobSlot } from "./lib/job";
   import {
     defaultProjection,
     defaultClustering,
@@ -41,7 +49,8 @@
       ]),
     );
   }
-  let table = $state<Table>(builtIn(DATASETS[0]));
+  let table = $state<Table>(builtIn(DATASETS[0])),
+    revision = $state(0);
   let uploaded = $state<Table | null>(null),
     source = $state(DATASETS[0].id);
   let selected = $state<number[]>(
@@ -70,7 +79,16 @@
     highlighted = $state<number | null>(null),
     dragging = $state(false),
     acceptedLarge = $state(false);
-  let worker: Worker | undefined;
+  const newWorker = () =>
+    new Worker(new URL("./lib/playground.worker.ts", import.meta.url), {
+      type: "module",
+    });
+  const job = jobSlot<Request, Reply>(newWorker);
+  const probe = jobSlot<Request, Reply>(newWorker);
+  // The estimate belongs to one combination of data and settings.
+  let estimate = $state<{ key: string; ms: number | null } | null>(null),
+    runningSince = $state<number | null>(null),
+    now = $state(0);
   let resultKey = $state("");
   const config = $derived<RunConfig>({ mode, a, b, coloring, clustering });
   const selection = $derived<Selection>({
@@ -80,7 +98,9 @@
     sample: subsample ? sampleSize : null,
     seed: sampleSeed,
   });
-  const key = $derived(JSON.stringify({ source, selection, config }));
+  const key = $derived(
+    JSON.stringify({ source, revision, selection, config }),
+  );
   const advisory = $derived(
     sizeAdvisory(
       Math.min(table.rows.length, subsample ? sampleSize : table.rows.length),
@@ -89,18 +109,63 @@
     ),
   );
   const stale = $derived(result !== null && resultKey !== key);
+  const rowsToFit = $derived(
+    Math.min(table.rows.length, subsample ? sampleSize : table.rows.length),
+  );
+  const estimateMs = $derived(estimate?.key === key ? estimate.ms : null);
+  const estimateShown = $derived(
+    estimateMs !== null && estimateMs >= WORTH_SHOWING_MS,
+  );
+  const estimating = $derived(
+    needsEstimate(rowsToFit, config) && estimate?.key !== key,
+  );
+  // Time a sample of the selected rows shortly after the settings settle.
+  $effect(() => {
+    const wanted = key;
+    if (!untrack(() => needsEstimate(rowsToFit, config))) return;
+    const timer = setTimeout(() => {
+      const done = (ms: number | null) => (estimate = { key: wanted, ms });
+      probe.start(
+        {
+          kind: "estimate",
+          table: $state.snapshot(table),
+          selection: $state.snapshot(selection),
+          config: $state.snapshot(config),
+        },
+        {
+          reply(message) {
+            if (message.kind === "estimate") done(message.ms);
+            else if (message.kind === "error") done(null);
+            else return false;
+            return true;
+          },
+          failed: () => done(null),
+        },
+      );
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      probe.cancel();
+    };
+  });
+  $effect(() => {
+    if (runningSince === null) return;
+    const tick = setInterval(() => (now = performance.now()), 250);
+    return () => clearInterval(tick);
+  });
   $effect(() => {
     key;
     acceptedLarge = false;
   });
   function stop(message = "Cancelled. Change settings or run again.") {
-    worker?.terminate();
-    worker = undefined;
+    job.cancel();
     busy = false;
+    runningSince = null;
     status = message;
   }
   function setTable(next: Table) {
     table = next;
+    revision++;
     selected = next.numeric.flatMap((yes, i) => (yes ? [i] : []));
     label = next.columns.findIndex((_, i) => !next.numeric[i]);
     if (label === -1) label = null;
@@ -123,41 +188,34 @@
     busy = true;
     error = null;
     status = request.kind === "parse" ? "Reading file…" : "Preparing rows…";
-    const active = new Worker(
-      new URL("./lib/playground.worker.ts", import.meta.url),
-      { type: "module" },
-    );
-    worker = active;
-    active.onmessage = ({ data }: MessageEvent<Reply>) => {
-      if (worker !== active) return;
-      if (data.kind === "progress") {
-        status = data.message;
-        return;
-      }
-      stop(data.kind === "error" ? "Could not finish." : "Ready");
-      if (data.kind === "error") {
-        error = data.message;
-        return;
-      }
-      if (data.kind === "table" || data.kind === "result") onComplete(data);
-    };
-    active.onerror = (e) => {
-      if (worker !== active) return;
+    if (request.kind === "run") runningSince = now = performance.now();
+    // The run times its own sample, so an idle probe would only compete.
+    probe.cancel();
+    const failed = (message: string) => {
       stop("Could not finish.");
-      error =
-        e.message || "The run ran out of resources. Try fewer rows or columns.";
+      error = message;
     };
-    active.onmessageerror = () => {
-      if (worker !== active) return;
-      stop("Could not finish.");
-      error = "Could not read the result. Try a smaller table.";
-    };
-    try {
-      active.postMessage(request);
-    } catch (e) {
-      stop("Could not start.");
-      error = String(e);
-    }
+    job.start(request, {
+      reply(message) {
+        if (message.kind === "estimate") {
+          // The estimate shown beforehand stays if there is one.
+          if (estimate?.key !== key) estimate = { key, ms: message.ms };
+          runningSince = now = performance.now();
+          return false;
+        }
+        if (message.kind === "progress") {
+          status = message.message;
+          return false;
+        }
+        if (message.kind === "error") failed(message.message);
+        else if (message.kind === "table" || message.kind === "result") {
+          stop("Ready");
+          onComplete(message);
+        }
+        return true;
+      },
+      failed,
+    });
   }
   function upload(file?: File) {
     if (!file) return;
@@ -209,7 +267,7 @@
   }
   onMount(() => {
     run();
-    return () => worker?.terminate();
+    return () => job.cancel();
   });
 </script>
 
@@ -445,6 +503,20 @@
           />Run with these rows and methods</label
         >
       </aside>{/if}
+    {#if unestimated(rowsToFit, config)}<p class="estimate">
+        No time estimate for {coloring === "gmm"
+          ? "the Gaussian mixture"
+          : "k-means"}: it depends on how soon the fit converges. Any estimate
+        below covers the other steps.
+      </p>{/if}
+    {#if estimating}<p class="estimate">
+        Timing a sample of rows to estimate the fitting time…
+      </p>{:else if estimateShown}<p
+        class="estimate"
+        data-ms={Math.round(estimateMs!)}
+      >
+        Estimated fitting time on this machine: {describeDuration(estimateMs!)}.
+      </p>{/if}
     <div class="run-bar">
       <button
         class="primary"
@@ -466,6 +538,15 @@
             : status}
       </p>
     </div>
+    {#if runningSince !== null && now - runningSince >= 1000}<div class="timing">
+        <span>{describeProgress(now - runningSince, estimateMs)}</span>
+        {#if estimateShown && now - runningSince < estimateMs!}<progress
+            aria-label="Estimated progress, from elapsed time only"
+            max={estimateMs}
+            value={now - runningSince}
+          ></progress><small>Bar shows elapsed time against the estimate.</small
+          >{/if}
+      </div>{/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}
     {#if result}
       <div class="result-summary">

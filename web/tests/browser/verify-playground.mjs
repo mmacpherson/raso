@@ -393,6 +393,57 @@ try {
   await projection.selectOption("tsne");
   await run();
   await page.screenshot({ path: `${output}/desktop-tsne.png`, fullPage: true });
+  // A long fit shows an estimate before it starts, elapsed and estimated time
+  // while it runs, and can be cancelled. 2,000 rows of t-SNE take about a
+  // minute; the run is cancelled after a few seconds.
+  const slow =
+    "x,y,z\n" +
+    Array.from(
+      { length: 2000 },
+      (_, i) => `${Math.sin(i)},${Math.cos(i * 1.3)},${(i % 7) / 7}`,
+    ).join("\n");
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({
+      name: "slow.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(slow),
+    });
+  await page
+    .locator(".estimate[data-ms]")
+    .waitFor({ state: "visible", timeout: 60000 });
+  assert.match(
+    await page.locator(".estimate").innerText(),
+    /Estimated fitting time on this machine: (about|over)/,
+  );
+  const start = page.getByRole("button", {
+    name: "Run projection",
+    exact: true,
+  });
+  await start.click();
+  await page.waitForFunction(
+    () =>
+      /\d+ s elapsed · estimated total about .* left/.test(
+        document.querySelector(".timing")?.textContent ?? "",
+      ),
+    {},
+    { timeout: 30000 },
+  );
+  assert.equal(await page.locator(".timing progress").count(), 1);
+  await page.screenshot({
+    path: `${output}/desktop-long-fit.png`,
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.match(await page.getByRole("status").innerText(), /Cancelled/);
+  assert.equal(await page.locator(".timing").count(), 0);
+  // The page stays usable after cancelling.
+  await projection.selectOption("pca");
+  await run();
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /2,000 plotted rows/,
+  );
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
