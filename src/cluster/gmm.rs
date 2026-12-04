@@ -62,7 +62,7 @@ impl Init {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct State {
     weights: Array1<f64>,
     means: Array2<f64>,
@@ -120,6 +120,7 @@ struct State {
 /// restart. When all three are supplied every restart would be identical, so
 /// the fit runs once regardless of `n_init` (scikit-learn repeats the
 /// identical run and keeps the first, which gives the same model).
+#[derive(Debug)]
 pub struct GaussianMixture {
     n_components: usize,
     covariance_type: CovarianceType,
@@ -156,11 +157,13 @@ impl GaussianMixture {
         }
     }
     /// Set the number of components.
+    #[must_use]
     pub fn n_components(mut self, value: usize) -> Self {
         self.n_components = value;
         self
     }
     /// Set the covariance constraint.
+    #[must_use]
     pub fn covariance_type(mut self, value: CovarianceType) -> Self {
         self.covariance_type = value;
         self
@@ -169,11 +172,13 @@ impl GaussianMixture {
     ///
     /// [`fit`](Self::fit) requires finite entries in `[0, 1]` whose sum is
     /// within [`WEIGHTS_SUM_TOLERANCE`] of one; weights are not renormalized.
+    #[must_use]
     pub fn weights_init(mut self, value: Array1<f64>) -> Self {
         self.weights_init = Some(value);
         self
     }
     /// Set initial component means, shape `(n_components, n_features)`, finite.
+    #[must_use]
     pub fn means_init(mut self, value: Array2<f64>) -> Self {
         self.means_init = Some(value);
         self
@@ -187,6 +192,7 @@ impl GaussianMixture {
     /// triangle). Precisions are inverted to covariances before the first
     /// E-step; an inverse outside floating-point range is rejected.
     /// `reg_covar` is not added to the supplied precisions.
+    #[must_use]
     pub fn precisions_init(mut self, value: Precisions) -> Self {
         self.precisions_init = Some(value);
         self
@@ -195,26 +201,31 @@ impl GaussianMixture {
     ///
     /// With 0, a component that collapses onto a single point returns a
     /// numerical error; a positive value is the remedy.
+    #[must_use]
     pub fn reg_covar(mut self, value: f64) -> Self {
         self.reg_covar = value;
         self
     }
     /// Set the positive maximum EM iterations per restart.
+    #[must_use]
     pub fn max_iter(mut self, value: usize) -> Self {
         self.max_iter = value;
         self
     }
     /// Set the nonnegative absolute mean log likelihood convergence tolerance.
+    #[must_use]
     pub fn tol(mut self, value: f64) -> Self {
         self.tol = value;
         self
     }
     /// Set the positive number of deterministic restarts.
+    #[must_use]
     pub fn n_init(mut self, value: usize) -> Self {
         self.n_init = value;
         self
     }
     /// Set the initialization seed.
+    #[must_use]
     pub fn random_state(mut self, value: u64) -> Self {
         self.random_state = value;
         self
@@ -332,7 +343,10 @@ impl GaussianMixture {
                 .iter()
                 .enumerate()
             {
-                resp[[i, label as usize]] = 1.;
+                resp[[
+                    i,
+                    usize::try_from(label).expect("k-means labels are nonnegative"),
+                ]] = 1.;
             }
             let mut state = maximize(data, &resp, self.covariance_type, self.reg_covar)?;
             if let Some(w) = &given.weights {
@@ -418,7 +432,7 @@ impl GaussianMixture {
                     best = j;
                 }
             }
-            best as i32
+            i32::try_from(best).expect("component count fits i32")
         })))
     }
     /// Log mixture density for each observation.
@@ -605,7 +619,7 @@ fn maximize(
     for c in 0..k {
         let anchor_index = (0..n)
             .max_by(|&a, &b| resp[[a, c]].total_cmp(&resp[[b, c]]))
-            .unwrap();
+            .expect("fit validated n >= 1");
         for j in 0..d {
             let anchor = data[[anchor_index, j]];
             let mut delta = 0.;
@@ -646,7 +660,7 @@ fn maximize(
     }
     let covariances = match kind {
         CovarianceType::Full => {
-            let mut m = full.unwrap();
+            let mut m = full.expect("full sums accumulated for full covariance");
             for c in 0..k {
                 for a in 0..d {
                     for b in 0..=a {
@@ -658,7 +672,7 @@ fn maximize(
             Covariances::Full(m)
         }
         CovarianceType::Tied => {
-            let m = full.unwrap();
+            let m = full.expect("full sums accumulated for tied covariance");
             let mut shared = Array2::zeros((d, d));
             for a in 0..d {
                 for b in 0..=a {

@@ -11,6 +11,26 @@
 //! features (or omit `parallel`) for single-threaded or `wasm32-unknown-unknown`
 //! builds.
 
+// Library-only lints; Cargo.toml's [lints] table holds those for every target.
+#![warn(
+    missing_docs,
+    missing_debug_implementations,
+    unreachable_pub,
+    // Index and label casts must be shown not to wrap or truncate.
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    // Use From for widening casts so a later narrowing type change fails to compile.
+    clippy::cast_lossless,
+    clippy::needless_pass_by_value,
+    clippy::needless_collect,
+    // Builders return Self; dropping the result silently discards the setting.
+    clippy::return_self_not_must_use,
+    // Every panic site in the library states its invariant with expect().
+    clippy::unwrap_used,
+    clippy::allow_attributes_without_reason
+)]
+
 #[cfg(any(
     feature = "pca",
     feature = "mds",

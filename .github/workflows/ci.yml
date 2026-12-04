@@ -51,8 +51,9 @@ jobs:
       run: |
         tier=full
         if [ "$EVENT" = pull_request ]; then
-          builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/))'
-          code='^(src/|tests/|bindings/|web/)'
+          builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/|\.cargo/|rust-toolchain(\.toml)?$))'
+          # Lint configuration counts as code, so a change to it runs the checks that read it.
+          code='^(src/|tests/|bindings/|web/|(clippy|deny|ruff|\.?rustfmt)\.toml$)'
           if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
             echo "::warning::could not list changed files; running full tier"
           elif changed=$(grep -E "$builds" <<<"$files"); then
@@ -124,6 +125,14 @@ jobs:
       run: cargo fmt --all -- --check
     - name: Run clippy
       run: cargo clippy --all-targets -- -D warnings
+    - name: Run clippy (Python binding)
+      run: cargo clippy --manifest-path bindings/python/Cargo.toml --all-targets -- -D warnings
+    - name: Build docs with warnings denied
+      env:
+        RUSTDOCFLAGS: -D warnings
+      run: cargo doc --no-deps
+    - name: Check advisories, licences, bans and sources
+      uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa   # v2.1.5
     - name: Run tests (default features)
       run: cargo test
     - name: Run tests (single-threaded / no rayon)
@@ -150,6 +159,25 @@ jobs:
         python-version: '3.11'
     - name: Lint, format check and type check
       run: make lint-python
+
+  # A report, not a gate: API compatibility with the latest crates.io release
+  # goes to the job summary, and the job passes whatever it finds. It fails
+  # only if cargo-semver-checks cannot run. Not part of ci-passed.
+  semver:
+    name: Semver report
+    needs: scope
+    if: needs.scope.outputs.tier != 'docs'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960   # v2.90.13
+      with:
+        tool: cargo-semver-checks
+    - name: Report API changes since the latest release
+      run: scripts/semver_report.sh
 
   msrv:
     name: Rust MSRV (1.85)

@@ -1,3 +1,4 @@
+//! Lloyd k-means clustering with k-means++ initialization.
 use super::ClusterError;
 use super::common::{validate_data, validate_predict};
 use crate::pairwise::euclidean_hypot;
@@ -43,13 +44,20 @@ impl Default for KMeans {
     }
 }
 impl KMeans {
+    /// Create a k-means estimator with the default parameters.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Number of clusters (default 8). Must be between 1 and the number of
+    /// samples.
+    #[must_use]
     pub fn n_clusters(mut self, value: usize) -> Self {
         self.n_clusters = value;
         self
     }
+    /// Number of k-means++ restarts (default 10); the run with the lowest
+    /// inertia is kept. Must be positive.
+    #[must_use]
     pub fn n_init(mut self, value: usize) -> Self {
         self.n_init = value;
         self
@@ -62,35 +70,53 @@ impl KMeans {
     /// positive but is otherwise ignored, and `random_state` is unused. This
     /// matches scikit-learn, which runs an explicit `init` array once (warning
     /// when `n_init > 1`).
+    #[must_use]
     pub fn init_centers(mut self, centers: Array2<f64>) -> Self {
         self.init_centers = Some(centers);
         self
     }
+    /// Maximum number of Lloyd iterations per run (default 300). Must be
+    /// positive.
+    #[must_use]
     pub fn max_iter(mut self, value: usize) -> Self {
         self.max_iter = value;
         self
     }
+    /// Convergence tolerance (default 1e-4). A run stops when the summed
+    /// squared movement of the centres is at most `tol` times the mean
+    /// per-feature variance of the data. Must be finite and non-negative.
+    #[must_use]
     pub fn tol(mut self, value: f64) -> Self {
         self.tol = value;
         self
     }
+    /// Seed for k-means++ initialization (default 42).
+    #[must_use]
     pub fn random_state(mut self, value: u64) -> Self {
         self.random_state = value;
         self
     }
+    /// Cluster index of each training sample, in `0..n_clusters`. `None`
+    /// before fitting.
     pub fn labels(&self) -> Option<&Array1<i32>> {
         self.labels.as_ref()
     }
+    /// Cluster centres, shape `(n_clusters, n_features)`. `None` before
+    /// fitting.
     pub fn cluster_centers(&self) -> Option<&Array2<f64>> {
         self.centers.as_ref()
     }
+    /// Sum of squared Euclidean distances from each training sample to its
+    /// nearest centre. `None` before fitting.
     pub fn inertia(&self) -> Option<f64> {
         self.inertia
     }
+    /// Number of Lloyd iterations in the kept run. `None` before fitting.
     pub fn n_iter(&self) -> Option<usize> {
         self.n_iter
     }
 
+    /// Fit the centres to `data`, keeping the run with the lowest inertia.
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ClusterError> {
         validate_data(data)?;
         if self.n_clusters == 0
@@ -233,7 +259,7 @@ impl KMeans {
         let labels = nearest(&distances);
         let mut inertia = 0.;
         for (i, &c) in labels.iter().enumerate() {
-            inertia += distances[[i, c as usize]].powi(2);
+            inertia += distances[[i, usize::try_from(c).expect("labels are nonnegative")]].powi(2);
         }
         if !inertia.is_finite() {
             return Err(ClusterError::NumericalOverflow);
@@ -244,15 +270,19 @@ impl KMeans {
         self.n_iter = Some(iterations);
         Ok(self)
     }
+    /// Fit to `data` and return the cluster index of each sample.
     pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         self.fit(data)?;
-        Ok(self.labels.as_ref().unwrap().clone())
+        Ok(self.labels.as_ref().expect("fit populated labels").clone())
     }
+    /// Euclidean distance from each sample to each centre, shape
+    /// `(n_samples, n_clusters)`.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ClusterError> {
         let centers = self.centers.as_ref().ok_or(ClusterError::NotFitted)?;
         validate_predict(data, centers.ncols())?;
         distances_to(data, centers)
     }
+    /// Index of the nearest centre for each sample.
     pub fn predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         Ok(nearest(&self.transform(data)?))
     }
@@ -339,6 +369,6 @@ fn nearest(distances: &Array2<f64>) -> Array1<i32> {
                 best = c;
             }
         }
-        best as i32
+        i32::try_from(best).expect("cluster count fits i32")
     }))
 }

@@ -16,6 +16,7 @@ pub(crate) fn metric_distance(
     }
 }
 
+/// Euclidean distance, the square root of the summed squared differences.
 pub fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     a.iter()
         .zip(b.iter())
@@ -24,6 +25,8 @@ pub fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
         .sqrt()
 }
 
+/// Cosine distance, `1 - cos(a, b)`. Two zero vectors are at distance 0,
+/// and a zero vector is at distance 1 from any nonzero one.
 pub fn cosine(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     let (a_zero, b_zero) = (is_zero_vector(a), is_zero_vector(b));
     if a_zero || b_zero {
@@ -40,6 +43,7 @@ pub fn cosine(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     }
 }
 
+/// Manhattan distance, the sum of absolute coordinate differences.
 pub fn manhattan(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()).sum()
 }

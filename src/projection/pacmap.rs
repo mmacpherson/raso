@@ -15,23 +15,33 @@ use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use thiserror::Error;
 
+/// Invalid parameters, invalid input or a numerical failure while fitting PaCMAP.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum PacmapError {
+    /// Input has fewer than two samples or zero features.
     #[error("PaCMAP requires at least two samples and one feature")]
     InvalidShape,
+    /// `n_components` or `n_neighbors` is zero.
     #[error("n_components and n_neighbors must be positive")]
     InvalidDimensions,
+    /// Input contains NaN or infinite values.
     #[error("input contains nonfinite values")]
     NonFiniteInput,
+    /// `mn_ratio` or `fp_ratio` is negative or not finite.
     #[error("pair ratios must be finite and nonnegative")]
     InvalidRatio,
+    /// `learning_rate` is not finite and positive.
     #[error("learning rate must be finite and positive")]
     InvalidLearningRate,
+    /// The phase lengths in `num_iters` sum to zero or overflow `usize`.
     #[error("iteration counts must have a positive, representable sum")]
     InvalidIterations,
+    /// A distance, the SVD reduction, the PCA start or the optimised layout is
+    /// not finite, or a nonzero distance underflows to zero when normalized.
     #[error("distance or optimizer state cannot be represented reliably in f64")]
     NumericalOverflow,
+    /// The eigensolver for the SVD reduction or the PCA start did not converge.
     #[error("eigensolver for the SVD reduction or PCA start did not converge")]
     NoConvergence,
 }
@@ -61,15 +71,24 @@ const SVD_THRESHOLD: usize = 100;
 /// Directed sample pairs; the same unordered pair may occur in both directions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairSet {
+    /// Neighbour pairs `[i, j]`: the candidates nearest to sample `i` by
+    /// density-scaled distance.
     pub neighbors: Vec<[usize; 2]>,
+    /// Mid-near pairs `[i, j]`: the second closest of up to six samples drawn
+    /// at random.
     pub mid_near: Vec<[usize; 2]>,
+    /// Further pairs `[i, j]`: random samples other than `i` and its neighbours.
     pub further: Vec<[usize; 2]>,
 }
 
+/// Kind of sample pair, which selects the loss in [`pair_objective_gradient`].
 #[derive(Clone, Copy, Debug)]
 pub enum PairKind {
+    /// Neighbour pair; loss `(1 + d²) / (11 + d²)` in the embedding distance `d`.
     Neighbor,
+    /// Mid-near pair; loss `(1 + d²) / (10001 + d²)`.
     MidNear,
+    /// Further pair; loss `1 / (2 + d²)`, which repels.
     Further,
 }
 
@@ -162,6 +181,11 @@ impl Default for Pacmap {
     }
 }
 impl Pacmap {
+    /// Create an unfitted model with raso's defaults: 2 components, 10
+    /// neighbours, `mn_ratio` 0.5, `fp_ratio` 2.0, learning rate 1.0, phases
+    /// of 100, 100 and 250 iterations, SVD reduction on and the PCA start, as
+    /// in pacmap 0.9.1; and seed 0, raso's own choice for deterministic
+    /// results (pacmap's `random_state` defaults to `None`).
     pub fn new() -> Self {
         Self {
             n_components: 2,
@@ -177,30 +201,48 @@ impl Pacmap {
             pairs: None,
         }
     }
+    /// Set the number of output dimensions (default 2); must be positive.
+    #[must_use]
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self
     }
+    /// Set the requested number of neighbour pairs per sample (default 10);
+    /// must be positive. Small inputs get fewer; see [`Pacmap`].
+    #[must_use]
     pub fn n_neighbors(mut self, n: usize) -> Self {
         self.n_neighbors = n;
         self
     }
+    /// Set the ratio of mid-near pairs to the requested `n_neighbors`
+    /// (default 0.5); must be finite and nonnegative.
+    #[must_use]
     pub fn mn_ratio(mut self, v: f64) -> Self {
         self.mn_ratio = v;
         self
     }
+    /// Set the ratio of further pairs to the requested `n_neighbors`
+    /// (default 2.0); must be finite and nonnegative.
+    #[must_use]
     pub fn fp_ratio(mut self, v: f64) -> Self {
         self.fp_ratio = v;
         self
     }
+    /// Set the Adam learning rate (default 1.0); must be finite and positive.
+    #[must_use]
     pub fn learning_rate(mut self, v: f64) -> Self {
         self.learning_rate = v;
         self
     }
+    /// Set the iteration counts of the three weight phases (default
+    /// `[100, 100, 250]`); their sum must be positive. See [`phase_weights`].
+    #[must_use]
     pub fn num_iters(mut self, v: [usize; 3]) -> Self {
         self.num_iters = v;
         self
     }
+    /// Set the seed for pair sampling and the random start (default 0).
+    #[must_use]
     pub fn random_state(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
@@ -208,21 +250,28 @@ impl Pacmap {
     /// Reduce inputs with more than 100 features to 100 dimensions by
     /// centred truncated SVD before pair sampling (default `true`, as
     /// pacmap's `apply_pca`). Inputs with at most 100 features are unaffected.
+    #[must_use]
     pub fn apply_pca(mut self, apply: bool) -> Self {
         self.apply_pca = apply;
         self
     }
     /// Initialisation of the layout (default [`PacmapInit::Pca`]).
+    #[must_use]
     pub fn init(mut self, init: PacmapInit) -> Self {
         self.init = init;
         self
     }
+    /// Fitted layout, shape `(n_samples, n_components)`; `None` before a
+    /// successful fit.
     pub fn embedding(&self) -> Option<&Array2<f64>> {
         self.embedding.as_ref()
     }
+    /// Pairs sampled by the last successful fit; `None` before one.
     pub fn pairs(&self) -> Option<&PairSet> {
         self.pairs.as_ref()
     }
+    /// Sample pairs and optimise the layout. A failed fit keeps the previous
+    /// fitted state.
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, PacmapError> {
         let (n, d) = data.dim();
         if n < 2 || d == 0 {
@@ -319,6 +368,7 @@ impl Pacmap {
         self.pairs = Some(pairs);
         Ok(self)
     }
+    /// Fit the model and return a copy of the embedding.
     pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
         self.fit(data)?;
         Ok(self
@@ -388,7 +438,7 @@ fn svd_reduce(data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
                 _ => PacmapError::NumericalOverflow,
             });
     }
-    gram_scores(centred, k)
+    gram_scores(&centred, k)
 }
 
 /// Columns minus their means; the mean of scaled values keeps sums finite.
@@ -410,7 +460,7 @@ fn centre_columns(data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError>
 }
 
 /// Leading `k` SVD scores `U Σ` from the eigenvectors of `X Xᵀ`, for wide input.
-fn gram_scores(centred: Array2<f64>, k: usize) -> Result<Array2<f64>, PacmapError> {
+fn gram_scores(centred: &Array2<f64>, k: usize) -> Result<Array2<f64>, PacmapError> {
     let (n, d) = centred.dim();
     let scale = centred.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
     let scale = if scale == 0.0 { 1.0 } else { scale };
@@ -512,6 +562,14 @@ fn pca_start(
 /// neighbour (`n < 1 + mn_ratio + fp_ratio`, such as `n <= 3` with the
 /// defaults), this keeps the clamped counts of step 1 instead. A further
 /// count of zero is accepted, as `fp_ratio = 0` is.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "ratios are validated finite and nonnegative, so every product is \
+              nonnegative; the casts deliberately saturate (an overflowing product \
+              becomes usize::MAX) and truncate, and each count is then clamped to \
+              n - 1 or rebalanced to sum to at most n"
+)]
 fn pair_counts(
     n: usize,
     requested: usize,
@@ -648,12 +706,13 @@ mod tests {
     fn highdim(fixture: &str) -> (Value, Array2<f64>) {
         let f: Value = serde_json::from_str(fixture).unwrap();
         let r = &f["recipe"];
-        let get = |k: &str| r[k].as_u64().unwrap() as usize;
+        let get = |k: &str| usize::try_from(r[k].as_u64().unwrap()).unwrap();
         let (n, d, clusters, latent) = (get("n"), get("d"), get("clusters"), get("latent"));
         let amplitude = r["amplitude"].as_f64().unwrap();
         let seed = r["seed"].as_u64().unwrap();
         let draw = |tag: u64, i: usize, j: usize, m: u64| {
-            (splitmix64(seed + (tag << 40) + ((i as u64) << 20) + j as u64) % m) as i64
+            i64::try_from(splitmix64(seed + (tag << 40) + ((i as u64) << 20) + j as u64) % m)
+                .unwrap()
         };
         let loadings = Array2::from_shape_fn((latent, d), |(k, j)| draw(3, k, j, 7) - 3);
         let scores = Array2::from_shape_fn((n, latent), |(i, k)| {

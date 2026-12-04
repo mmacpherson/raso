@@ -1,7 +1,7 @@
 use ndarray::{Array1, Array2};
 
 #[derive(Debug, Clone)]
-pub struct MstEdge {
+pub(crate) struct MstEdge {
     pub from: usize,
     pub to: usize,
     pub weight: f64,
@@ -13,7 +13,7 @@ pub struct MstEdge {
 ///   mrd(i, j) = max(core_dist[i], core_dist[j], dist(i, j))
 ///
 /// Uses Prim's algorithm — O(n²) but cache-friendly for dense distance matrices.
-pub fn minimum_spanning_tree(
+pub(crate) fn minimum_spanning_tree(
     distance_matrix: &Array2<f64>,
     core_distances: &Array1<f64>,
 ) -> Vec<MstEdge> {

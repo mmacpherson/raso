@@ -5,12 +5,19 @@ use thiserror::Error;
 /// Positive semidefinite kernels supported by kernel PCA.
 #[derive(Clone, Copy, Debug)]
 pub enum Kernel {
+    /// Gaussian kernel `exp(-gamma * |x - y|²)`; the default, with `gamma = 1`.
     Rbf {
+        /// Positive, finite scale on squared distances, in inverse squared
+        /// input units: the kernel falls to `1/e` at distance `1/sqrt(gamma)`.
         gamma: f64,
     },
+    /// Polynomial kernel `(gamma * <x, y> + coef0)^degree`.
     Polynomial {
+        /// Positive, finite scale of the dot product.
         gamma: f64,
+        /// Positive exponent, at most `i32::MAX`.
         degree: u32,
+        /// Nonnegative, finite constant term.
         coef0: f64,
     },
     /// Normalized dot product; a zero vector has zero similarity to every row.
@@ -22,25 +29,42 @@ impl Default for Kernel {
     }
 }
 
+/// Invalid parameters, invalid input or a numerical failure in kernel PCA.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum KernelPcaError {
+    /// Input has zero samples or zero features.
     #[error("kernel PCA needs at least one sample and one feature")]
     InvalidShape,
+    /// `n_components` is zero or exceeds `n_samples`.
     #[error("n_components must be in 1..=n_samples, got {0}")]
     InvalidComponents(usize),
+    /// Kernel parameters are out of range; see [`Kernel`].
     #[error("kernel needs positive finite gamma, positive degree and nonnegative finite coef0")]
     InvalidKernel,
+    /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
+    /// `transform` was called before a successful fit.
     #[error("model has not been fitted")]
     NotFitted,
     #[error("input has {got} features, expected {expected}")]
-    FeatureMismatch { expected: usize, got: usize },
+    /// Input to `transform` has a different feature count from the training data.
+    FeatureMismatch {
+        /// Feature count of the training data.
+        expected: usize,
+        /// Feature count of the input.
+        got: usize,
+    },
+    /// A kernel value, eigenvalue, embedding or projection is not finite in `f64`.
     #[error("kernel or projection is outside the finite f64 range")]
     NumericalOverflow,
+    /// The symmetric eigensolver did not converge.
     #[error("symmetric eigensolver did not converge")]
     NoConvergence,
+    /// The centered Gram matrix has an eigenvalue below
+    /// `-max(1e-12 * λ_max, 1e-14 * g_max)`, where `λ_max` is its largest
+    /// eigenvalue magnitude and `g_max` its largest entry magnitude.
     #[error("centered kernel has a materially negative eigenvalue")]
     IndefiniteKernel,
 }
@@ -74,6 +98,8 @@ impl Default for KernelPca {
     }
 }
 impl KernelPca {
+    /// Create an unfitted model with two components and the default
+    /// [`Kernel::Rbf`] with `gamma = 1`.
     pub fn new() -> Self {
         Self {
             n_components: 2,
@@ -81,14 +107,22 @@ impl KernelPca {
             fitted: None,
         }
     }
+    /// Set the number of components, in `1..=n_samples` (validated when
+    /// fitting).
+    #[must_use]
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self
     }
+    /// Set the kernel (default [`Kernel::Rbf`] with `gamma = 1`).
+    #[must_use]
     pub fn kernel(mut self, kernel: Kernel) -> Self {
         self.kernel = kernel;
         self
     }
+    /// Fit by eigendecomposition of the centered training Gram matrix. The
+    /// training rows are stored for `transform`. A failed fit keeps the
+    /// previous fitted state.
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, KernelPcaError> {
         let (n, d) = data.dim();
         if n == 0 || d == 0 {
@@ -141,7 +175,7 @@ impl KernelPca {
                 let norm = value.sqrt();
                 let pivot = (0..n)
                     .max_by(|&a, &b| vectors[[a, idx]].abs().total_cmp(&vectors[[b, idx]].abs()))
-                    .unwrap();
+                    .expect("fit validated n >= 1");
                 let sign = if vectors[[pivot, idx]] < 0. { -1. } else { 1. };
                 for i in 0..n {
                     embedding[[i, col]] = sign * vectors[[i, idx]] * norm;
@@ -165,13 +199,21 @@ impl KernelPca {
         });
         Ok(self)
     }
+    /// Fit and return the training embedding.
     pub fn fit_transform(
         &mut self,
         data: ArrayView2<'_, f64>,
     ) -> Result<Array2<f64>, KernelPcaError> {
         self.fit(data)?;
-        Ok(self.fitted.as_ref().unwrap().embedding.clone())
+        Ok(self
+            .fitted
+            .as_ref()
+            .expect("fit populated the model")
+            .embedding
+            .clone())
     }
+    /// Project new rows by centering their kernel against the training rows
+    /// with the fitted training means.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, KernelPcaError> {
         let fit = self.fitted.as_ref().ok_or(KernelPcaError::NotFitted)?;
         if data.ncols() != fit.training.ncols() {
@@ -196,9 +238,13 @@ impl KernelPca {
         finite_result(&result)?;
         Ok(result)
     }
+    /// Retained eigenvalues of the centered Gram matrix, in descending order;
+    /// numerically zero modes are reported as 0. `None` before fitting.
     pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|f| &f.eigenvalues)
     }
+    /// Training embedding, shape `(n_samples, n_components)`: eigenvectors
+    /// scaled by the square roots of their eigenvalues. `None` before fitting.
     pub fn embedding(&self) -> Option<&Array2<f64>> {
         self.fitted.as_ref().map(|f| &f.embedding)
     }
@@ -255,14 +301,15 @@ fn kernel_value(
         } => {
             let dot = a.iter().zip(b).map(|(&a, &b)| a * b).sum::<f64>();
             let z = gamma * dot;
-            let constant = coef0.powi(degree as i32);
+            let degree_i32 = i32::try_from(degree).expect("validated degree <= i32::MAX");
+            let constant = coef0.powi(degree_i32);
             // Remove the common constant kernel before centering. log1p /
             // expm1 retain the variable term when z is tiny relative to coef0.
-            let log_ratio = degree as f64 * (z / coef0).ln_1p();
+            let log_ratio = f64::from(degree) * (z / coef0).ln_1p();
             if coef0 > 0.0 && constant > 0.0 && log_ratio.abs() < 0.5 {
                 constant * log_ratio.exp_m1()
             } else {
-                (z + coef0).powi(degree as i32) - constant
+                (z + coef0).powi(degree_i32) - constant
             }
         }
         Kernel::Cosine => {

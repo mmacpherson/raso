@@ -2,17 +2,17 @@ use super::{KnnGraph, ManifoldError, graph::connected};
 use crate::linalg::symmetric_eigen_descending;
 use ndarray::{Array1, Array2, ArrayView2};
 
+/// Largest accepted asymmetry `|a[i][j] - a[j][i]|` in an affinity matrix,
+/// relative to its largest entry. Matches scikit-learn's absolute `1e-10`
+/// symmetry tolerance for affinities scaled to `[0, 1]`.
+const SYMMETRY_TOLERANCE: f64 = 1e-10;
+
 /// Normalized-Laplacian Eigenmaps with a deterministic dense eigensolver.
 ///
 /// Returns `D^-1/2 u` for the smallest nontrivial eigenvectors of
 /// `I-D^-1/2 W D^-1/2`. Columns are D-orthonormal, not Euclidean-normalized.
 /// Self edges are excluded. The connected graph's trivial eigenvector is dropped.
 /// Eigenvector signs and bases within repeated eigenspaces are arbitrary.
-/// Largest accepted asymmetry `|a[i][j] - a[j][i]|` in an affinity matrix,
-/// relative to its largest entry. Matches scikit-learn's absolute `1e-10`
-/// symmetry tolerance for affinities scaled to `[0, 1]`.
-const SYMMETRY_TOLERANCE: f64 = 1e-10;
-
 #[derive(Debug, Clone)]
 pub struct SpectralEmbedding {
     n_neighbors: usize,
@@ -29,6 +29,7 @@ impl Default for SpectralEmbedding {
     }
 }
 impl SpectralEmbedding {
+    /// Create an unfitted model with 5 neighbours and 2 components.
     pub fn new() -> Self {
         Self {
             n_neighbors: 5,
@@ -42,31 +43,41 @@ impl SpectralEmbedding {
     /// Number of nearest neighbours of each point, **excluding the point
     /// itself** (default 5). scikit-learn's `SpectralEmbedding` counts the
     /// point as one of its `n_neighbors`, so its value equals raso's plus one.
+    #[must_use]
     pub fn n_neighbors(mut self, k: usize) -> Self {
         self.n_neighbors = k;
         self
     }
+    /// Set the number of output dimensions (default 2), in `1..n_samples`.
+    #[must_use]
     pub fn n_components(mut self, k: usize) -> Self {
         self.n_components = k;
         self
     }
+    /// Embedding from the last successful fit, shape
+    /// `(n_samples, n_components)`. `None` before fitting.
     pub fn embedding(&self) -> Option<&Array2<f64>> {
         self.embedding.as_ref()
     }
-    /// Selected nontrivial Laplacian eigenvalues in ascending order.
+    /// Selected nontrivial Laplacian eigenvalues in ascending order. `None` before fitting.
     pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
         self.eigenvalues.as_ref()
     }
+    /// Symmetrised affinity matrix used by the last successful fit. `None` before fitting.
     pub fn affinity(&self) -> Option<&Array2<f64>> {
         self.affinity.as_ref()
     }
+    /// Normalized Laplacian `I - D^-1/2 W D^-1/2` from the last successful fit.
+    /// `None` before fitting.
     pub fn normalized_laplacian(&self) -> Option<&Array2<f64>> {
         self.laplacian.as_ref()
     }
+    /// Fit the model; see [`fit_transform`](Self::fit_transform).
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ManifoldError> {
         self.fit_transform(data)?;
         Ok(self)
     }
+    /// Embed the k-nearest-neighbour affinity of the rows (see [`KnnGraph`]).
     pub fn fit_transform(
         &mut self,
         data: ArrayView2<'_, f64>,

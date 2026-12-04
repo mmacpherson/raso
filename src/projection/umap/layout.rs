@@ -10,7 +10,10 @@ use super::graph::FuzzyGraph;
 /// connected vertices and repulsive forces from negative sampling.
 /// Starts from a uniform `[-10, 10]` random embedding; see
 /// [`optimize_layout_from`] to supply the starting embedding.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the UMAP layout parameters, passed through unchanged"
+)]
 pub fn optimize_layout(
     graph: &FuzzyGraph,
     n_components: usize,
@@ -44,7 +47,10 @@ pub fn optimize_layout(
 
 /// [`optimize_layout`] from a given starting `embedding` (`n_vertices` rows),
 /// drawing negative samples from `rng`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the UMAP layout parameters, passed through unchanged"
+)]
 pub fn optimize_layout_from(
     mut embedding: Array2<f64>,
     graph: &FuzzyGraph,
@@ -139,7 +145,9 @@ pub fn optimize_layout_from(
 ///
 /// Fits 1/(1 + a*d^(2b)) to the piecewise target via grid search + refinement.
 pub fn find_ab_params(spread: f64, min_dist: f64) -> (f64, f64) {
-    let xs: Vec<f64> = (0..300).map(|i| i as f64 * 3.0 * spread / 300.0).collect();
+    let xs: Vec<f64> = (0..300)
+        .map(|i| f64::from(i) * 3.0 * spread / 300.0)
+        .collect();
     let ys: Vec<f64> = xs
         .iter()
         .map(|&x| {
@@ -167,8 +175,8 @@ pub fn find_ab_params(spread: f64, min_dist: f64) -> (f64, f64) {
 
     for ai in 0..50 {
         for bi in 0..50 {
-            let a = 0.01 + ai as f64 * 0.2;
-            let b = 0.01 + bi as f64 * 0.1;
+            let a = 0.01 + f64::from(ai) * 0.2;
+            let b = 0.01 + f64::from(bi) * 0.1;
             let l = loss(a, b);
             if l < best_loss {
                 best_loss = l;

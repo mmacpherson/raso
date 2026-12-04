@@ -102,7 +102,10 @@ fn prune_threshold(graph: &FuzzyGraph, n_epochs: usize, default_epochs: usize) -
 /// Build the initial embedding, drawing all randomness from `rng`. Also
 /// returns the initialisation actually used: `Random` if a spectral layout
 /// fell back to random coordinates anywhere.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the UMAP initialisation parameters, passed through unchanged"
+)]
 pub(crate) fn initial_embedding(
     init: UmapInit,
     data: ArrayView2<'_, f64>,

@@ -19,6 +19,7 @@ use super::error::TsneError;
 /// openTSNE 1.0.4. scikit-learn 1.9.1 resets both when exaggeration ends,
 /// so raso's trajectory just after that phase differs from scikit-learn's;
 /// final results agree with it within seed-to-seed variation.
+#[derive(Debug)]
 pub struct Tsne {
     n_components: usize,
     perplexity: f64,
@@ -40,6 +41,7 @@ impl Default for Tsne {
 }
 
 impl Tsne {
+    /// Create a t-SNE estimator with the default parameters.
     pub fn new() -> Self {
         Self {
             n_components: 2,
@@ -56,26 +58,40 @@ impl Tsne {
         }
     }
 
+    /// Dimension of the embedding (default 2). Must be at least 1.
+    #[must_use]
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self
     }
 
+    /// Target perplexity of each point's conditional distribution (default
+    /// 30.0). Must be finite, positive and less than the number of samples.
+    #[must_use]
     pub fn perplexity(mut self, p: f64) -> Self {
         self.perplexity = p;
         self
     }
 
+    /// Gradient descent learning rate (default 200.0). Must be finite and
+    /// positive.
+    #[must_use]
     pub fn learning_rate(mut self, lr: f64) -> Self {
         self.learning_rate = lr;
         self
     }
 
+    /// Total number of gradient descent iterations, including the
+    /// early-exaggeration phase (default 1000).
+    #[must_use]
     pub fn n_iter(mut self, n: usize) -> Self {
         self.n_iter = n;
         self
     }
 
+    /// Factor applied to the affinities during the early-exaggeration phase
+    /// (default 12.0). Must be finite and at least 1.0.
+    #[must_use]
     pub fn early_exaggeration(mut self, exag: f64) -> Self {
         self.early_exaggeration = exag;
         self
@@ -92,6 +108,7 @@ impl Tsne {
     /// `max_iter < 250`; raso accepts any `n_iter`. Set 0 to disable early
     /// exaggeration. Before 0.4 the phase lasted `min(n_iter / 4, 250)`
     /// iterations; pass `n_iter / 4` to reproduce that schedule.
+    #[must_use]
     pub fn early_exaggeration_iter(mut self, n: usize) -> Self {
         self.early_exaggeration_iter = n;
         self
@@ -100,6 +117,7 @@ impl Tsne {
     /// Distance metric (default Euclidean). Under cosine distance a zero
     /// vector is at distance 1 from any nonzero vector and 0 from another
     /// zero vector; see [`DistanceMetric`].
+    #[must_use]
     pub fn metric(mut self, m: DistanceMetric) -> Self {
         self.metric = m;
         self
@@ -112,20 +130,31 @@ impl Tsne {
     /// Shape and finiteness are checked by `fit_transform`, which also
     /// returns [`TsneError::NumericalOverflow`] if squared distances between
     /// its rows overflow `f64` (coordinates beyond about `1e154`).
+    #[must_use]
     pub fn initial_embedding(mut self, init: Array2<f64>) -> Self {
         self.initial_embedding = Some(init);
         self
     }
 
+    /// Seed for the random initial embedding. Without one the seed is 0, so
+    /// results are deterministic either way. Unused when
+    /// [`initial_embedding`](Self::initial_embedding) is set.
+    #[must_use]
     pub fn random_state(mut self, seed: u64) -> Self {
         self.random_state = Some(seed);
         self
     }
 
+    /// The embedding from the last successful
+    /// [`fit_transform`](Self::fit_transform), shape `(n_samples,
+    /// n_components)`. `None` before fitting.
     pub fn embedding(&self) -> Option<&Array2<f64>> {
         self.embedding.as_ref()
     }
 
+    /// Kullback-Leibler divergence `KL(P || Q)` of the final embedding from
+    /// the last successful [`fit_transform`](Self::fit_transform). `None`
+    /// before fitting.
     pub fn kl_divergence(&self) -> Option<f64> {
         self.kl_divergence
     }

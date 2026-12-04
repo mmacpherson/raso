@@ -12,9 +12,11 @@ pub mod manifold;
 #[cfg(feature = "pacmap")]
 pub mod pacmap;
 
+/// t-distributed stochastic neighbor embedding (t-SNE).
 #[cfg(feature = "tsne")]
 pub mod tsne;
 
+/// Uniform Manifold Approximation and Projection (UMAP).
 #[cfg(feature = "umap")]
 pub mod umap;
 

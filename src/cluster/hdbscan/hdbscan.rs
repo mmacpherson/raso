@@ -81,6 +81,7 @@ impl Default for Hdbscan {
 }
 
 impl Hdbscan {
+    /// Create an HDBSCAN clusterer with the default parameters.
     pub fn new() -> Self {
         Self {
             min_cluster_size: 5,
@@ -92,6 +93,9 @@ impl Hdbscan {
         }
     }
 
+    /// Minimum number of points in a cluster (default 5). Must be at least
+    /// 2.
+    #[must_use]
     pub fn min_cluster_size(mut self, n: usize) -> Self {
         self.min_cluster_size = n;
         self
@@ -108,6 +112,7 @@ impl Hdbscan {
     /// clamp it. When `min_samples` is not set, the default
     /// `min_cluster_size` is clamped to `n_samples - 1`, so data with fewer
     /// points than `min_cluster_size` still fits (as all noise).
+    #[must_use]
     pub fn min_samples(mut self, n: usize) -> Self {
         self.min_samples = Some(n);
         self
@@ -116,21 +121,36 @@ impl Hdbscan {
     /// Distance metric (default Euclidean). Under cosine distance a zero
     /// vector is at distance 1 from any nonzero vector and 0 from another
     /// zero vector; see [`DistanceMetric`].
+    #[must_use]
     pub fn metric(mut self, m: DistanceMetric) -> Self {
         self.metric = m;
         self
     }
 
+    /// Distance threshold for merging selected clusters (default 0.0, no
+    /// merging): selected sibling clusters born at a distance strictly below
+    /// `eps` are replaced by their parent, repeatedly, never merging into the
+    /// root unless `allow_single_cluster` is set; a cluster born exactly at
+    /// `eps` is kept. Must be finite and non-negative. See "Differences from
+    /// hdbscan" on [`Hdbscan`] for how this and the persistence of a promoted
+    /// cluster differ from `hdbscan`'s `cluster_selection_epsilon`.
+    #[must_use]
     pub fn cluster_selection_epsilon(mut self, eps: f64) -> Self {
         self.cluster_selection_epsilon = eps;
         self
     }
 
+    /// How clusters are selected from the condensed tree (default
+    /// [`ClusterSelectionMethod::Eom`]).
+    #[must_use]
     pub fn cluster_selection_method(mut self, m: ClusterSelectionMethod) -> Self {
         self.cluster_selection_method = m;
         self
     }
 
+    /// Allow the root of the condensed tree to be selected, so the result can
+    /// be a single cluster (default false).
+    #[must_use]
     pub fn allow_single_cluster(mut self, b: bool) -> Self {
         self.allow_single_cluster = b;
         self
@@ -141,6 +161,8 @@ impl Hdbscan {
         self.min_samples.unwrap_or(self.min_cluster_size)
     }
 
+    /// Cluster `data` and return the labels, membership probabilities and
+    /// cluster persistence.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<HdbscanResult, HdbscanError> {
         let n = data.nrows();
         if n == 0 {

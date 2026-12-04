@@ -9,8 +9,9 @@ use super::init::{UmapInit, initial_embedding};
 use super::layout::{find_ab_params, optimize_layout_from};
 use super::nn::knn_search;
 
+#[derive(Debug)]
 struct FittedState {
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "kept with the fitted state; not read yet")]
     graph: FuzzyGraph,
     embedding: Array2<f64>,
     init_used: UmapInit,
@@ -28,6 +29,7 @@ fn legacy_default_epochs(n_samples: usize) -> usize {
 /// UMAP dimensionality reduction.
 ///
 /// Builder-pattern configuration, then fit/transform on ndarray data.
+#[derive(Debug)]
 pub struct Umap {
     n_neighbors: usize,
     n_components: usize,
@@ -49,6 +51,7 @@ impl Default for Umap {
 }
 
 impl Umap {
+    /// Create a UMAP estimator with the default parameters.
     pub fn new() -> Self {
         Self {
             n_neighbors: 15,
@@ -69,11 +72,14 @@ impl Umap {
     /// less than the number of samples: [`fit`](Self::fit) returns
     /// [`UmapError::TooManyNeighbors`] otherwise, where umap-learn warns and
     /// truncates it to `n_samples - 1`.
+    #[must_use]
     pub fn n_neighbors(mut self, n: usize) -> Self {
         self.n_neighbors = n;
         self
     }
 
+    /// Dimension of the embedding (default 2). Must be at least 1.
+    #[must_use]
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self
@@ -81,11 +87,15 @@ impl Umap {
 
     /// Minimum distance between embedded points (default 0.1). Must be finite,
     /// non-negative and at most `spread`, as umap-learn requires.
+    #[must_use]
     pub fn min_dist(mut self, d: f64) -> Self {
         self.min_dist = d;
         self
     }
 
+    /// Scale of the embedded points (default 1.0). Must be finite and
+    /// positive, and at least `min_dist`.
+    #[must_use]
     pub fn spread(mut self, s: f64) -> Self {
         self.spread = s;
         self
@@ -94,11 +104,15 @@ impl Umap {
     /// Distance metric (default Euclidean). Under cosine distance a zero
     /// vector is at distance 1 from any nonzero vector and 0 from another
     /// zero vector; see [`DistanceMetric`].
+    #[must_use]
     pub fn metric(mut self, m: DistanceMetric) -> Self {
         self.metric = m;
         self
     }
 
+    /// Number of optimisation epochs. By default 500 for up to 10,000
+    /// samples and 200 above that, as in umap-learn.
+    #[must_use]
     pub fn n_epochs(mut self, n: usize) -> Self {
         self.n_epochs = Some(n);
         self
@@ -106,22 +120,29 @@ impl Umap {
 
     /// Initial SGD learning rate (default 1.0). Must be finite and
     /// non-negative; 0 is accepted, as in umap-learn.
+    #[must_use]
     pub fn learning_rate(mut self, lr: f64) -> Self {
         self.learning_rate = lr;
         self
     }
 
+    /// Number of negative samples per positive edge sample (default 5).
+    #[must_use]
     pub fn negative_sample_rate(mut self, rate: usize) -> Self {
         self.negative_sample_rate = rate;
         self
     }
 
+    /// Seed for the random number generator. Without one the seed is 0, so
+    /// results are deterministic either way.
+    #[must_use]
     pub fn random_state(mut self, seed: u64) -> Self {
         self.random_state = Some(seed);
         self
     }
 
     /// Initialisation of the embedding (default [`UmapInit::Spectral`]).
+    #[must_use]
     pub fn init(mut self, init: UmapInit) -> Self {
         self.init = init;
         self
@@ -178,7 +199,12 @@ impl Umap {
     /// Fit the model to data and return the embedding.
     pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
         self.fit(data)?;
-        Ok(self.state.as_ref().unwrap().embedding.clone())
+        Ok(self
+            .state
+            .as_ref()
+            .expect("fit populated the state")
+            .embedding
+            .clone())
     }
 
     /// Fit the model to data.
@@ -305,7 +331,7 @@ impl Umap {
             let a = state.a;
             let b = state.b;
             for epoch in 0..n_refine {
-                let alpha = 1.0 * (1.0 - epoch as f64 / n_refine as f64);
+                let alpha = 1.0 * (1.0 - f64::from(epoch) / f64::from(n_refine));
                 for (wi, &(ti, _)) in dists.iter().enumerate() {
                     let w = weights[wi];
                     if w < 1e-10 {

@@ -42,6 +42,8 @@ pub(crate) fn connected(a: &Array2<f64>) -> bool {
 }
 
 impl KnnGraph {
+    /// Build the graph from the `k` nearest neighbours of each row, with `k`
+    /// in `1..n_samples`.
     pub fn from_data(data: ArrayView2<'_, f64>, k: usize) -> Result<Self, ManifoldError> {
         validate_data(data)?;
         let n = data.nrows();
@@ -70,6 +72,8 @@ impl KnnGraph {
         Ok(Self { affinity, edges })
     }
 
+    /// Symmetric affinity: 1 for mutual neighbours, 0.5 for one-way
+    /// neighbours, 0 otherwise.
     pub fn affinity(&self) -> &Array2<f64> {
         &self.affinity
     }

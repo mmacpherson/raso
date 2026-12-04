@@ -5,6 +5,7 @@ use rayon::prelude::*;
 use super::distance::{DistanceMetric, metric_distance};
 
 /// Nearest-neighbor index for the input dataset.
+#[derive(Debug)]
 pub struct NnIndex {
     /// (n_samples, k) indices of the k nearest neighbors per point.
     pub indices: Array2<usize>,

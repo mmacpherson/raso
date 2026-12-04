@@ -1,0 +1,4 @@
+# Unit tests may unwrap and print; the library may not (see src/lib.rs).
+
+allow-print-in-tests = true
+allow-unwrap-in-tests = true

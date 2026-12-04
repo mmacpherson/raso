@@ -6,18 +6,31 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum PcaError {
+    /// Input has fewer than two samples or zero features.
     #[error("PCA needs at least two samples and one feature")]
     InvalidShape,
+    /// `n_components` is zero or exceeds `min(n_samples, n_features)`.
     #[error("n_components must be in 1..=min(n_samples, n_features), got {0}")]
     InvalidComponents(usize),
+    /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
+    /// `transform` or `inverse_transform` was called before a successful fit.
     #[error("model has not been fitted")]
     NotFitted,
     #[error("input has {got} features, expected {expected}")]
-    FeatureMismatch { expected: usize, got: usize },
+    /// Input has the wrong number of columns: features for `transform`,
+    /// components for `inverse_transform`.
+    FeatureMismatch {
+        /// Required number of columns.
+        expected: usize,
+        /// Number of columns in the input.
+        got: usize,
+    },
+    /// The mean, centered data, variances or output are not finite in `f64`.
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
+    /// The symmetric eigensolver did not converge.
     #[error("symmetric eigensolver did not converge")]
     NoConvergence,
 }
@@ -64,6 +77,7 @@ impl Pca {
     }
 
     /// Set retained dimensionality (validated when fitting).
+    #[must_use]
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self
@@ -140,7 +154,7 @@ impl Pca {
                         .abs()
                         .total_cmp(&components[[row, j]].abs())
                 })
-                .unwrap();
+                .expect("fit validated d >= 1");
             if components[[row, pivot]] < 0.0 {
                 components.row_mut(row).mapv_inplace(|x| -x);
             }
@@ -181,22 +195,22 @@ impl Pca {
         check_result(scores.dot(&fitted.components) + &fitted.mean)
     }
 
-    /// Fitted component axes, as `(n_components, n_features)` rows.
+    /// Fitted component axes, as `(n_components, n_features)` rows. `None` before fitting.
     pub fn components(&self) -> Option<&Array2<f64>> {
         self.fitted.as_ref().map(|s| &s.components)
     }
 
-    /// Training feature means.
+    /// Training feature means. `None` before fitting.
     pub fn mean(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|s| &s.mean)
     }
 
-    /// Sample variance along each retained axis, in descending order.
+    /// Sample variance along each retained axis, in descending order. `None` before fitting.
     pub fn explained_variance(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|s| &s.variance)
     }
 
-    /// Retained variances divided by the full input variance.
+    /// Retained variances divided by the full input variance. `None` before fitting.
     pub fn explained_variance_ratio(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|s| &s.variance_ratio)
     }
