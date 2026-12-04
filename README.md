@@ -208,6 +208,11 @@ const projected = umap.transform(newRows);
 umap.free(); // models hold WebAssembly memory; free() is idempotent
 ```
 
+Where the runtime supports explicit resource management, `using umap = Umap.fit(x)` frees the model at the end of the
+block; typing `using` needs TypeScript 5.2 or later with the `esnext.disposable` lib. A model that is never freed is
+released when it is garbage collected, but collection may come late or not at all, so free models you are done with.
+`Model` is the type of any fitted model.
+
 Fits are synchronous and single-threaded, so run large ones in a Web Worker, as the demo does. After a Rust panic (a
 WebAssembly trap), the module is unusable and every call throws `RasoError` code `Poisoned`; start a fresh worker.
 
