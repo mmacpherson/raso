@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::mst::MstEdge;
 
 #[derive(Debug, Clone)]
-pub struct CondensedNode {
+pub(crate) struct CondensedNode {
     pub cluster_id: usize,
     pub child_id: usize,
     /// 1/distance at which this split occurred
@@ -23,7 +23,7 @@ struct HierNode {
 /// Processes MST edges in weight order to build the hierarchy, then walks
 /// it top-down: splits with both sides >= min_cluster_size create new
 /// clusters; smaller sides have their points "fall out" of the parent.
-pub fn build_condensed_tree(
+pub(crate) fn build_condensed_tree(
     mst_edges: &[MstEdge],
     n_samples: usize,
     min_cluster_size: usize,

@@ -24,9 +24,13 @@ impl Default for Dbscan {
     }
 }
 impl Dbscan {
+    /// Create a DBSCAN clusterer with the default parameters.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Neighbourhood radius (default 0.5). Points at distance at most `eps`
+    /// are neighbours. Must be finite and positive.
+    #[must_use]
     pub fn eps(mut self, eps: f64) -> Self {
         self.eps = eps;
         self
@@ -34,6 +38,7 @@ impl Dbscan {
     /// Minimum number of points within `eps` for a core point, **including
     /// the point itself**, as in scikit-learn's `DBSCAN` (same value, same
     /// meaning). Note that HDBSCAN's `min_samples` excludes the point.
+    #[must_use]
     pub fn min_samples(mut self, min_samples: usize) -> Self {
         self.min_samples = min_samples;
         self
@@ -41,13 +46,18 @@ impl Dbscan {
     /// Distance metric (default Euclidean). Under cosine distance a zero
     /// vector is at distance 1 from any nonzero vector and 0 from another
     /// zero vector; see [`DistanceMetric`].
+    #[must_use]
     pub fn metric(mut self, metric: DistanceMetric) -> Self {
         self.metric = metric;
         self
     }
+    /// Cluster index of each training sample, numbered from 0; -1 marks
+    /// noise. `None` before fitting.
     pub fn labels(&self) -> Option<&Array1<i32>> {
         self.labels.as_ref()
     }
+    /// Indices of the core samples, in ascending order. `None` before
+    /// fitting.
     pub fn core_sample_indices(&self) -> Option<&Array1<usize>> {
         self.core_sample_indices.as_ref()
     }
@@ -124,6 +134,8 @@ impl Dbscan {
         self.core_sample_indices = Some(Array1::from_iter((0..n).filter(|&i| core[i])));
         Ok(self)
     }
+    /// Fit to `data` and return the cluster index of each sample (-1 for
+    /// noise).
     pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         self.fit(data)?;
         Ok(self.labels.as_ref().expect("fit populated labels").clone())

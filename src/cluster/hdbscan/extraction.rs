@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::condensed_tree::CondensedNode;
 
+/// How flat clusters are selected from the condensed tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClusterSelectionMethod {
     /// Excess of Mass: maximizes total cluster stability across the tree.
@@ -12,7 +13,7 @@ pub enum ClusterSelectionMethod {
 
 /// Returns (labels, persistence, cluster_death_lambdas).
 /// cluster_death_lambdas[label] = max lambda directly in the selected cluster.
-pub fn extract_clusters(
+pub(crate) fn extract_clusters(
     condensed_tree: &[CondensedNode],
     n_samples: usize,
     method: ClusterSelectionMethod,
@@ -39,7 +40,7 @@ pub fn extract_clusters(
     let root = *all_clusters
         .iter()
         .find(|c| !child_clusters.contains(c))
-        .unwrap();
+        .expect("a nonempty condensed tree has a root");
 
     let mut parent_of: HashMap<usize, usize> = HashMap::new();
     let mut children_of: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -233,6 +234,7 @@ fn epsilon_merge(
 }
 
 /// Inputs to the labelling rule for a root that is the only selected cluster.
+#[derive(Clone, Copy)]
 struct SingleRoot {
     root: usize,
     allow_single_cluster: bool,
@@ -256,7 +258,7 @@ fn assign_labels(
     let label_map: HashMap<usize, i32> = selected_sorted
         .iter()
         .enumerate()
-        .map(|(i, &c)| (c, i as i32))
+        .map(|(i, &c)| (c, i32::try_from(i).expect("cluster count fits i32")))
         .collect();
 
     // For each cluster, find its nearest selected ancestor (or itself)
@@ -326,7 +328,7 @@ fn assign_labels(
                 }
                 let lbl = label_map[&sel];
                 labels[node.child_id] = lbl;
-                cluster_sizes[lbl as usize] += 1;
+                cluster_sizes[usize::try_from(lbl).expect("selected labels are nonnegative")] += 1;
             }
         }
     }

@@ -4,7 +4,7 @@ use super::distance::{DistanceMetric, metric_distance};
 
 /// Distance from each sample to its `min_samples`-th nearest other sample,
 /// read from the full pairwise matrix (clamped to `1..=n-1`).
-pub fn core_distances(dist: &Array2<f64>, min_samples: usize) -> Array1<f64> {
+pub(crate) fn core_distances(dist: &Array2<f64>, min_samples: usize) -> Array1<f64> {
     let n = dist.nrows();
     if n == 0 {
         return Array1::zeros(0);
@@ -22,7 +22,7 @@ pub fn core_distances(dist: &Array2<f64>, min_samples: usize) -> Array1<f64> {
     }))
 }
 
-pub fn pairwise_distances(data: ArrayView2<'_, f64>, metric: DistanceMetric) -> Array2<f64> {
+pub(crate) fn pairwise_distances(data: ArrayView2<'_, f64>, metric: DistanceMetric) -> Array2<f64> {
     crate::pairwise::symmetric_matrix(data.nrows(), |i, j| {
         metric_distance(metric, data.row(i), data.row(j))
     })

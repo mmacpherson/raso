@@ -480,7 +480,7 @@ fn cluster_persistence_and_probabilities_match_reference() {
         .fit(unequal.view())
         .unwrap();
     assert_eq!(res.cluster_persistence.len(), 2);
-    let mut pers = res.cluster_persistence.clone();
+    let mut pers = res.cluster_persistence;
     pers.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert!((pers[0] - 0.489899).abs() < 1e-5, "got {pers:?}");
     assert!((pers[1] - 0.989899).abs() < 1e-5, "got {pers:?}");
@@ -757,7 +757,7 @@ fn eom_exact_tie_keeps_the_parent_and_near_tie_is_decided_in_f64() {
             .fit(data.view())
             .unwrap()
     };
-    assert_eq!(fit(&[0.0, 1.0, 2.0, 4.0, 5.0]).labels.to_vec(), vec![0; 5]);
+    assert_eq!(fit(&[0.0, 1.0, 2.0, 4.0, 5.0]).labels, vec![0; 5]);
     let s = 1.0 - 1e-9;
     let near = fit(&[0.0, 1.0, 2.0, 4.0, 4.0 + s, 4.0 + 2.0 * s]);
     assert_eq!(unique_clusters(&near.labels), 2);

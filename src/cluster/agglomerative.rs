@@ -6,10 +6,15 @@ use std::cmp::Ordering;
 /// Cluster linkage criterion. Ward requires Euclidean distances.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Linkage {
+    /// Merge the pair that least increases the within-cluster sum of
+    /// squares. The default.
     #[default]
     Ward,
+    /// Cluster distance is the largest pairwise distance between members.
     Complete,
+    /// Cluster distance is the mean pairwise distance between members.
     Average,
+    /// Cluster distance is the smallest pairwise distance between members.
     Single,
 }
 
@@ -47,13 +52,19 @@ impl Default for Agglomerative {
     }
 }
 impl Agglomerative {
+    /// Create an agglomerative clusterer with the default parameters.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Number of clusters to cut the tree into (default 2). Must be between
+    /// 1 and the number of samples.
+    #[must_use]
     pub fn n_clusters(mut self, n_clusters: usize) -> Self {
         self.n_clusters = n_clusters;
         self
     }
+    /// Linkage criterion (default [`Linkage::Ward`]).
+    #[must_use]
     pub fn linkage(mut self, linkage: Linkage) -> Self {
         self.linkage = linkage;
         self
@@ -61,16 +72,24 @@ impl Agglomerative {
     /// Distance metric (default Euclidean). Under cosine distance a zero
     /// vector is at distance 1 from any nonzero vector and 0 from another
     /// zero vector; see [`DistanceMetric`].
+    #[must_use]
     pub fn metric(mut self, metric: DistanceMetric) -> Self {
         self.metric = metric;
         self
     }
+    /// Cluster index of each training sample, in `0..n_clusters`, numbered in
+    /// order of first appearance. `None` before fitting.
     pub fn labels(&self) -> Option<&Array1<i32>> {
         self.labels.as_ref()
     }
+    /// The merges, shape `(n_samples - 1, 2)`: row `i` holds the two nodes
+    /// joined to create node `n_samples + i`, lower ID first. `None` before
+    /// fitting.
     pub fn children(&self) -> Option<&Array2<usize>> {
         self.children.as_ref()
     }
+    /// Height of each merge in [`children`](Self::children), in
+    /// non-decreasing order. `None` before fitting.
     pub fn distances(&self) -> Option<&Array1<f64>> {
         self.distances.as_ref()
     }
@@ -295,6 +314,7 @@ impl Agglomerative {
             }
         }
     }
+    /// Fit to `data` and return the cluster index of each sample.
     pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         self.fit(data)?;
         Ok(self.labels.as_ref().expect("fit populated labels").clone())

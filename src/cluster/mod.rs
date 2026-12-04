@@ -47,21 +47,38 @@ pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
     feature = "agglomerative",
     feature = "gmm"
 ))]
+/// Invalid parameters or input, or a numerical failure, for k-means, DBSCAN,
+/// agglomerative clustering and Gaussian mixtures.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClusterError {
+    /// Input has an unusable shape, such as no rows or no columns; the message
+    /// names the problem.
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
+    /// Input contains NaN or infinite values.
     #[error("input contains non-finite values")]
     NonFiniteInput,
+    /// A parameter is out of range or inconsistent with the input; the message
+    /// names the parameter.
     #[error("invalid parameter: {0}")]
     InvalidParameter(&'static str),
+    /// A method that needs a fitted model was called before a successful fit.
     #[error("estimator is not fitted")]
     NotFitted,
+    /// Input has a different number of features from the fitted model.
     #[error("input has {got} features, expected {expected}")]
-    FeatureMismatch { expected: usize, got: usize },
+    FeatureMismatch {
+        /// Number of features the model was fitted on.
+        expected: usize,
+        /// Number of features in the input.
+        got: usize,
+    },
+    /// An intermediate or final result left the finite `f64` range.
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
+    /// The algorithm could not produce a valid result for numerical reasons;
+    /// the message names the failure.
     #[error("numerical failure: {0}")]
     NumericalError(&'static str),
 }

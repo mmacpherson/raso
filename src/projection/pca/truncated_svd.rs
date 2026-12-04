@@ -7,18 +7,32 @@ use crate::linalg::symmetric_eigen;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum SvdError {
+    /// Input has zero samples or zero features.
     #[error("SVD needs at least one sample and one feature")]
     InvalidShape,
+    /// `n_components` is zero or exceeds `min(n_samples, n_features)`.
     #[error("n_components must be in 1..=min(n_samples, n_features), got {0}")]
     InvalidComponents(usize),
+    /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
+    /// `transform` or `inverse_transform` was called before a successful fit.
     #[error("model has not been fitted")]
     NotFitted,
     #[error("input has {got} features, expected {expected}")]
-    FeatureMismatch { expected: usize, got: usize },
+    /// Input has the wrong number of columns: features for `transform`,
+    /// components for `inverse_transform`.
+    FeatureMismatch {
+        /// Required number of columns.
+        expected: usize,
+        /// Number of columns in the input.
+        got: usize,
+    },
+    /// Centered data, singular values, explained variances or output are not
+    /// finite in `f64`.
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
+    /// The symmetric eigensolver did not converge.
     #[error("symmetric eigensolver did not converge")]
     NoConvergence,
 }
@@ -52,17 +66,22 @@ impl Default for TruncatedSvd {
 }
 
 impl TruncatedSvd {
+    /// Create an unfitted model with two components.
     pub fn new() -> Self {
         Self {
             n_components: 2,
             fitted: None,
         }
     }
+    /// Set the number of components, in `1..=min(n_samples, n_features)`
+    /// (validated when fitting).
+    #[must_use]
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self
     }
 
+    /// Fit the leading right singular vectors of the uncentered input.
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, SvdError> {
         let (n, d) = data.dim();
         if n == 0 || d == 0 {
@@ -90,7 +109,7 @@ impl TruncatedSvd {
                         .abs()
                         .total_cmp(&components[[row, b]].abs())
                 })
-                .unwrap();
+                .expect("fit validated d >= 1");
             if components[[row, pivot]] < 0. {
                 components.row_mut(row).mapv_inplace(|x| -x);
             }
@@ -141,31 +160,39 @@ impl TruncatedSvd {
         });
         Ok(self)
     }
+    /// Fit and return the training rows projected onto the fitted axes.
     pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
         self.fit(data)?;
         self.transform(data)
     }
+    /// Project rows onto the fitted axes without centering.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
         let fit = self.fitted.as_ref().ok_or(SvdError::NotFitted)?;
         columns(data, fit.components.ncols())?;
         finite(data)?;
         result(data.dot(&fit.components.t()))
     }
+    /// Map scores back to feature space as `scores · components`.
     pub fn inverse_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
         let fit = self.fitted.as_ref().ok_or(SvdError::NotFitted)?;
         columns(data, fit.components.nrows())?;
         finite(data)?;
         result(data.dot(&fit.components))
     }
+    /// Right singular vectors as `(n_components, n_features)` rows, each
+    /// signed so its largest-magnitude entry is positive.
     pub fn components(&self) -> Option<&Array2<f64>> {
         self.fitted.as_ref().map(|x| &x.components)
     }
+    /// Singular values of the uncentered input, in descending order.
     pub fn singular_values(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|x| &x.singular_values)
     }
+    /// Variance of the training scores along each axis, with divisor `n`.
     pub fn explained_variance(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|x| &x.variance)
     }
+    /// Explained variances divided by the total variance of all features.
     pub fn explained_variance_ratio(&self) -> Option<&Array1<f64>> {
         self.fitted.as_ref().map(|x| &x.variance_ratio)
     }

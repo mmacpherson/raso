@@ -3,7 +3,10 @@
 //! Exact PCA uses a scale-normalized covariance Jacobi solver; probabilistic PCA
 //! fits a low-rank latent Gaussian model in closed form or by expectation
 //! maximization.
-#[allow(clippy::module_inception)]
+#[allow(
+    clippy::module_inception,
+    reason = "the module is named after its estimator"
+)]
 mod pca;
 pub use pca::{Pca, PcaError};
 

@@ -52,6 +52,30 @@ rand = { version = "0.9", features = ["std_rng"] }
 rand_distr = "0.5"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
+# Lints for every target (library, tests and binding-independent code).
+# Library-only lints live at the top of src/lib.rs so they do not apply to the
+# integration tests. CI runs clippy with -D warnings, so "warn" fails CI.
+[lints.rust]
+# Pure Rust, no unsafe. "deny", not "forbid": ndarray's s![] macro expands
+# to #[allow(unsafe_code)], which forbid rejects (E0453).
+unsafe_code = "deny"
+
+[lints.clippy]
+# Debugging and placeholder leftovers must not ship.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# A library must not write to the user's terminal.
+print_stdout = "warn"
+print_stderr = "warn"
+# Clones of Copy data and needless clones of owned arrays cost time.
+cloned_instead_of_copied = "warn"
+implicit_clone = "warn"
+redundant_clone = "warn"
+# Readability with no false positives in this crate.
+manual_let_else = "warn"
+semicolon_if_nothing_returned = "warn"
+
 [profile.test]
 # The reference tests run full t-SNE and PaCMAP fits; unoptimised they take
 # about 15 minutes. Debug assertions and overflow checks stay on.

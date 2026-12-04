@@ -33,6 +33,7 @@ impl Default for Isomap {
     }
 }
 impl Isomap {
+    /// Create an unfitted model with 5 neighbours and 2 components.
     pub fn new() -> Self {
         Self {
             n_neighbors: 5,
@@ -52,14 +53,19 @@ impl Isomap {
     /// Number of nearest neighbours of each point, excluding the point
     /// itself. This has the same meaning as scikit-learn's `Isomap`
     /// `n_neighbors`: the same value gives the same neighbourhood graph.
+    #[must_use]
     pub fn n_neighbors(mut self, k: usize) -> Self {
         self.n_neighbors = k;
         self
     }
+    /// Set the number of output dimensions (default 2), in `1..=n_samples`.
+    #[must_use]
     pub fn n_components(mut self, k: usize) -> Self {
         self.n_components = k;
         self
     }
+    /// Training embedding, shape `(n_samples, n_components)`; `None` before a
+    /// successful fit.
     pub fn embedding(&self) -> Option<&Array2<f64>> {
         self.embedding.as_ref()
     }
@@ -67,13 +73,18 @@ impl Isomap {
     pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
         self.eigenvalues.as_ref()
     }
+    /// Shortest-path distances between training samples, shape
+    /// `(n_samples, n_samples)`.
     pub fn geodesic_distances(&self) -> Option<&Array2<f64>> {
         self.geodesics.as_ref()
     }
+    /// Fit the model; see [`fit_transform`](Self::fit_transform).
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ManifoldError> {
         self.fit_transform(data)?;
         Ok(self)
     }
+    /// Build the neighbour graph, compute geodesic distances, embed them by
+    /// classical MDS and return the training embedding.
     pub fn fit_transform(
         &mut self,
         data: ArrayView2<'_, f64>,
@@ -120,6 +131,9 @@ impl Isomap {
         self.scale = scale;
         Ok(embedding)
     }
+    /// Embed new rows. Geodesic distances to the training samples are
+    /// extended through each row's `n_neighbors` nearest training samples (the
+    /// count used at fit time) and projected onto the fitted MDS axes.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ManifoldError> {
         let train = self.training.as_ref().ok_or(ManifoldError::NotFitted)?;
         if data.ncols() != train.ncols() {
@@ -132,11 +146,17 @@ impl Isomap {
             return Err(ManifoldError::NonFiniteInput);
         }
         let n = train.nrows();
-        let distances = self.geodesics.as_ref().unwrap();
-        let embedding = self.normalized_embedding.as_ref().unwrap();
-        let eigenvalues = self.normalized_eigenvalues.as_ref().unwrap();
+        let distances = self.geodesics.as_ref().expect("set with training by fit");
+        let embedding = self
+            .normalized_embedding
+            .as_ref()
+            .expect("set with training by fit");
+        let eigenvalues = self
+            .normalized_eigenvalues
+            .as_ref()
+            .expect("set with training by fit");
         let fitted_components = embedding.ncols();
-        let means = self.means.as_ref().unwrap();
+        let means = self.means.as_ref().expect("set with training by fit");
         let mut result = Array2::<f64>::zeros((data.nrows(), fitted_components));
         let cutoff = 64.0 * f64::EPSILON * n as f64 * eigenvalues[0].max(0.0);
         for i in 0..data.nrows() {

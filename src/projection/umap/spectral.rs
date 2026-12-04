@@ -309,7 +309,7 @@ fn block_largest(
     }
     let block = (count + 2).min(available);
     let mut m = (2 * (count + 1) + 1)
-        .max((n as f64).sqrt() as usize)
+        .max(n.isqrt())
         .clamp(MIN_BASIS, MAX_BASIS)
         .max(3 * block)
         .min(available);
@@ -1126,7 +1126,7 @@ mod reference {
         v.as_array()
             .unwrap()
             .iter()
-            .map(|x| x.as_u64().unwrap() as usize)
+            .map(|x| usize::try_from(x.as_u64().unwrap()).unwrap())
             .collect()
     }
 

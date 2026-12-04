@@ -15,14 +15,20 @@ pub(crate) fn metric_distance(
     }
 }
 
+/// Euclidean distance, accumulated with `hypot` so intermediates do not
+/// overflow or underflow.
 pub fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     crate::pairwise::euclidean_hypot(a, b)
 }
 
+/// Manhattan distance, the sum of absolute coordinate differences.
 pub fn manhattan(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     a.iter().zip(b.iter()).map(|(&x, &y)| (x - y).abs()).sum()
 }
 
+/// Cosine distance, `1 - cos(a, b)`, computed from scale-normalized vectors
+/// and clamped to `[0, 2]`. Two zero vectors are at distance 0, and a zero
+/// vector is at distance 1 from any nonzero one.
 pub fn cosine(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     let scale_a = a.iter().fold(0.0_f64, |m, &x| m.max(x.abs()));
     let scale_b = b.iter().fold(0.0_f64, |m, &x| m.max(x.abs()));
@@ -47,6 +53,8 @@ pub fn cosine(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     }
 }
 
+/// Symmetric `n_samples x n_samples` matrix of distances between the rows of
+/// `data` under `metric`.
 pub fn pairwise_distances(data: ArrayView2<'_, f64>, metric: DistanceMetric) -> Array2<f64> {
     crate::pairwise::symmetric_matrix(data.nrows(), |i, j| {
         metric_distance(metric, data.row(i), data.row(j))

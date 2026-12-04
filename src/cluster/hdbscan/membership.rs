@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::condensed_tree::CondensedNode;
 
-pub fn membership_probabilities(
+pub(crate) fn membership_probabilities(
     condensed_tree: &[CondensedNode],
     labels: &[i32],
     n_samples: usize,
@@ -21,12 +21,12 @@ pub fn membership_probabilities(
 
     let mut probabilities = vec![0.0; n_samples];
     for i in 0..n_samples {
-        let label = labels[i];
-        if label < 0 {
+        // Noise (label -1) has probability 0.
+        let Ok(label) = usize::try_from(labels[i]) else {
             continue;
-        }
+        };
         if let Some(&lam) = point_lambda.get(&i) {
-            let death = cluster_deaths.get(label as usize).copied().unwrap_or(lam);
+            let death = cluster_deaths.get(label).copied().unwrap_or(lam);
             probabilities[i] = if lam.is_infinite() || death == 0.0 {
                 1.0
             } else if !death.is_finite() {

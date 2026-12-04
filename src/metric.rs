@@ -16,9 +16,12 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DistanceMetric {
+    /// Euclidean (L2) distance. The default.
     #[default]
     Euclidean,
+    /// Cosine distance, one minus the cosine similarity; in `[0, 2]`.
     Cosine,
+    /// Manhattan (L1) distance, the sum of absolute coordinate differences.
     Manhattan,
 }
 
@@ -26,10 +29,19 @@ pub enum DistanceMetric {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum DistanceError {
+    /// The two vectors have different lengths.
     #[error("vectors have different lengths: {expected} and {got}")]
-    FeatureMismatch { expected: usize, got: usize },
+    FeatureMismatch {
+        /// Length of the first vector.
+        expected: usize,
+        /// Length of the second vector.
+        got: usize,
+    },
+    /// Either vector contains NaN or infinite values.
     #[error("input contains non-finite values")]
     NonFiniteInput,
+    /// The distance between finite vectors is too large to represent as a
+    /// finite `f64`.
     #[error("distance exceeds floating-point range")]
     Overflow,
 }

@@ -14,23 +14,34 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum MdsError {
+    /// Input has zero samples.
     #[error("input has zero samples")]
     EmptyInput,
+    /// Feature input has zero columns.
     #[error("input has zero features")]
     ZeroFeatures,
+    /// `n_components` is zero or exceeds the number of samples.
     #[error("n_components must be in 1..={n_samples}, got {n_components}")]
     InvalidComponents {
+        /// Requested number of output dimensions.
         n_components: usize,
+        /// Number of samples in the input.
         n_samples: usize,
     },
+    /// The distance matrix is not square.
     #[error("distance matrix must be square")]
     NonSquareDistances,
+    /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
+    /// Distances are negative, asymmetric or have a nonzero diagonal beyond
+    /// the roundoff tolerance of [`Mds::fit_transform_distances`].
     #[error("distances must be nonnegative, symmetric and zero-diagonal")]
     InvalidDistances,
+    /// A distance, its square or the embedding is not representable in `f64`.
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
+    /// The symmetric eigendecomposition did not converge.
     #[error("symmetric eigendecomposition did not converge")]
     NoConvergence,
 }
@@ -64,6 +75,7 @@ impl Mds {
     }
 
     /// Set the number of output dimensions, in `1..=n_samples`.
+    #[must_use]
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self

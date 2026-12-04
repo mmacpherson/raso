@@ -11,24 +11,41 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum PpcaError {
+    /// Input has fewer than two samples or zero features.
     #[error("PPCA requires at least two samples and one feature")]
     InvalidShape,
+    /// `n_components` is zero, at least `n_features`, or at least `n_samples`.
     #[error(
         "n_components must be positive, less than n_features, and less than n_samples, got {0}"
     )]
     InvalidComponents(usize),
+    /// `max_iter` is zero or `tol` is not finite and positive.
     #[error("max_iter must be positive and tol must be finite and positive")]
     InvalidOptimization,
+    /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
+    /// `transform`, `inverse_transform` or `observation_mean` was called
+    /// before a successful fit.
     #[error("model has not been fitted")]
     NotFitted,
     #[error("input has {got} features, expected {expected}")]
-    FeatureMismatch { expected: usize, got: usize },
+    /// Input has the wrong number of columns: features for `transform`,
+    /// components for `inverse_transform` and `observation_mean`.
+    FeatureMismatch {
+        /// Required number of columns.
+        expected: usize,
+        /// Number of columns in the input.
+        got: usize,
+    },
+    /// A likelihood, parameter or output is not finite in `f64`.
     #[error("numerical result is outside the finite f64 range")]
     NumericalOverflow,
+    /// The fitted noise variance is not positive or the latent covariance
+    /// `W'W + noise I` is not positive definite.
     #[error("fitted noise variance or latent covariance is not positive definite")]
     NotPositiveDefinite,
+    /// The symmetric eigensolver did not converge.
     #[error("symmetric eigensolver did not converge")]
     NoConvergence,
 }
@@ -69,6 +86,7 @@ pub enum PpcaStop {
     MaxIter,
 }
 
+#[derive(Debug)]
 struct FittedState {
     mean: Array1<f64>,
     components: Array2<f64>,
@@ -112,6 +130,7 @@ struct FittedState {
 /// [`Ppca::converged`] report which happened.
 ///
 /// Reference: Tipping & Bishop (1999), section 3.2 and Appendix B.
+#[derive(Debug)]
 pub struct Ppca {
     n_components: usize,
     max_iter: usize,
@@ -136,6 +155,8 @@ const STALL_STEP: f64 = 1e-8;
 const LIKELIHOOD_SLACK: f64 = 1e-10;
 
 impl Ppca {
+    /// Create an unfitted closed-form model with two components, `max_iter`
+    /// 500, `tol` 1e-6 and seed 0.
     pub fn new() -> Self {
         Self {
             n_components: 2,
@@ -147,12 +168,16 @@ impl Ppca {
         }
     }
 
+    /// Set the latent dimensionality (default 2), less than both `n_features`
+    /// and `n_samples` (validated when fitting).
+    #[must_use]
     pub fn n_components(mut self, value: usize) -> Self {
         self.n_components = value;
         self
     }
 
     /// Parameter estimation method; [`PpcaSolver::ClosedForm`] by default.
+    #[must_use]
     pub fn solver(mut self, value: PpcaSolver) -> Self {
         self.solver = value;
         self
@@ -160,6 +185,7 @@ impl Ppca {
 
     /// EM iteration limit. Validated (must be positive) for every solver,
     /// but only EM uses it.
+    #[must_use]
     pub fn max_iter(mut self, value: usize) -> Self {
         self.max_iter = value;
         self
@@ -174,17 +200,20 @@ impl Ppca {
     /// the step itself and the geometric-series estimate of the distance still
     /// to travel are both within `tol`. Validated (finite and positive) for
     /// every solver, but only EM uses it.
+    #[must_use]
     pub fn tol(mut self, value: f64) -> Self {
         self.tol = value;
         self
     }
 
     /// Seed for EM's random initial loadings; unused by the closed form.
+    #[must_use]
     pub fn random_state(mut self, value: u64) -> Self {
         self.seed = value;
         self
     }
 
+    /// Training feature means.
     pub fn mean(&self) -> Option<&Array1<f64>> {
         self.state.as_ref().map(|s| &s.mean)
     }
@@ -198,6 +227,7 @@ impl Ppca {
         self.state.as_ref().map(|s| &s.components)
     }
 
+    /// Fitted isotropic noise variance, in squared input units.
     pub fn noise_variance(&self) -> Option<f64> {
         self.state.as_ref().map(|s| s.noise_variance)
     }
@@ -229,11 +259,14 @@ impl Ppca {
         self.state.as_ref().map(|s| s.n_iter)
     }
 
+    /// Fit and return the posterior latent means of the training samples.
     pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
         self.fit(data)?;
         self.transform(data)
     }
 
+    /// Fit the model with the configured solver. A failed fit keeps the
+    /// previous fitted state.
     pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, PpcaError> {
         let (n, d) = data.dim();
         let k = self.n_components;
@@ -397,6 +430,8 @@ impl Ppca {
         })
     }
 
+    /// Posterior latent means `M^-1 W'(x - mean)`, shape
+    /// `(n_samples, n_components)`.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
         let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
         check_columns(data, state.mean.len())?;

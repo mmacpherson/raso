@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use super::nn::NnIndex;
 
 /// Sparse weighted graph representing the fuzzy simplicial set.
+#[derive(Debug)]
 pub struct FuzzyGraph {
+    /// Number of vertices, one per input sample.
     pub n_vertices: usize,
     /// (row, col, weight) triples — symmetric after set union.
     pub edges: Vec<(usize, usize, f64)>,
