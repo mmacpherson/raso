@@ -181,10 +181,11 @@ impl Default for Pacmap {
     }
 }
 impl Pacmap {
-    /// Create an unfitted model with pacmap 0.9.1's defaults: 2 components,
-    /// 10 neighbours, `mn_ratio` 0.5, `fp_ratio` 2.0, learning rate 1.0,
-    /// phases of 100, 100 and 250 iterations, seed 0, SVD reduction on and the
-    /// PCA start.
+    /// Create an unfitted model with raso's defaults: 2 components, 10
+    /// neighbours, `mn_ratio` 0.5, `fp_ratio` 2.0, learning rate 1.0, phases
+    /// of 100, 100 and 250 iterations, SVD reduction on and the PCA start, as
+    /// in pacmap 0.9.1; and seed 0, raso's own choice for deterministic
+    /// results (pacmap's `random_state` defaults to `None`).
     pub fn new() -> Self {
         Self {
             n_components: 2,
@@ -564,7 +565,10 @@ fn pca_start(
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "counts are nonnegative, finite and at most n before each cast"
+    reason = "ratios are validated finite and nonnegative, so every product is \
+              nonnegative; the casts deliberately saturate (an overflowing product \
+              becomes usize::MAX) and truncate, and each count is then clamped to \
+              n - 1 or rebalanced to sum to at most n"
 )]
 fn pair_counts(
     n: usize,

@@ -7,7 +7,8 @@ use thiserror::Error;
 pub enum Kernel {
     /// Gaussian kernel `exp(-gamma * |x - y|²)`; the default, with `gamma = 1`.
     Rbf {
-        /// Positive, finite inverse length scale.
+        /// Positive, finite scale on squared distances, in inverse squared
+        /// input units: the kernel falls to `1/e` at distance `1/sqrt(gamma)`.
         gamma: f64,
     },
     /// Polynomial kernel `(gamma * <x, y> + coef0)^degree`.
