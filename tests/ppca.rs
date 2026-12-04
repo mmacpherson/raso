@@ -48,7 +48,7 @@ fn close(a: &Array2<f64>, b: &Array2<f64>, tol: f64) {
 }
 
 fn assert_likelihood_ascent(model: &PpcaModel) {
-    let history = model.log_likelihood_history();
+    let history = model.log_likelihood_history().as_slice().unwrap();
     assert!(
         history.len() >= 2,
         "must expose initial and updated likelihoods"
@@ -75,7 +75,17 @@ fn em_matches_closed_form_ml_covariance_and_noise() {
     assert_likelihood_ascent(&ppca);
     let exact =
         -4.0 * (4.0 * (2.0 * std::f64::consts::PI).ln() + (9.0_f64 * 4.0 * 0.75 * 0.75).ln() + 4.0);
-    assert!((ppca.log_likelihood_history().last().unwrap() - exact).abs() < 1e-5);
+    assert!(
+        (ppca
+            .log_likelihood_history()
+            .as_slice()
+            .unwrap()
+            .last()
+            .unwrap()
+            - exact)
+            .abs()
+            < 1e-5
+    );
 }
 
 #[test]
@@ -83,7 +93,7 @@ fn likelihood_improves_from_initialization() {
     let ppca = em_model(2);
     let ppca = ppca.fit(diagonal_fixture().view()).unwrap();
     assert_likelihood_ascent(&ppca);
-    let history = ppca.log_likelihood_history();
+    let history = ppca.log_likelihood_history().as_slice().unwrap();
     assert!(history.last().unwrap() > &history[0]);
 }
 
@@ -131,7 +141,17 @@ fn more_latent_dimensions_improve_maximum_likelihood() {
     let one = one.fit(x.view()).unwrap();
     let two = two.fit(x.view()).unwrap();
     assert!(
-        two.log_likelihood_history().last().unwrap() > one.log_likelihood_history().last().unwrap()
+        two.log_likelihood_history()
+            .as_slice()
+            .unwrap()
+            .last()
+            .unwrap()
+            > one
+                .log_likelihood_history()
+                .as_slice()
+                .unwrap()
+                .last()
+                .unwrap()
     );
 }
 
@@ -148,7 +168,10 @@ fn seeded_fit_is_repeatable() {
     let a = a.fit(x.view()).unwrap();
     let b = b.fit(x.view()).unwrap();
     assert_eq!(a.noise_variance(), b.noise_variance());
-    assert_eq!(a.log_likelihood_history(), b.log_likelihood_history());
+    assert_eq!(
+        a.log_likelihood_history().as_slice().unwrap(),
+        b.log_likelihood_history().as_slice().unwrap()
+    );
 }
 
 #[test]
@@ -207,7 +230,13 @@ fn constant_and_rank_deficient_inputs_remain_finite() {
         assert!(z.iter().all(|v| v.is_finite()));
         assert!(ppca.components().iter().all(|v| v.is_finite()));
         assert!(ppca.noise_variance().is_finite() && ppca.noise_variance() > 0.0);
-        assert!(ppca.log_likelihood_history().iter().all(|v| v.is_finite()));
+        assert!(
+            ppca.log_likelihood_history()
+                .as_slice()
+                .unwrap()
+                .iter()
+                .all(|v| v.is_finite())
+        );
         assert!(
             ppca.inverse_transform(z.view())
                 .unwrap()
@@ -356,7 +385,7 @@ fn closed_form_is_the_default_and_exact() {
     close(&marginal_covariance(&ppca), &expected, 1e-12);
     let exact =
         -4.0 * (4.0 * (2.0 * std::f64::consts::PI).ln() + (9.0_f64 * 4.0 * 0.75 * 0.75).ln() + 4.0);
-    let history = ppca.log_likelihood_history();
+    let history = ppca.log_likelihood_history().as_slice().unwrap();
     assert_eq!(history.len(), 1);
     assert!((history[0] - exact).abs() < 1e-12 * exact.abs());
     // Loadings are signed eigenvectors scaled by sqrt(eigenvalue - noise).
@@ -408,7 +437,7 @@ fn em_iteration_cap_is_reported() {
     assert_eq!(em.stop_reason(), PpcaStop::MaxIter);
     assert!(!em.converged());
     assert_eq!(em.n_iter(), 2);
-    assert_eq!(em.log_likelihood_history().len(), 3);
+    assert_eq!(em.log_likelihood_history().as_slice().unwrap().len(), 3);
 }
 
 #[test]
@@ -420,8 +449,13 @@ fn closed_form_with_fewer_samples_than_features_matches_em() {
     let em = em.fit(x.view()).unwrap();
     let error = max_relative_difference(&marginal_covariance(&em), &marginal_covariance(&exact));
     assert!(error <= 1e-9, "covariance error {error}");
-    let em_likelihood = *em.log_likelihood_history().last().unwrap();
-    let exact_likelihood = exact.log_likelihood_history()[0];
+    let em_likelihood = *em
+        .log_likelihood_history()
+        .as_slice()
+        .unwrap()
+        .last()
+        .unwrap();
+    let exact_likelihood = exact.log_likelihood_history().as_slice().unwrap()[0];
     assert!(exact_likelihood >= em_likelihood - 1e-9 * exact_likelihood.abs());
 }
 
@@ -501,7 +535,7 @@ proptest! {
             if solver == PpcaSolver::Em {
                 assert_likelihood_ascent(&ppca);
             } else {
-                prop_assert_eq!(ppca.log_likelihood_history().len(), 1);
+                prop_assert_eq!(ppca.log_likelihood_history().as_slice().unwrap().len(), 1);
             }
         }
     }

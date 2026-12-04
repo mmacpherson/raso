@@ -93,7 +93,7 @@ pub struct PpcaModel {
     reconstruction: Array2<f64>,
     scale: f64,
     noise_variance: f64,
-    history: Vec<f64>,
+    history: Array1<f64>,
     solver: PpcaSolver,
     stop: PpcaStop,
     n_iter: usize,
@@ -255,7 +255,7 @@ impl Ppca {
             stop,
             n_iter,
         } = fit;
-        let history: Vec<f64> = history.into_iter().map(|v| v - jacobian).collect();
+        let history: Array1<f64> = history.into_iter().map(|v| v - jacobian).collect();
         // One noise-level rule for every method: the largest variance is the
         // largest W'W eigenvalue plus the noise (exact for the closed form).
         let largest_variance = symmetric_eigen(w.t().dot(&w))
@@ -394,7 +394,7 @@ impl PpcaModel {
     /// Total log likelihood. For EM: at initialization, then after each
     /// accepted update (non-decreasing up to rounding). For the closed form:
     /// one entry, the maximized likelihood.
-    pub fn log_likelihood_history(&self) -> &[f64] {
+    pub fn log_likelihood_history(&self) -> &Array1<f64> {
         &self.history
     }
 

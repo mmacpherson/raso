@@ -282,6 +282,18 @@ impl GaussianMixture {
         })?;
         Ok(GaussianMixtureModel { state })
     }
+    /// Fit the mixture to `data` and return the most likely component of each
+    /// training sample: [`fit`](Self::fit) followed by
+    /// [`GaussianMixtureModel::predict`] on the same rows.
+    ///
+    /// scikit-learn 1.9.1's `GaussianMixture.fit_predict` ends with a final
+    /// E step for the same reason, so that its labels always equal
+    /// `fit(X).predict(X)`. The mixture model stores no training labels, so
+    /// this is a prediction from the fitted parameters, not a by-product of
+    /// the fit.
+    pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
+        self.fit(data)?.predict(data)
+    }
     fn validated_init(&self, d: usize) -> Result<Init, ClusterError> {
         let k = self.n_components;
         let mut init = Init::default();

@@ -121,7 +121,7 @@ pub fn hdbscan_fit(
     let output = HdbscanOutput {
         probabilities: result.probabilities().to_vec(),
         cluster_persistence: result.cluster_persistence().to_vec(),
-        labels: result.into_labels(),
+        labels: result.into_labels().to_vec(),
     };
     serde_wasm_bindgen::to_value(&output).map_err(|e| JsValue::from_str(&e.to_string()))
 }

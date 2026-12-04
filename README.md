@@ -123,7 +123,7 @@ In 0.3.0 each algorithm has its own feature (`pca`, `umap`, `kmeans` and so on, 
 
 ### Parameters and fitted models
 
-From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `KMeans`, ...) holds only settings, with builder setters, and is `Clone`, `Debug` and `Default`. `fit(&self, x)` returns `Result<Model, Error>`: the model type (`PcaModel`, `UmapModel`, `KMeansModel`, ...) holds the fitted results behind plain getters and has the out-of-sample methods (`transform`, `inverse_transform`, `predict`, ...), and nothing else. A model has no setters, so its results and its `transform` cannot change after fitting, and one parameters value can fit many datasets. The conveniences `fit_transform`, `fit_predict`, `fit_transform_distances` (MDS) and `fit_transform_affinity` (spectral embedding) remain and return owned arrays.
+From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `KMeans`, ...) holds only settings, with builder setters, and is `Clone`, `Debug` and `Default`. `fit(&self, x)` returns `Result<Model, Error>`: the model type (`PcaModel`, `UmapModel`, `KMeansModel`, ...) holds the fitted results behind plain getters and has the out-of-sample methods (`transform`, `inverse_transform`, `predict`, ...), and nothing else. A model has no setters, so its results and its `transform` cannot change after fitting, and one parameters value can fit many datasets. The conveniences `fit_transform` (projections), `fit_predict` (all five clusterers), `fit_transform_distances` (MDS) and `fit_transform_affinity` (spectral embedding) remain and return owned arrays. Every clusterer's labels are an `Array1<i32>`.
 
 | 0.3 | 0.4 |
 | --- | --- |
@@ -134,9 +134,12 @@ From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `K
 | `mds.fit_transform_distances(d)?` then `mds.eigenvalues()` | `let m = Mds::new().fit_distances(d)?; m.embedding(); m.eigenvalues()` |
 | `spectral.fit_transform_affinity(a)?` then `spectral.affinity()` | `let m = SpectralEmbedding::new().fit_affinity(a)?; m.affinity()` |
 | `let mut k = KMeans::new(); k.fit(x)?; k.labels().unwrap()` | `let m = KMeans::new().fit(x)?; m.labels()` |
-| `KMeans::new().fit_predict(x)` | unchanged |
+| `KMeans::new().fit_predict(x)` | unchanged (DBSCAN and agglomerative too) |
+| `gmm.fit(x)?; gmm.predict(x)?` for training labels | also `GaussianMixture::new().fit_predict(x)?`, which is `fit` then `predict` on the same rows (as scikit-learn's `fit_predict`) |
 | `gmm.fit(x)?; gmm.predict(y)?; gmm.converged()` | `let m = GaussianMixture::new().fit(x)?; m.predict(y)?; m.converged()` |
-| `let r = Hdbscan::new().fit(x)?; r.labels` | `let m = Hdbscan::new().fit(x)?; m.labels()` (`HdbscanResult` is now `HdbscanModel`) |
+| `let r = Hdbscan::new().fit(x)?; r.labels` | `let m = Hdbscan::new().fit(x)?; m.labels()`, or `Hdbscan::new().fit_predict(x)?` (`HdbscanResult` is now `HdbscanModel`; `labels`, `probabilities` and `cluster_persistence` are `Array1`, not `Vec`) |
+| `ppca.log_likelihood_history()` returned `&[f64]` (0.4 development) | `m.log_likelihood_history()` returns `&Array1<f64>` |
+| `pacmap.pairs().unwrap().neighbors` (a public `Vec<[usize; 2]>` field; also `mid_near`, `further`) | `m.pairs().neighbors()`: a getter returning an `(m, 2)` `Array2<usize>` of `[i, j]` rows, as in the Python binding |
 | `match e { PcaError::NotFitted => .. }` | removed from every error enum |
 | `umap.n_neighbors(..)` after `fit` changed what `transform` used | `UmapModel::transform` uses the settings of its fit |
 | `raso::projection::umap::{graph, layout, nn, distance}`, `raso::projection::tsne::{affinity, distance}`, `raso::cluster::hdbscan::distance`, `pacmap::{phase_weights, pair_objective_gradient, PairKind}`, `tsne::joint_probabilities` | no longer public; the `DistanceMetric` enums stay public |

@@ -1625,3 +1625,92 @@ use raso::projection::pacmap::phase_weights;
 # Ok(())
 # }
 ```
+
+## HDBSCAN results are ndarray arrays, like the other clusterers
+
+The labels of `HdbscanModel` are an `Array1<i32>`, as for `KMeansModel`, `DbscanModel` and
+`AgglomerativeModel`:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Hdbscan::new().min_cluster_size(2).fit(x.view())?;
+let _: &ndarray::Array1<i32> = model.labels();
+# Ok(())
+# }
+```
+
+The slice type it had before this change, rejected:
+
+```compile_fail,E0308
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Hdbscan::new().min_cluster_size(2).fit(x.view())?;
+let _: &[i32] = model.labels();
+# Ok(())
+# }
+```
+
+## Array results of the other models are ndarray arrays too
+
+The PPCA likelihood history is an `Array1<f64>`:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Ppca::new().n_components(1).fit(x.view())?;
+let _: &ndarray::Array1<f64> = model.log_likelihood_history();
+# Ok(())
+# }
+```
+
+The slice type it had before this change, rejected:
+
+```compile_fail,E0308
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Ppca::new().n_components(1).fit(x.view())?;
+let _: &[f64] = model.log_likelihood_history();
+# Ok(())
+# }
+```
+
+PaCMAP's pairs are `(m, 2)` arrays read through getters:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Pacmap::new().n_neighbors(1).num_iters([1, 0, 0]).fit(x.view())?;
+let _: &ndarray::Array2<usize> = model.pairs().neighbors();
+# Ok(())
+# }
+```
+
+The public field they used to be, rejected:
+
+```compile_fail,E0616
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Pacmap::new().n_neighbors(1).num_iters([1, 0, 0]).fit(x.view())?;
+let _ = &model.pairs().neighbors;
+# Ok(())
+# }
+```

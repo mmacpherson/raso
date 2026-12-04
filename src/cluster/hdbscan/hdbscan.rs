@@ -1,4 +1,4 @@
-use ndarray::ArrayView2;
+use ndarray::{Array1, ArrayView2};
 
 use super::condensed_tree::build_condensed_tree;
 use super::core_distance::{core_distances, pairwise_distances};
@@ -12,19 +12,19 @@ use super::mst::minimum_spanning_tree;
 /// membership probabilities and cluster persistence.
 #[derive(Debug, Clone)]
 pub struct HdbscanModel {
-    labels: Vec<i32>,
-    probabilities: Vec<f64>,
-    cluster_persistence: Vec<f64>,
+    labels: Array1<i32>,
+    probabilities: Array1<f64>,
+    cluster_persistence: Array1<f64>,
 }
 
 impl HdbscanModel {
     /// Cluster label per sample. -1 = noise.
-    pub fn labels(&self) -> &[i32] {
+    pub fn labels(&self) -> &Array1<i32> {
         &self.labels
     }
 
     /// Membership strength per sample. 0.0 for noise.
-    pub fn probabilities(&self) -> &[f64] {
+    pub fn probabilities(&self) -> &Array1<f64> {
         &self.probabilities
     }
 
@@ -35,12 +35,12 @@ impl HdbscanModel {
     /// that cluster's own stability. Under EOM, hdbscan 0.8.44 instead
     /// reports the propagated sum of its children's stabilities, so the two
     /// differ for such clusters; labels and probabilities are unaffected.
-    pub fn cluster_persistence(&self) -> &[f64] {
+    pub fn cluster_persistence(&self) -> &Array1<f64> {
         &self.cluster_persistence
     }
 
     /// The cluster labels, consuming the model.
-    pub fn into_labels(self) -> Vec<i32> {
+    pub fn into_labels(self) -> Array1<i32> {
         self.labels
     }
 }
@@ -211,9 +211,9 @@ impl Hdbscan {
         // Fewer points than min_cluster_size cannot form any valid cluster.
         if n < self.min_cluster_size {
             return Ok(HdbscanModel {
-                labels: vec![-1; n],
-                probabilities: vec![0.0; n],
-                cluster_persistence: vec![],
+                labels: Array1::from_elem(n, -1),
+                probabilities: Array1::zeros(n),
+                cluster_persistence: Array1::zeros(0),
             });
         }
 
@@ -240,9 +240,15 @@ impl Hdbscan {
         let probabilities = membership_probabilities(&condensed, &labels, n, &cluster_deaths);
 
         Ok(HdbscanModel {
-            labels,
-            probabilities,
-            cluster_persistence: persistence,
+            labels: Array1::from_vec(labels),
+            probabilities: Array1::from_vec(probabilities),
+            cluster_persistence: Array1::from_vec(persistence),
         })
+    }
+
+    /// Cluster `data` and return the label of each sample (-1 for noise):
+    /// [`fit`](Self::fit) followed by [`HdbscanModel::into_labels`].
+    pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, HdbscanError> {
+        Ok(self.fit(data)?.into_labels())
     }
 }

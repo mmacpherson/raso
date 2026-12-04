@@ -3,6 +3,17 @@ use proptest::prelude::*;
 use raso::__internal::{PairKind, pair_objective_gradient, phase_weights};
 use raso::projection::pacmap::Pacmap;
 
+/// The rows of an `(m, 2)` pair array as `[i, j]` pairs, the layout the
+/// assertions below were written against.
+trait PairList {
+    fn list(&self) -> Vec<[usize; 2]>;
+}
+impl PairList for ndarray::Array2<usize> {
+    fn list(&self) -> Vec<[usize; 2]> {
+        self.rows().into_iter().map(|r| [r[0], r[1]]).collect()
+    }
+}
+
 fn cloud(n: usize) -> Array2<f64> {
     Array2::from_shape_fn((n, 3), |(i, j)| ((i * (j + 3) + j * j) as f64).sin())
 }
@@ -63,10 +74,14 @@ fn sampled_pairs_respect_classes_counts_and_seed() {
     let b = b.fit(x.view()).unwrap();
     let p = a.pairs();
     assert_eq!(p, b.pairs());
-    assert_eq!(p.neighbors.len(), 40 * 3);
-    assert_eq!(p.mid_near.len(), 40 * 2);
-    assert_eq!(p.further.len(), 40 * 6);
-    for pairs in [&p.neighbors, &p.mid_near, &p.further] {
+    assert_eq!(p.neighbors().list().len(), 40 * 3);
+    assert_eq!(p.mid_near().list().len(), 40 * 2);
+    assert_eq!(p.further().list().len(), 40 * 6);
+    for pairs in [
+        &p.neighbors().list(),
+        &p.mid_near().list(),
+        &p.further().list(),
+    ] {
         for &[i, j] in pairs {
             assert_ne!(i, j);
             assert!(i < 40 && j < 40);
@@ -79,8 +94,8 @@ fn sampled_pairs_respect_classes_counts_and_seed() {
             assert_eq!(js.len(), n);
         }
     }
-    for pair in &p.further {
-        assert!(!p.neighbors.contains(pair));
+    for pair in &p.further().list() {
+        assert!(!p.neighbors().list().contains(pair));
     }
 }
 
@@ -103,7 +118,7 @@ fn fits_tiny_and_duplicate_inputs_without_sampling_loops() {
         let model = model.fit(x.view()).unwrap();
         assert_eq!(y.dim(), (n, 2));
         assert!(y.iter().all(|v| v.is_finite()));
-        for &[i, j] in &model.pairs().further {
+        for &[i, j] in &model.pairs().further().list() {
             assert_ne!(i, j);
         }
     }
@@ -218,7 +233,7 @@ fn local_density_scaled_neighbor_fixture() {
     // Independently evaluated d²/(sigma_i sigma_j), sigma = mean fourth-sixth
     // distances. Not ordinary kNN: point 10 selects point 20 ahead of point 4.
     assert_eq!(
-        model.pairs().neighbors,
+        model.pairs().neighbors().list(),
         vec![
             [0, 1],
             [0, 2],
@@ -255,7 +270,7 @@ fn widely_separated_outlier_does_not_turn_distinct_neighbors_into_ties() {
     ];
     let model = fast().n_neighbors(1);
     let model = model.fit(x.view()).unwrap();
-    assert_eq!(model.pairs().neighbors[0], [0, 2]);
+    assert_eq!(model.pairs().neighbors().list()[0], [0, 2]);
 }
 
 #[test]
@@ -283,7 +298,7 @@ fn choosing_an_outlier_as_first_row_does_not_erase_local_geometry() {
     ];
     let model = fast().n_neighbors(1);
     let model = model.fit(x.view()).unwrap();
-    assert_eq!(model.pairs().neighbors[1], [1, 3]);
+    assert_eq!(model.pairs().neighbors().list()[1], [1, 3]);
 }
 
 #[test]

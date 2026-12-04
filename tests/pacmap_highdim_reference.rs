@@ -12,6 +12,17 @@ use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;
 
+/// The rows of an `(m, 2)` pair array as `[i, j]` pairs, the layout the
+/// assertions below were written against.
+trait PairList {
+    fn list(&self) -> Vec<[usize; 2]>;
+}
+impl PairList for ndarray::Array2<usize> {
+    fn list(&self) -> Vec<[usize; 2]> {
+        self.rows().into_iter().map(|r| [r[0], r[1]]).collect()
+    }
+}
+
 const START_TOL: f64 = 1e-9;
 
 fn splitmix64(x: u64) -> u64 {
@@ -53,7 +64,7 @@ fn input(fixture: &Value) -> Array2<f64> {
 fn neighbor_lists(x: &Array2<f64>, model: Pacmap) -> Vec<Vec<usize>> {
     let model = model.num_iters([1, 0, 0]);
     let model = model.fit(x.view()).expect("fit");
-    let pairs = &model.pairs().neighbors;
+    let pairs = &model.pairs().neighbors().list();
     pairs
         .chunks(pairs.len() / x.nrows())
         .map(|c| c.iter().map(|p| p[1]).collect())
