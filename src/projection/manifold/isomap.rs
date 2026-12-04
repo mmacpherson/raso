@@ -203,3 +203,45 @@ impl IsomapModel {
         Ok(squared)
     }
 }
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    /// Training samples on a line at 0, 1, 3, 6, where geodesics are plain
+    /// distances. A new row reaches sample j through one of its nearest
+    /// training samples k: |row - x_k| + |x_k - x_j|.
+    fn extended(neighbors: usize, row: f64) -> Vec<f64> {
+        let x = array![[0.0], [1.0], [3.0], [6.0]];
+        let model = Isomap::new()
+            .n_neighbors(neighbors)
+            .n_components(1)
+            .fit(x.view())
+            .unwrap();
+        model
+            .extended_squared_geodesics(array![row].view())
+            .unwrap()
+            .into_iter()
+            .map(|v| v.sqrt() * model.scale)
+            .collect()
+    }
+
+    fn close(actual: &[f64], expected: [f64; 4]) {
+        assert_eq!(actual.len(), 4);
+        for (a, e) in actual.iter().zip(expected) {
+            assert!((a - e).abs() < 1e-12, "{actual:?} against {expected:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_row_takes_the_shortest_route_through_its_neighbours() {
+        // Neighbours of 2 are the samples at 1 and 3.
+        close(&extended(2, 2.0), [2.0, 1.0, 1.0, 4.0]);
+    }
+
+    #[test]
+    fn only_the_nearest_training_samples_are_entry_points() {
+        close(&extended(1, -1.0), [1.0, 2.0, 4.0, 7.0]);
+    }
+}

@@ -427,3 +427,65 @@ fn student_t(y: &Array2<f64>, q_num: &mut Array2<f64>) -> Result<f64, TsneError>
         Err(TsneError::NumericalOverflow)
     }
 }
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    /// Layout 0, 1, 3 on a line: Student-t numerators 1/2, 1/10 and 1/5.
+    #[test]
+    fn student_t_numerators_and_normalizer() {
+        let mut q = Array2::from_elem((3, 3), f64::NAN);
+        let sum = student_t(&array![[0.0], [1.0], [3.0]], &mut q).unwrap();
+        let want = array![[0.0, 0.5, 0.1], [0.5, 0.0, 0.2], [0.1, 0.2, 0.0]];
+        assert!((&q - &want).iter().all(|v| v.abs() < 1e-15), "{q}");
+        assert!((sum - 1.6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn student_t_reports_an_overflowing_distance() {
+        let mut q = Array2::zeros((2, 2));
+        let outcome = student_t(&array![[-1e200], [1e200]], &mut q);
+        assert!(matches!(outcome, Err(TsneError::NumericalOverflow)));
+    }
+
+    fn state(velocity: Array2<f64>, gains: Array2<f64>) -> Descent {
+        Descent {
+            y: array![[0.0], [1.0], [3.0]],
+            velocity,
+            gains,
+            grad: Array2::zeros((3, 1)),
+            q_num: Array2::zeros((3, 3)),
+        }
+    }
+
+    /// One iteration by hand. Q = (0.3125, 0.0625, 0.125); with exaggeration 2
+    /// the gradient is (-0.74, 0.455, 0.285).
+    #[test]
+    fn one_gradient_step_matches_the_hand_computed_values() {
+        let p = array![[0.0, 0.3, 0.1], [0.3, 0.0, 0.1], [0.1, 0.1, 0.0]];
+        let mut s = state(array![[-0.1], [-0.1], [0.1]], Array2::ones((3, 1)));
+        gradient_step(&p, &mut s, 2.0, 0.5, 10.0).unwrap();
+        let close = |a: &Array2<f64>, b: [f64; 3]| {
+            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-12), "{a}");
+        };
+        close(&s.grad, [-0.74, 0.455, 0.285]);
+        // Gains shrink where gradient and velocity agree in sign, else grow.
+        close(&s.gains, [0.8, 1.2, 0.8]);
+        close(&s.velocity, [5.87, -5.51, -2.23]);
+        // Positions 5.87, -4.51 and 0.77, re-centred on their mean 0.71.
+        close(&s.y, [5.16, -5.22, 0.06]);
+    }
+
+    #[test]
+    fn gains_do_not_shrink_below_their_floor() {
+        let p = array![[0.0, 0.3, 0.1], [0.3, 0.0, 0.1], [0.1, 0.1, 0.0]];
+        let mut s = state(
+            array![[-0.1], [0.1], [0.1]],
+            Array2::from_elem((3, 1), 0.01),
+        );
+        gradient_step(&p, &mut s, 2.0, 0.5, 10.0).unwrap();
+        assert!(s.gains.iter().all(|&g| g == 0.01), "{}", s.gains);
+    }
+}

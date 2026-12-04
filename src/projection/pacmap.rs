@@ -805,3 +805,103 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    /// Counts worked by hand from pacmap 0.9.1's rules, as `(neighbours,
+    /// candidates, mid-near, further)`.
+    #[test]
+    fn pair_counts_follow_the_reference_rules() {
+        assert_eq!(pair_counts(1000, 10, 0.5, 2.0), (10, 60, 5, 20));
+        // Ratios round half to even: 2.5 -> 2, 3.5 -> 4.
+        assert_eq!(pair_counts(1000, 5, 0.5, 2.0), (5, 55, 2, 10));
+        assert_eq!(pair_counts(1000, 7, 0.5, 2.0), (7, 57, 4, 14));
+        // 10 + 5 + 9 reaches n = 20, so all three are rebalanced from 20 / 3.5.
+        assert_eq!(pair_counts(20, 10, 0.5, 2.0), (5, 19, 2, 11));
+        // Rebalancing would leave no neighbour: the clamped counts stay.
+        assert_eq!(pair_counts(3, 10, 0.5, 2.0), (2, 2, 2, 0));
+    }
+
+    /// With at most seven samples the six-point draw is everyone else, so the
+    /// mid-near picks do not depend on the generator: the second closest, then
+    /// the second closest of the rest.
+    #[test]
+    fn sampled_pairs_follow_their_definitions() {
+        let at = [0.0_f64, 1.0, 3.0, 7.0, 15.0, 31.0, 63.0];
+        let x = Array2::from_shape_fn((7, 1), |(i, _)| at[i]);
+        let d = |i: usize, j: usize| (at[i] - at[j]).abs();
+        let by_distance = |i: usize| {
+            let mut others: Vec<usize> = (0..7).filter(|&j| j != i).collect();
+            others.sort_by(|&a, &b| d(i, a).total_cmp(&d(i, b)).then(a.cmp(&b)));
+            others
+        };
+        // Mean distance to the fourth to sixth nearest.
+        let sigma: Vec<f64> = (0..7)
+            .map(|i| by_distance(i)[3..6].iter().map(|&j| d(i, j)).sum::<f64>() / 3.0)
+            .collect();
+        for seed in 0..5 {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let pairs = sample_pairs(x.view(), 2, 1.0, 0.5, &mut rng).unwrap();
+            assert_eq!(pairs.neighbors.len(), 7 * 2);
+            assert_eq!(pairs.mid_near.len(), 7 * 2);
+            assert_eq!(pairs.further.len(), 7);
+            for i in 0..7 {
+                let mut scaled = by_distance(i);
+                scaled.sort_by(|&a, &b| {
+                    let score = |j: usize| d(i, j).powi(2) / (sigma[i] * sigma[j]);
+                    score(a).total_cmp(&score(b))
+                });
+                let near: Vec<[usize; 2]> = scaled[..2].iter().map(|&j| [i, j]).collect();
+                assert_eq!(pairs.neighbors[2 * i..2 * i + 2], near[..], "sample {i}");
+                let order = by_distance(i);
+                assert_eq!(
+                    pairs.mid_near[2 * i..2 * i + 2],
+                    [[i, order[1]], [i, order[2]]],
+                    "sample {i}"
+                );
+                let [from, to] = pairs.further[i];
+                assert_eq!(from, i);
+                assert!(to != i && !scaled[..2].contains(&to));
+            }
+        }
+    }
+
+    /// Adam with beta (0.9, 0.999), bias correction folded into the rate.
+    #[test]
+    fn adam_steps_match_the_update_rule() {
+        let g = array![[2.0, -0.5, 0.0]];
+        let mut position = array![[1.0, 1.0, 1.0]];
+        let mut adam = Adam::new(position.dim());
+        adam.step(&mut position, g.view(), 0.1).unwrap();
+        let first = |g: f64| {
+            let rate = 0.1 * 0.001_f64.sqrt() / 0.1;
+            rate * (0.1 * g) / ((0.001 * g * g).sqrt() + 1e-7)
+        };
+        for j in 0..3 {
+            let want = 1.0 - first(g[[0, j]]);
+            assert!((position[[0, j]] - want).abs() < 1e-12, "{position}");
+        }
+        assert_eq!(position[[0, 2]], 1.0, "a zero gradient moves nothing");
+        let before = position.clone();
+        adam.step(&mut position, g.view(), 0.1).unwrap();
+        let second = |g: f64| {
+            let rate = 0.1 * (1.0 - 0.999_f64 * 0.999).sqrt() / (1.0 - 0.9 * 0.9);
+            rate * (0.19 * g) / ((0.001_999 * g * g).sqrt() + 1e-7)
+        };
+        for j in 0..3 {
+            let want = before[[0, j]] - second(g[[0, j]]);
+            assert!((position[[0, j]] - want).abs() < 1e-12, "{position}");
+        }
+    }
+
+    #[test]
+    fn adam_reports_a_non_finite_gradient() {
+        let mut position = array![[0.0]];
+        let mut adam = Adam::new(position.dim());
+        let outcome = adam.step(&mut position, array![[f64::INFINITY]].view(), 0.1);
+        assert!(matches!(outcome, Err(PacmapError::NumericalOverflow)));
+    }
+}

@@ -852,3 +852,69 @@ mod tests {
         assert_eq!(noise_level_tolerance(3, 50, 1.0), 50.0 * f64::EPSILON);
     }
 }
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    /// Sample covariance (divisor n) diag(2, 0.5).
+    fn cross() -> Array2<f64> {
+        array![[2.0, 0.0], [-2.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+    }
+
+    /// With one component every matrix inverse in equations 27-28 is a scalar,
+    /// so the update has a closed value: from W = (1, 1), noise 1, M = 3,
+    /// W' = SW / (noise + W'SW / M) = (12/11, 3/11) and
+    /// noise' = (tr S - SW . W' / M) / 2 = 19/22.
+    #[test]
+    fn one_update_matches_the_hand_computed_values() {
+        let step = em_update(&cross(), &array![[1.0], [1.0]], 1.0, 1e-12).unwrap();
+        let (a, b, noise) = (12.0 / 11.0, 3.0 / 11.0, 19.0 / 22.0);
+        assert!((step.w[[0, 0]] - a).abs() < 1e-14, "{}", step.w);
+        assert!((step.w[[1, 0]] - b).abs() < 1e-14, "{}", step.w);
+        assert!((step.noise - noise).abs() < 1e-14, "{}", step.noise);
+        let g: f64 = a * a + b * b;
+        assert!((step.gram[[0, 0]] - g).abs() < 1e-14);
+        // Gaussian log likelihood with C = W W' + noise I, by the determinant
+        // lemma and the Sherman-Morrison formula.
+        let log_det = noise.ln() + (noise + g).ln();
+        let trace = 2.5 / noise - (2.0 * a * a + 0.5 * b * b) / (noise * (noise + g));
+        let want = -2.0 * (2.0 * (2.0 * std::f64::consts::PI).ln() + log_det + trace);
+        assert!(
+            (step.likelihood - want).abs() < 1e-12,
+            "{}",
+            step.likelihood
+        );
+    }
+
+    /// The maximum-likelihood solution is a fixed point: W = sqrt(2 - 0.5) e1,
+    /// noise 0.5.
+    #[test]
+    fn the_maximum_likelihood_solution_is_a_fixed_point() {
+        let w = array![[1.5_f64.sqrt()], [0.0]];
+        let step = em_update(&cross(), &w, 0.5, 1e-12).unwrap();
+        assert!((step.w[[0, 0]] - w[[0, 0]]).abs() < 1e-14);
+        assert!(step.w[[1, 0]].abs() < 1e-14);
+        assert!((step.noise - 0.5).abs() < 1e-14);
+    }
+
+    #[test]
+    fn the_updated_noise_does_not_go_below_the_floor() {
+        let step = em_update(&cross(), &array![[1.0], [1.0]], 1.0, 3.0).unwrap();
+        assert_eq!(step.noise, 3.0);
+    }
+
+    #[test]
+    fn noise_level_tolerance_scales_with_the_longer_side_and_the_variance() {
+        assert_eq!(
+            noise_level_tolerance(120, 4, 9.0),
+            120.0 * f64::EPSILON * 9.0
+        );
+        assert_eq!(
+            noise_level_tolerance(4, 120, 9.0),
+            120.0 * f64::EPSILON * 9.0
+        );
+        assert_eq!(noise_level_tolerance(7, 7, 0.0), 0.0);
+    }
+}

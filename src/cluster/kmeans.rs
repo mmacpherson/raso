@@ -430,3 +430,78 @@ fn nearest(distances: &Array2<f64>) -> Array1<i32> {
         i32::try_from(best).expect("cluster count fits i32")
     }))
 }
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    fn line() -> Array2<f64> {
+        array![[0.0], [1.0], [10.0], [11.0]]
+    }
+
+    #[test]
+    fn one_lloyd_step_assigns_then_averages() {
+        let next = lloyd_step(&line(), &array![[0.0], [1.0]]);
+        assert_eq!(next[[0, 0]], 0.0);
+        assert!((next[[1, 0]] - 22.0 / 3.0).abs() < 1e-14);
+    }
+
+    /// Every sample is nearest the first centre; the farthest one moves into the
+    /// empty cluster and leaves the donor's mean.
+    #[test]
+    fn an_empty_cluster_takes_the_farthest_sample() {
+        let next = lloyd_step(&line(), &array![[0.0], [100.0]]);
+        assert!((next[[0, 0]] - 11.0 / 3.0).abs() < 1e-14);
+        assert_eq!(next[[1, 0]], 11.0);
+    }
+
+    #[test]
+    fn a_cluster_with_no_possible_donor_keeps_its_centre() {
+        let next = lloyd_step(&array![[2.0]], &array![[0.0], [9.0]]);
+        assert_eq!(next, array![[2.0], [9.0]]);
+    }
+
+    /// A sample already chosen has zero weight, so with one distinct sample
+    /// besides the duplicates both locations are always chosen.
+    #[test]
+    fn seeding_never_repeats_a_location_while_another_remains() {
+        let x = array![[0.0], [0.0], [0.0], [5.0]];
+        for seed in 0..100 {
+            let mut c = initialize(&x, 2, &mut ChaCha8Rng::seed_from_u64(seed))
+                .column(0)
+                .to_vec();
+            c.sort_by(f64::total_cmp);
+            assert_eq!(c, [0.0, 5.0], "seed {seed}");
+        }
+    }
+
+    /// k-means++ on 0, 1, 3 (Arthur & Vassilvitskii 2007): a uniform first
+    /// centre, then squared-distance weights, give the unordered pairs {0,1},
+    /// {0,3} and {1,3} probabilities 0.100, 0.531 and 0.369. The bound is four
+    /// standard errors or more for these fixed seeds.
+    #[test]
+    fn seeding_frequencies_follow_squared_distance_weighting() {
+        let x = array![[0.0], [1.0], [3.0]];
+        let draws = 5000_u32;
+        let mut seen = [0_u32; 3];
+        for seed in 0..draws {
+            let c = initialize(&x, 2, &mut ChaCha8Rng::seed_from_u64(u64::from(seed)));
+            let sum = c[[0, 0]] + c[[1, 0]];
+            let which = [1.0, 3.0, 4.0]
+                .iter()
+                .position(|&s| s == sum)
+                .expect("two distinct samples");
+            seen[which] += 1;
+        }
+        let want = [
+            (0.1 + 0.2) / 3.0,
+            (0.9 + 9.0 / 13.0) / 3.0,
+            (0.8 + 4.0 / 13.0) / 3.0,
+        ];
+        for (count, p) in seen.into_iter().zip(want) {
+            let got = f64::from(count) / f64::from(draws);
+            assert!((got - p).abs() < 0.03, "{got} against {p}");
+        }
+    }
+}
