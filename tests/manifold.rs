@@ -32,9 +32,10 @@ fn knn_graph_excludes_self_symmetrizes_and_preserves_zero_distance_edges() {
 fn path_laplacian_has_known_spectrum_and_weighted_orthonormal_embedding() {
     // Analytic normalized path graph: eigenvalues 0, 1, 2.
     let a = array![[0., 1., 0.], [1., 0., 1.], [0., 1., 0.]];
-    let mut model = SpectralEmbedding::new().n_components(2);
+    let model = SpectralEmbedding::new().n_components(2);
     let y = model.fit_transform_affinity(a.view()).unwrap();
-    let evals = model.eigenvalues().unwrap();
+    let model = model.fit_affinity(a.view()).unwrap();
+    let evals = model.eigenvalues();
     assert!((evals[0] - 1.).abs() < 1e-12);
     assert!((evals[1] - 2.).abs() < 1e-12);
     let deg = [1., 2., 1.];
@@ -61,7 +62,7 @@ fn path_laplacian_has_known_spectrum_and_weighted_orthonormal_embedding() {
     }
     let s = 1.0 / 2.0_f64.sqrt();
     close(
-        model.normalized_laplacian().unwrap(),
+        model.normalized_laplacian(),
         &array![[1., -s, 0.], [-s, 1., -s], [0., -s, 1.]],
         1e-12,
     );
@@ -71,13 +72,14 @@ fn path_laplacian_has_known_spectrum_and_weighted_orthonormal_embedding() {
 fn spectral_affinity_matches_feature_knn_route() {
     let x = array![[0., 0.], [1., 0.], [2., 0.], [3., 1.], [4., 1.]];
     let graph = KnnGraph::from_data(x.view(), 2).unwrap();
-    let mut a = SpectralEmbedding::new().n_neighbors(2).n_components(2);
-    let mut b = SpectralEmbedding::new().n_components(2);
+    let a = SpectralEmbedding::new().n_neighbors(2).n_components(2);
+    let b = SpectralEmbedding::new().n_components(2);
     let ya = a.fit_transform(x.view()).unwrap();
+    let a = a.fit(x.view()).unwrap();
     let yb = b.fit_transform_affinity(graph.affinity().view()).unwrap();
     close(&ya, &yb, 1e-12);
-    close(a.embedding().unwrap(), &ya, 1e-12);
-    close(a.affinity().unwrap(), graph.affinity(), 1e-12);
+    close(a.embedding(), &ya, 1e-12);
+    close(a.affinity(), graph.affinity(), 1e-12);
 }
 
 #[test]
@@ -217,9 +219,10 @@ proptest! {
         let a=KnnGraph::from_data(x.view(),2).unwrap();
         let b=KnnGraph::from_data(transformed.view(),2).unwrap();
         prop_assert_eq!(a.affinity(),b.affinity());
-        let mut model=SpectralEmbedding::new().n_neighbors(2).n_components(2);
+        let model=SpectralEmbedding::new().n_neighbors(2).n_components(2);
         if let Ok(y)=model.fit_transform(x.view()) {
-            let vals=model.eigenvalues().unwrap();
+            let model=model.fit(x.view()).unwrap();
+            let vals=model.eigenvalues();
             prop_assert!(vals[0]>=-1e-10 && vals[0]<=vals[1] && vals[1]<=2.0+1e-10);
             prop_assert!(y.iter().all(|v|v.is_finite()));
         }
@@ -347,17 +350,17 @@ fn spectral_affinity_symmetrised_within_relative_tolerance() {
         let symmetric = &base * scale;
         let mut rounding = symmetric.clone();
         rounding[[0, 1]] *= 1.0 + 1e-12;
-        let mut exact = SpectralEmbedding::new().n_components(1);
-        let mut nudged = SpectralEmbedding::new().n_components(1);
-        exact.fit_transform_affinity(symmetric.view()).unwrap();
-        nudged.fit_transform_affinity(rounding.view()).unwrap();
-        let stored = nudged.affinity().unwrap();
+        let exact = SpectralEmbedding::new().n_components(1);
+        let nudged = SpectralEmbedding::new().n_components(1);
+        let exact = exact.fit_affinity(symmetric.view()).unwrap();
+        let nudged = nudged.fit_affinity(rounding.view()).unwrap();
+        let stored = nudged.affinity();
         assert_eq!(
             stored[[0, 1]],
             stored[[1, 0]],
             "stored affinity is symmetrised"
         );
-        let (e, f) = (exact.embedding().unwrap(), nudged.embedding().unwrap());
+        let (e, f) = (exact.embedding(), nudged.embedding());
         let norm = e.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
         for (x, y) in e.iter().zip(f.iter()) {
             assert!((x.abs() - y.abs()).abs() <= 1e-9 * norm);

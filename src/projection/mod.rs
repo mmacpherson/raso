@@ -12,7 +12,7 @@ pub mod tsne;
 pub mod umap;
 
 pub use manifold::{Isomap, IsomapModel};
-pub use manifold::{KnnGraph, SpectralEmbedding};
+pub use manifold::{KnnGraph, SpectralEmbedding, SpectralEmbeddingModel};
 pub use mds::{Mds, MdsModel};
 pub use pacmap::{Pacmap, PacmapInit};
 pub use pca::{Kernel, KernelPca, KernelPcaModel};

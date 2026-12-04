@@ -5,12 +5,13 @@
 mod reference_support;
 
 use ndarray::{Array2, array};
-use raso::projection::{KnnGraph, SpectralEmbedding};
+use raso::projection::{KnnGraph, SpectralEmbedding, SpectralEmbeddingModel};
 use reference_support::*;
 
-fn fitted(affinity: &Array2<f64>, k: usize) -> (SpectralEmbedding, Array2<f64>) {
-    let mut model = SpectralEmbedding::new().n_components(k);
+fn fitted(affinity: &Array2<f64>, k: usize) -> (SpectralEmbeddingModel, Array2<f64>) {
+    let model = SpectralEmbedding::new().n_components(k);
     let embedding = model.fit_transform_affinity(affinity.view()).expect("fit");
+    let model = model.fit_affinity(affinity.view()).expect("fit");
     (model, embedding)
 }
 
@@ -22,7 +23,7 @@ fn golden(input: &str, reference: &str) {
         // Laplacian eigenvalues lie in [0, 2]; an absolute bound is relative to that.
         values_close(
             "eigenvalue",
-            &model.eigenvalues().unwrap().to_vec(),
+            &model.eigenvalues().to_vec(),
             &numbers(&reference["eigenvalues"]),
             TOL,
             1.0,

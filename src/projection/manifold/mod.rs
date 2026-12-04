@@ -11,7 +11,7 @@ mod spectral;
 
 pub use graph::KnnGraph;
 pub use isomap::{Isomap, IsomapModel};
-pub use spectral::SpectralEmbedding;
+pub use spectral::{SpectralEmbedding, SpectralEmbeddingModel};
 
 use ndarray::ArrayView2;
 use thiserror::Error;
@@ -47,11 +47,8 @@ pub enum ManifoldError {
     /// The symmetric eigensolver did not converge.
     #[error("symmetric eigensolver did not converge")]
     NoConvergence,
-    /// `Isomap::transform` was called before a successful fit.
-    #[error("model has not been fitted")]
-    NotFitted,
     #[error("input has {got} features, expected {expected}")]
-    /// Input to `Isomap::transform` has a different feature count from the
+    /// Input to `IsomapModel::transform` has a different feature count from the
     /// training data.
     FeatureMismatch {
         /// Feature count of the training data.

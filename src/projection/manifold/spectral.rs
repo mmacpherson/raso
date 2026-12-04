@@ -17,10 +17,41 @@ const SYMMETRY_TOLERANCE: f64 = 1e-10;
 pub struct SpectralEmbedding {
     n_neighbors: usize,
     n_components: usize,
-    embedding: Option<Array2<f64>>,
-    eigenvalues: Option<Array1<f64>>,
-    affinity: Option<Array2<f64>>,
-    laplacian: Option<Array2<f64>>,
+}
+
+/// A fitted spectral embedding, returned by [`SpectralEmbedding::fit`] and
+/// [`SpectralEmbedding::fit_affinity`]: the embedding, its eigenvalues, and
+/// the affinity and Laplacian it came from. Spectral embedding defines no
+/// out-of-sample transform.
+#[derive(Debug, Clone)]
+pub struct SpectralEmbeddingModel {
+    embedding: Array2<f64>,
+    eigenvalues: Array1<f64>,
+    affinity: Array2<f64>,
+    laplacian: Array2<f64>,
+}
+
+impl SpectralEmbeddingModel {
+    /// The embedding, shape `(n_samples, n_components)`.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+    /// Selected nontrivial Laplacian eigenvalues in ascending order.
+    pub fn eigenvalues(&self) -> &Array1<f64> {
+        &self.eigenvalues
+    }
+    /// Symmetrised affinity matrix used by the fit.
+    pub fn affinity(&self) -> &Array2<f64> {
+        &self.affinity
+    }
+    /// Normalized Laplacian `I - D^-1/2 W D^-1/2` of the fit.
+    pub fn normalized_laplacian(&self) -> &Array2<f64> {
+        &self.laplacian
+    }
+    /// The embedding, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
+    }
 }
 
 impl Default for SpectralEmbedding {
@@ -29,15 +60,11 @@ impl Default for SpectralEmbedding {
     }
 }
 impl SpectralEmbedding {
-    /// Create an unfitted model with 5 neighbours and 2 components.
+    /// Create a spectral embedding with 5 neighbours and 2 components.
     pub fn new() -> Self {
         Self {
             n_neighbors: 5,
             n_components: 2,
-            embedding: None,
-            eigenvalues: None,
-            affinity: None,
-            laplacian: None,
         }
     }
     /// Number of nearest neighbours of each point, **excluding the point
@@ -54,36 +81,24 @@ impl SpectralEmbedding {
         self.n_components = k;
         self
     }
-    /// Embedding from the last successful fit, shape
-    /// `(n_samples, n_components)`. `None` before fitting.
-    pub fn embedding(&self) -> Option<&Array2<f64>> {
-        self.embedding.as_ref()
-    }
-    /// Selected nontrivial Laplacian eigenvalues in ascending order. `None` before fitting.
-    pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
-        self.eigenvalues.as_ref()
-    }
-    /// Symmetrised affinity matrix used by the last successful fit. `None` before fitting.
-    pub fn affinity(&self) -> Option<&Array2<f64>> {
-        self.affinity.as_ref()
-    }
-    /// Normalized Laplacian `I - D^-1/2 W D^-1/2` from the last successful fit.
-    /// `None` before fitting.
-    pub fn normalized_laplacian(&self) -> Option<&Array2<f64>> {
-        self.laplacian.as_ref()
-    }
-    /// Fit the model; see [`fit_transform`](Self::fit_transform).
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ManifoldError> {
-        self.fit_transform(data)?;
-        Ok(self)
-    }
     /// Embed the k-nearest-neighbour affinity of the rows (see [`KnnGraph`]).
-    pub fn fit_transform(
-        &mut self,
-        data: ArrayView2<'_, f64>,
-    ) -> Result<Array2<f64>, ManifoldError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<SpectralEmbeddingModel, ManifoldError> {
         let graph = KnnGraph::from_data(data, self.n_neighbors)?;
-        self.fit_transform_affinity(graph.affinity().view())
+        self.fit_affinity(graph.affinity().view())
+    }
+    /// Fit and return the embedding: [`fit`](Self::fit) followed by
+    /// [`SpectralEmbeddingModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ManifoldError> {
+        Ok(self.fit(data)?.into_embedding())
+    }
+    /// Fit an affinity matrix and return the embedding:
+    /// [`fit_affinity`](Self::fit_affinity) followed by
+    /// [`SpectralEmbeddingModel::into_embedding`].
+    pub fn fit_transform_affinity(
+        &self,
+        a: ArrayView2<'_, f64>,
+    ) -> Result<Array2<f64>, ManifoldError> {
+        Ok(self.fit_affinity(a)?.into_embedding())
     }
     /// Embed a nonnegative, zero-diagonal, symmetric affinity matrix.
     ///
@@ -94,11 +109,10 @@ impl SpectralEmbedding {
     /// The matrix is then symmetrised as `(a + aᵀ) / 2`, and the stored
     /// affinity, degrees, Laplacian and eigensystem all use the symmetrised
     /// matrix. Exactly symmetric input is used unchanged.
-    /// Failed fits preserve the previous successful fitted state.
-    pub fn fit_transform_affinity(
-        &mut self,
+    pub fn fit_affinity(
+        &self,
         a: ArrayView2<'_, f64>,
-    ) -> Result<Array2<f64>, ManifoldError> {
+    ) -> Result<SpectralEmbeddingModel, ManifoldError> {
         let n = a.nrows();
         if n < 2 || a.ncols() != n {
             return Err(ManifoldError::InvalidAffinity);
@@ -154,10 +168,11 @@ impl SpectralEmbedding {
         if embedding.iter().any(|v| !v.is_finite()) {
             return Err(ManifoldError::NumericalOverflow);
         }
-        self.embedding = Some(embedding.clone());
-        self.eigenvalues = Some(eigenvalues);
-        self.affinity = Some(affinity);
-        self.laplacian = Some(laplacian);
-        Ok(embedding)
+        Ok(SpectralEmbeddingModel {
+            embedding,
+            eigenvalues,
+            affinity,
+            laplacian,
+        })
     }
 }
