@@ -1,5 +1,5 @@
 // Every projection, at the demo's own settings, on the demo's own datasets.
-import { beforeAll, expect, test } from "bun:test";
+import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { DATASETS } from "../src/lib/datasets";
 import { defaultProjection } from "../src/lib/playground";
 import {
@@ -9,6 +9,11 @@ import {
   type ProjectionMethod,
 } from "../src/lib/projection";
 import { loadWasm, preservation } from "./support/wasm";
+
+// These tests run real fits in WebAssembly. Bun's 5 s default leaves too
+// little room on a loaded machine or CI runner, where they run several times
+// slower than on a quiet one.
+setDefaultTimeout(60_000);
 
 let wasm: Awaited<ReturnType<typeof loadWasm>>;
 beforeAll(async () => {
