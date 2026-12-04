@@ -16,9 +16,6 @@ pub enum SvdError {
     /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
-    /// `transform` or `inverse_transform` was called before a successful fit.
-    #[error("model has not been fitted")]
-    NotFitted,
     #[error("input has {got} features, expected {expected}")]
     /// Input has the wrong number of columns: features for `transform`,
     /// components for `inverse_transform`.
@@ -38,14 +35,6 @@ pub enum SvdError {
     NoConvergence,
 }
 
-#[derive(Clone, Debug)]
-struct Fitted {
-    components: Array2<f64>,
-    singular_values: Array1<f64>,
-    variance: Array1<f64>,
-    variance_ratio: Array1<f64>,
-}
-
 /// Dense uncentered SVD for latent semantic analysis.
 ///
 /// Axes are ordered by singular value, not by centered score variance. Reported
@@ -57,7 +46,16 @@ struct Fitted {
 #[derive(Clone, Debug)]
 pub struct TruncatedSvd {
     n_components: usize,
-    fitted: Option<Fitted>,
+}
+
+/// A fitted truncated SVD, returned by [`TruncatedSvd::fit`]: the axes,
+/// singular values and explained variances.
+#[derive(Clone, Debug)]
+pub struct TruncatedSvdModel {
+    components: Array2<f64>,
+    singular_values: Array1<f64>,
+    variance: Array1<f64>,
+    variance_ratio: Array1<f64>,
 }
 
 impl Default for TruncatedSvd {
@@ -67,12 +65,9 @@ impl Default for TruncatedSvd {
 }
 
 impl TruncatedSvd {
-    /// Create an unfitted model with two components.
+    /// Create a truncated SVD with two components.
     pub fn new() -> Self {
-        Self {
-            n_components: 2,
-            fitted: None,
-        }
+        Self { n_components: 2 }
     }
     /// Set the number of components, in `1..=min(n_samples, n_features)`
     /// (validated when fitting).
@@ -83,7 +78,7 @@ impl TruncatedSvd {
     }
 
     /// Fit the leading right singular vectors of the uncentered input.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, SvdError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<TruncatedSvdModel, SvdError> {
         let (n, d) = data.dim();
         if n == 0 || d == 0 {
             return Err(SvdError::InvalidShape);
@@ -153,49 +148,50 @@ impl TruncatedSvd {
         {
             return Err(SvdError::NumericalOverflow);
         }
-        self.fitted = Some(Fitted {
+        Ok(TruncatedSvdModel {
             components,
             singular_values,
             variance,
             variance_ratio,
-        });
-        Ok(self)
+        })
     }
-    /// Fit and return the training rows projected onto the fitted axes.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
-        self.fit(data)?;
-        self.transform(data)
+    /// Fit and return the training rows projected onto the fitted axes:
+    /// [`fit`](Self::fit) followed by [`TruncatedSvdModel::transform`] on the
+    /// same rows.
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
+        self.fit(data)?.transform(data)
     }
+}
+
+impl TruncatedSvdModel {
     /// Project rows onto the fitted axes without centering.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
-        let fit = self.fitted.as_ref().ok_or(SvdError::NotFitted)?;
-        columns(data, fit.components.ncols())?;
+        columns(data, self.components.ncols())?;
         finite(data)?;
-        result(data.dot(&fit.components.t()))
+        result(data.dot(&self.components.t()))
     }
     /// Map scores back to feature space as `scores · components`.
     pub fn inverse_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
-        let fit = self.fitted.as_ref().ok_or(SvdError::NotFitted)?;
-        columns(data, fit.components.nrows())?;
+        columns(data, self.components.nrows())?;
         finite(data)?;
-        result(data.dot(&fit.components))
+        result(data.dot(&self.components))
     }
     /// Right singular vectors as `(n_components, n_features)` rows, each
-    /// signed so its largest-magnitude entry is positive. `None` before fitting.
-    pub fn components(&self) -> Option<&Array2<f64>> {
-        self.fitted.as_ref().map(|x| &x.components)
+    /// signed so its largest-magnitude entry is positive.
+    pub fn components(&self) -> &Array2<f64> {
+        &self.components
     }
-    /// Singular values of the uncentered input, in descending order. `None` before fitting.
-    pub fn singular_values(&self) -> Option<&Array1<f64>> {
-        self.fitted.as_ref().map(|x| &x.singular_values)
+    /// Singular values of the uncentered input, in descending order.
+    pub fn singular_values(&self) -> &Array1<f64> {
+        &self.singular_values
     }
-    /// Variance of the training scores along each axis, with divisor `n`. `None` before fitting.
-    pub fn explained_variance(&self) -> Option<&Array1<f64>> {
-        self.fitted.as_ref().map(|x| &x.variance)
+    /// Variance of the training scores along each axis, with divisor `n`.
+    pub fn explained_variance(&self) -> &Array1<f64> {
+        &self.variance
     }
-    /// Explained variances divided by the total variance of all features. `None` before fitting.
-    pub fn explained_variance_ratio(&self) -> Option<&Array1<f64>> {
-        self.fitted.as_ref().map(|x| &x.variance_ratio)
+    /// Explained variances divided by the total variance of all features.
+    pub fn explained_variance_ratio(&self) -> &Array1<f64> {
+        &self.variance_ratio
     }
 }
 

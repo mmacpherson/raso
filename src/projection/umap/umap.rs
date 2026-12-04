@@ -9,16 +9,34 @@ use super::init::{UmapInit, initial_embedding};
 use super::layout::{find_ab_params, optimize_layout_from};
 use super::nn::knn_search;
 
-#[derive(Debug)]
-struct FittedState {
-    #[allow(dead_code, reason = "kept with the fitted state; not read yet")]
-    graph: FuzzyGraph,
+/// A fitted UMAP, returned by [`Umap::fit`]: the embedding, the
+/// initialisation used, and what [`transform`](Self::transform) needs (the
+/// training rows, the curve parameters `a` and `b`, and the neighbour count,
+/// metric, seed and negative sample rate of the fit).
+#[derive(Clone, Debug)]
+pub struct UmapModel {
     embedding: Array2<f64>,
     init_used: UmapInit,
     training_data: Array2<f64>,
     n_features: usize,
     a: f64,
     b: f64,
+    n_neighbors: usize,
+    metric: DistanceMetric,
+    random_state: u64,
+    negative_sample_rate: usize,
+}
+
+/// Everything [`Umap::fit`] computes before the SGD epochs.
+#[derive(Debug)]
+struct Prepared {
+    graph: FuzzyGraph,
+    init: Array2<f64>,
+    init_used: UmapInit,
+    a: f64,
+    b: f64,
+    n_epochs: usize,
+    rng: ChaCha8Rng,
 }
 
 /// umap-learn's default epoch count (umap_.py:1839-1843).
@@ -28,8 +46,9 @@ fn legacy_default_epochs(n_samples: usize) -> usize {
 
 /// UMAP dimensionality reduction.
 ///
-/// Builder-pattern configuration, then fit/transform on ndarray data.
-#[derive(Debug)]
+/// Builder-pattern configuration; [`fit`](Self::fit) returns a [`UmapModel`]
+/// that can embed new rows.
+#[derive(Clone, Debug)]
 pub struct Umap {
     n_neighbors: usize,
     n_components: usize,
@@ -39,9 +58,8 @@ pub struct Umap {
     n_epochs: Option<usize>,
     learning_rate: f64,
     negative_sample_rate: usize,
-    random_state: Option<u64>,
+    random_state: u64,
     init: UmapInit,
-    state: Option<FittedState>,
 }
 
 impl Default for Umap {
@@ -62,9 +80,8 @@ impl Umap {
             n_epochs: None,
             learning_rate: 1.0,
             negative_sample_rate: 5,
-            random_state: None,
+            random_state: 0,
             init: UmapInit::Spectral,
-            state: None,
         }
     }
 
@@ -133,11 +150,11 @@ impl Umap {
         self
     }
 
-    /// Seed for the random number generator. Without one the seed is 0, so
-    /// results are deterministic either way.
+    /// Seed for the random number generator (default 0, so results are
+    /// deterministic either way).
     #[must_use]
     pub fn random_state(mut self, seed: u64) -> Self {
-        self.random_state = Some(seed);
+        self.random_state = seed;
         self
     }
 
@@ -196,23 +213,54 @@ impl Umap {
         self.n_epochs.unwrap_or(legacy_default_epochs(n_samples))
     }
 
-    /// Fit the model to data and return the embedding.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
-        self.fit(data)?;
-        Ok(self
-            .state
-            .as_ref()
-            .expect("fit populated the state")
-            .embedding
-            .clone())
+    /// Fit the model to data and return the embedding: [`fit`](Self::fit)
+    /// followed by [`UmapModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
+        Ok(self.fit(data)?.into_embedding())
     }
 
     /// Fit the model to data.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, UmapError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<UmapModel, UmapError> {
+        let Prepared {
+            graph,
+            init,
+            init_used,
+            a,
+            b,
+            n_epochs,
+            mut rng,
+        } = self.prepare(data)?;
+        let embedding = optimize_layout_from(
+            init,
+            &graph,
+            n_epochs,
+            a,
+            b,
+            self.learning_rate,
+            self.negative_sample_rate,
+            &mut rng,
+        );
+        Ok(UmapModel {
+            embedding,
+            init_used,
+            training_data: data.to_owned(),
+            n_features: data.ncols(),
+            a,
+            b,
+            n_neighbors: self.n_neighbors,
+            metric: self.metric,
+            random_state: self.random_state,
+            negative_sample_rate: self.negative_sample_rate,
+        })
+    }
+
+    /// Validate, search neighbours, build the fuzzy graph, fit `a` and `b`
+    /// and initialise the layout: everything before the SGD epochs.
+    fn prepare(&self, data: ArrayView2<'_, f64>) -> Result<Prepared, UmapError> {
         self.validate(data)?;
 
-        let (n_samples, n_features) = data.dim();
-        let seed = self.random_state.unwrap_or(0);
+        let n_samples = data.nrows();
+        let seed = self.random_state;
 
         let nn = knn_search(data, self.n_neighbors, self.metric);
         let graph = fuzzy_simplicial_set(&nn, self.n_neighbors);
@@ -233,33 +281,23 @@ impl Umap {
             legacy_default_epochs(n_samples),
             &mut rng,
         );
-        let embedding = optimize_layout_from(
-            init,
-            &graph,
-            n_epochs,
-            a,
-            b,
-            self.learning_rate,
-            self.negative_sample_rate,
-            &mut rng,
-        );
-
-        self.state = Some(FittedState {
+        Ok(Prepared {
             graph,
-            embedding,
+            init,
             init_used,
-            training_data: data.to_owned(),
-            n_features,
             a,
             b,
-        });
-
-        Ok(self)
+            n_epochs,
+            rng,
+        })
     }
+}
 
-    /// Transform new data points into the existing embedding space.
+impl UmapModel {
+    /// Transform new data points into the existing embedding space, with the
+    /// neighbour count, metric, seed and negative sample rate of the fit.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
-        let state = self.state.as_ref().ok_or(UmapError::NotFitted)?;
+        let state = self;
         let (n_new, n_features) = data.dim();
         if n_features != state.n_features {
             return Err(UmapError::FeatureMismatch {
@@ -274,7 +312,7 @@ impl Umap {
 
         let n_train = state.training_data.nrows();
         let k = self.n_neighbors.min(n_train);
-        let seed = self.random_state.unwrap_or(0);
+        let seed = self.random_state;
         let mut rng = ChaCha8Rng::seed_from_u64(seed.wrapping_add(1));
         let n_components = state.embedding.ncols();
 
@@ -373,7 +411,7 @@ impl Umap {
         Ok(result)
     }
 
-    /// The initialisation the last fit actually used. `None` before fitting.
+    /// The initialisation the fit actually used.
     ///
     /// [`UmapInit::Spectral`] reports [`UmapInit::Random`] only when an
     /// eigensolver failed or did not converge (for the whole graph, for a
@@ -382,12 +420,17 @@ impl Umap {
     /// vertices. Components too small for a spectral layout are always placed
     /// at random within their region, as in umap-learn; that is part of the
     /// spectral layout and does not change this value.
-    pub fn init_used(&self) -> Option<UmapInit> {
-        self.state.as_ref().map(|s| s.init_used)
+    pub fn init_used(&self) -> UmapInit {
+        self.init_used
     }
 
-    /// Access the fitted embedding, if available.
-    pub fn embedding(&self) -> Option<&Array2<f64>> {
-        self.state.as_ref().map(|s| &s.embedding)
+    /// The embedding, shape `(n_samples, n_components)`.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+
+    /// The embedding, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
     }
 }

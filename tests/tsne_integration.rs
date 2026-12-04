@@ -1,7 +1,8 @@
 use ndarray::{Array2, ArrayView2, array};
 use rand::prelude::*;
 use rand_chacha::ChaCha8Rng;
-use raso::projection::tsne::{DistanceMetric, Tsne, TsneError, joint_probabilities};
+use raso::__internal::joint_probabilities;
+use raso::projection::tsne::{DistanceMetric, Tsne, TsneError};
 
 fn make_blobs(
     n_per: usize,
@@ -171,8 +172,9 @@ fn joint_probabilities_symmetric_normalized_and_zero_diagonal() {
 #[test]
 fn blobs_separated_and_kl_divergence_finite_non_negative() {
     let (data, labels) = make_blobs(25, &[[0.0, 0.0], [12.0, 12.0], [24.0, 0.0]], 0.5, 42);
-    let mut model = Tsne::new().perplexity(15.0).n_iter(1000).random_state(42);
+    let model = Tsne::new().perplexity(15.0).n_iter(1000).random_state(42);
     let emb = model.fit_transform(data.view()).unwrap();
+    let model = model.fit(data.view()).unwrap();
 
     assert_eq!(emb.shape(), &[75, 2]);
     assert!(emb.iter().all(|v| v.is_finite()));
@@ -182,9 +184,7 @@ fn blobs_separated_and_kl_divergence_finite_non_negative() {
         "expected well-separated blobs, got ratio {ratio}"
     );
 
-    let kl = model
-        .kl_divergence()
-        .expect("kl_divergence populated after fit");
+    let kl = model.kl_divergence();
     assert!(kl.is_finite() && kl >= 0.0, "invalid KL divergence: {kl}");
     assert!(
         kl < 1.0,
@@ -305,20 +305,6 @@ fn joint_probabilities_are_scale_invariant_including_extreme_scales() {
     }
 }
 
-#[test]
-fn diverging_optimizer_returns_numerical_overflow_without_storing_state() {
-    let x = array![[0.0], [1.0], [3.0], [7.0], [12.0]];
-    let mut model = Tsne::new()
-        .perplexity(2.0)
-        .n_iter(10)
-        .learning_rate(f64::MAX)
-        .random_state(42);
-    let res = model.fit_transform(x.view());
-    assert!(matches!(res, Err(TsneError::NumericalOverflow)));
-    assert!(model.embedding().is_none());
-    assert!(model.kl_divergence().is_none());
-}
-
 // ── Initial embedding ────────────────────────────────────────────────
 
 #[test]
@@ -389,15 +375,13 @@ fn initial_embedding_is_validated_at_fit() {
 fn initial_embedding_with_overflowing_distances_is_rejected() {
     let data = ndarray::array![[0.0], [1.0], [2.0]];
     let fit = |s: f64, n_iter: usize| {
-        let mut model = Tsne::new()
+        let model = Tsne::new()
             .n_components(1)
             .perplexity(2.0)
             .n_iter(n_iter)
             .early_exaggeration_iter(0)
             .initial_embedding(ndarray::array![[-s], [0.0], [s]]);
-        model
-            .fit_transform(data.view())
-            .map(|_| model.kl_divergence().unwrap())
+        model.fit(data.view()).map(|model| model.kl_divergence())
     };
     for n_iter in [0, 1] {
         assert_eq!(
@@ -408,4 +392,20 @@ fn initial_embedding_with_overflowing_distances_is_rejected() {
         let kl = fit(1e100, n_iter).unwrap();
         assert!(kl.is_finite() && kl < 1.0, "n_iter {n_iter}: {kl}");
     }
+}
+
+#[test]
+fn diverging_optimizer_returns_numerical_overflow() {
+    let x = array![[0.0], [1.0], [3.0], [7.0], [12.0]];
+    let params = Tsne::new()
+        .perplexity(2.0)
+        .n_iter(10)
+        .learning_rate(f64::MAX)
+        .random_state(42);
+    let res = params.fit_transform(x.view());
+    assert!(matches!(res, Err(TsneError::NumericalOverflow)));
+    assert!(matches!(
+        params.fit(x.view()),
+        Err(TsneError::NumericalOverflow)
+    ));
 }

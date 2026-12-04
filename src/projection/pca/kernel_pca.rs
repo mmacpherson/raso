@@ -45,9 +45,6 @@ pub enum KernelPcaError {
     /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
-    /// `transform` was called before a successful fit.
-    #[error("model has not been fitted")]
-    NotFitted,
     #[error("input has {got} features, expected {expected}")]
     /// Input to `transform` has a different feature count from the training data.
     FeatureMismatch {
@@ -69,8 +66,11 @@ pub enum KernelPcaError {
     IndefiniteKernel,
 }
 
+/// A fitted kernel PCA, returned by [`KernelPca::fit`]: the training
+/// embedding and eigenvalues, with the training rows and kernel means that
+/// [`transform`](Self::transform) needs.
 #[derive(Clone, Debug)]
-struct Fitted {
+pub struct KernelPcaModel {
     training: Array2<f64>,
     kernel: Kernel,
     row_mean: Array1<f64>,
@@ -90,7 +90,6 @@ struct Fitted {
 pub struct KernelPca {
     n_components: usize,
     kernel: Kernel,
-    fitted: Option<Fitted>,
 }
 impl Default for KernelPca {
     fn default() -> Self {
@@ -98,13 +97,12 @@ impl Default for KernelPca {
     }
 }
 impl KernelPca {
-    /// Create an unfitted model with two components and the default
+    /// Create a kernel PCA with two components and the default
     /// [`Kernel::Rbf`] with `gamma = 1`.
     pub fn new() -> Self {
         Self {
             n_components: 2,
             kernel: Kernel::default(),
-            fitted: None,
         }
     }
     /// Set the number of components, in `1..=n_samples` (validated when
@@ -121,9 +119,8 @@ impl KernelPca {
         self
     }
     /// Fit by eigendecomposition of the centered training Gram matrix. The
-    /// training rows are stored for `transform`. A failed fit keeps the
-    /// previous fitted state.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, KernelPcaError> {
+    /// training rows are stored in the model for `transform`.
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<KernelPcaModel, KernelPcaError> {
         let (n, d) = data.dim();
         if n == 0 || d == 0 {
             return Err(KernelPcaError::InvalidShape);
@@ -188,7 +185,7 @@ impl KernelPca {
         }
         finite_result(&embedding)?;
         finite_result(&projection)?;
-        self.fitted = Some(Fitted {
+        Ok(KernelPcaModel {
             training: data.to_owned(),
             kernel: self.kernel,
             row_mean,
@@ -196,57 +193,54 @@ impl KernelPca {
             eigenvalues,
             projection,
             embedding,
-        });
-        Ok(self)
+        })
     }
-    /// Fit and return the training embedding.
-    pub fn fit_transform(
-        &mut self,
-        data: ArrayView2<'_, f64>,
-    ) -> Result<Array2<f64>, KernelPcaError> {
-        self.fit(data)?;
-        Ok(self
-            .fitted
-            .as_ref()
-            .expect("fit populated the model")
-            .embedding
-            .clone())
+    /// Fit and return the training embedding: [`fit`](Self::fit) followed by
+    /// [`KernelPcaModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, KernelPcaError> {
+        Ok(self.fit(data)?.into_embedding())
     }
+}
+
+impl KernelPcaModel {
     /// Project new rows by centering their kernel against the training rows
     /// with the fitted training means.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, KernelPcaError> {
-        let fit = self.fitted.as_ref().ok_or(KernelPcaError::NotFitted)?;
-        if data.ncols() != fit.training.ncols() {
+        if data.ncols() != self.training.ncols() {
             return Err(KernelPcaError::FeatureMismatch {
-                expected: fit.training.ncols(),
+                expected: self.training.ncols(),
                 got: data.ncols(),
             });
         }
         finite(data)?;
-        let n = fit.training.nrows();
+        let n = self.training.nrows();
         let mut gram = Array2::zeros((data.nrows(), n));
         for i in 0..data.nrows() {
             for j in 0..n {
-                gram[[i, j]] = kernel_value(fit.kernel, data.row(i), fit.training.row(j))?;
+                gram[[i, j]] = kernel_value(self.kernel, data.row(i), self.training.row(j))?;
             }
             let mean = stable_mean(gram.row(i));
             for j in 0..n {
-                gram[[i, j]] = gram[[i, j]] - mean - fit.row_mean[j] + fit.grand_mean;
+                gram[[i, j]] = gram[[i, j]] - mean - self.row_mean[j] + self.grand_mean;
             }
         }
-        let result = gram.dot(&fit.projection);
+        let result = gram.dot(&self.projection);
         finite_result(&result)?;
         Ok(result)
     }
     /// Retained eigenvalues of the centered Gram matrix, in descending order;
-    /// numerically zero modes are reported as 0. `None` before fitting.
-    pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
-        self.fitted.as_ref().map(|f| &f.eigenvalues)
+    /// numerically zero modes are reported as 0.
+    pub fn eigenvalues(&self) -> &Array1<f64> {
+        &self.eigenvalues
     }
     /// Training embedding, shape `(n_samples, n_components)`: eigenvectors
-    /// scaled by the square roots of their eigenvalues. `None` before fitting.
-    pub fn embedding(&self) -> Option<&Array2<f64>> {
-        self.fitted.as_ref().map(|f| &f.embedding)
+    /// scaled by the square roots of their eigenvalues.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+    /// The training embedding, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
     }
 }
 fn valid_kernel(k: Kernel) -> Result<(), KernelPcaError> {

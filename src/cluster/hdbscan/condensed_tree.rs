@@ -214,3 +214,79 @@ fn collect_points(node: usize, hierarchy: &[HierNode], n: usize, out: &mut Vec<u
         collect_points(h.right, hierarchy, n, out);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edge(from: usize, to: usize, weight: f64) -> MstEdge {
+        MstEdge { from, to, weight }
+    }
+
+    /// Two triples joined at distance 10: {0,1,2} merged at 1, {3,4,5} at 2.
+    fn triples() -> Vec<MstEdge> {
+        vec![
+            edge(0, 1, 1.0),
+            edge(1, 2, 1.0),
+            edge(3, 4, 2.0),
+            edge(4, 5, 2.0),
+            edge(2, 3, 10.0),
+        ]
+    }
+
+    /// `(parent, child, lambda, size)` rows in a canonical order.
+    fn rows(tree: &[CondensedNode]) -> Vec<(usize, usize, f64, usize)> {
+        let mut rows: Vec<_> = tree
+            .iter()
+            .map(|c| (c.cluster_id, c.child_id, c.lambda_val, c.child_size))
+            .collect();
+        rows.sort_by_key(|r| (r.0, r.1));
+        rows
+    }
+
+    /// The cluster that sample `point` falls out of, and at what lambda.
+    fn leaves(tree: &[CondensedNode], point: usize) -> (usize, f64) {
+        let row = tree.iter().find(|c| c.child_id == point).unwrap();
+        (row.cluster_id, row.lambda_val)
+    }
+
+    #[test]
+    fn a_split_into_two_large_sides_makes_two_clusters() {
+        let tree = build_condensed_tree(&triples(), 6, 3);
+        let splits: Vec<_> = rows(&tree).into_iter().filter(|r| r.1 >= 6).collect();
+        assert_eq!(splits, [(6, 7, 0.1, 3), (6, 8, 0.1, 3)]);
+        assert_eq!(tree.len(), 8);
+        let (a, b) = (leaves(&tree, 0).0, leaves(&tree, 3).0);
+        assert_ne!(a, b);
+        for p in 0..3 {
+            assert_eq!(leaves(&tree, p), (a, 1.0));
+            assert_eq!(leaves(&tree, p + 3), (b, 0.5));
+        }
+    }
+
+    /// A seventh sample joined at 20 falls out of the root, which keeps its
+    /// label down the large side.
+    #[test]
+    fn a_small_side_falls_out_and_the_parent_continues() {
+        let mut edges = triples();
+        edges.push(edge(5, 6, 20.0));
+        let tree = build_condensed_tree(&edges, 7, 3);
+        assert_eq!(leaves(&tree, 6), (7, 0.05));
+        let splits: Vec<_> = rows(&tree).into_iter().filter(|r| r.1 >= 7).collect();
+        assert_eq!(splits, [(7, 8, 0.1, 3), (7, 9, 0.1, 3)]);
+    }
+
+    #[test]
+    fn coincident_samples_leave_at_infinite_lambda() {
+        let tree = build_condensed_tree(&[edge(0, 1, 0.0)], 2, 2);
+        assert_eq!(
+            rows(&tree),
+            [(2, 0, f64::INFINITY, 1), (2, 1, f64::INFINITY, 1)]
+        );
+    }
+
+    #[test]
+    fn no_edges_give_an_empty_tree() {
+        assert!(build_condensed_tree(&[], 1, 2).is_empty());
+    }
+}

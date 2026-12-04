@@ -5,13 +5,14 @@
 mod reference_support;
 
 use ndarray::Array2;
-use raso::projection::Isomap;
 use raso::projection::manifold::ManifoldError;
+use raso::projection::{Isomap, IsomapModel};
 use reference_support::*;
 
-fn fitted(x: &Array2<f64>, neighbors: usize, k: usize) -> (Isomap, Array2<f64>) {
-    let mut model = Isomap::new().n_neighbors(neighbors).n_components(k);
+fn fitted(x: &Array2<f64>, neighbors: usize, k: usize) -> (IsomapModel, Array2<f64>) {
+    let model = Isomap::new().n_neighbors(neighbors).n_components(k);
     let scores = model.fit_transform(x.view()).expect("fit");
+    let model = model.fit(x.view()).expect("fit");
     (model, scores)
 }
 
@@ -21,11 +22,11 @@ fn golden(input: &str, reference: &str) {
     let (model, scores) = fitted(&matrix(&input["train"]), count(&input, "n_neighbors"), k);
     if !reference["geodesics"].is_null() {
         let expected = matrix(&reference["geodesics"]);
-        for (&a, &e) in model.geodesic_distances().unwrap().iter().zip(&expected) {
+        for (&a, &e) in model.geodesic_distances().iter().zip(&expected) {
             close("geodesic", a, e, TOL * e);
         }
     }
-    let values = model.eigenvalues().unwrap().to_vec();
+    let values = model.eigenvalues().to_vec();
     relative(
         "eigenvalue",
         &values[..k],
@@ -122,7 +123,7 @@ fn sklearn_grid_distances_are_preserved() {
 fn disconnected_s_curve_graph_is_rejected() {
     let input = load(include_str!("fixtures/isomap/sklearn_s_curve_input.json"));
     assert!(real(&input, "sklearn_rms") < 2.0 * 0.01);
-    let mut model = Isomap::new().n_neighbors(2).n_components(10);
+    let model = Isomap::new().n_neighbors(2).n_components(10);
     let outcome = model.fit(matrix(&input["data"]).view()).map(|_| ());
     assert_eq!(outcome, Err(ManifoldError::DisconnectedGraph));
 }
@@ -133,7 +134,7 @@ fn disconnected_s_curve_graph_is_rejected() {
 fn disconnected_graph_is_rejected() {
     let input = load(include_str!("fixtures/isomap/sklearn_disconnected.json"));
     assert_eq!(matrix(&input["sklearn_embedding"]).nrows(), 6);
-    let mut model = Isomap::new().n_neighbors(count(&input, "n_neighbors"));
+    let model = Isomap::new().n_neighbors(count(&input, "n_neighbors"));
     let outcome = model.fit(matrix(&input["data"]).view()).map(|_| ());
     assert_eq!(outcome, Err(ManifoldError::DisconnectedGraph));
 }

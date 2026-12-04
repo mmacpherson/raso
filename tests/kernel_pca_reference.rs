@@ -29,22 +29,18 @@ fn kernel(input: &Value) -> Kernel {
 
 fn golden(input: &str, reference: &str, tol: f64) {
     let (input, reference) = (load(input), load(reference));
-    let mut model = KernelPca::new()
+    let model = KernelPca::new()
         .kernel(kernel(&input))
         .n_components(count(&input, "n_components"));
     let train = model
         .fit_transform(matrix(&input["train"]).view())
         .expect("fit");
+    let model = model.fit(matrix(&input["train"]).view()).expect("fit");
     let test = model
         .transform(matrix(&input["test"]).view())
         .expect("transform");
     let expected = numbers(&reference["eigenvalues"]);
-    relative(
-        "eigenvalue",
-        &model.eigenvalues().unwrap().to_vec(),
-        &expected,
-        tol,
-    );
+    relative("eigenvalue", &model.eigenvalues().to_vec(), &expected, tol);
     // Training and held-out rows together: each component has one sign for both,
     // and one scale.
     let both = |a: &Array2<f64>, b: &Array2<f64>| {
@@ -131,9 +127,10 @@ fn sklearn_fit_transform_agrees_with_fit_then_transform() {
             coef0: 1.0,
         },
     ] {
-        let mut model = KernelPca::new().kernel(k).n_components(4);
-        let first = model.fit_transform(x.view()).unwrap();
-        let second = model.fit(x.view()).unwrap().transform(x.view()).unwrap();
+        let params = KernelPca::new().kernel(k).n_components(4);
+        let first = params.fit_transform(x.view()).unwrap();
+        let model = params.fit(x.view()).unwrap();
+        let second = model.transform(x.view()).unwrap();
         columns_close(&first, &second, 1.5e-6);
         assert_eq!(model.transform(held_out.view()).unwrap().dim(), (2, 4));
     }
@@ -153,10 +150,10 @@ fn sklearn_repeated_fits_give_identical_output() {
 fn sklearn_linear_kernel_is_pca() {
     for features in [4, 10] {
         let (x, held_out) = (uniform(5, features, 64), uniform(2, features, 65));
-        let mut kpca = KernelPca::new().kernel(LINEAR).n_components(4);
-        kpca.fit(x.view()).unwrap();
-        let mut pca = raso::projection::Pca::new().n_components(4);
-        pca.fit(x.view()).unwrap();
+        let kpca = KernelPca::new().kernel(LINEAR).n_components(4);
+        let kpca = kpca.fit(x.view()).unwrap();
+        let pca = raso::projection::Pca::new().n_components(4);
+        let pca = pca.fit(x.view()).unwrap();
         columns_close(
             &kpca.transform(held_out.view()).unwrap(),
             &pca.transform(held_out.view()).unwrap(),
@@ -169,8 +166,8 @@ fn sklearn_linear_kernel_is_pca() {
 fn sklearn_component_count_shapes_the_projection() {
     let (x, held_out) = (uniform(5, 4, 66), uniform(2, 4, 67));
     for k in [1, 2, 4] {
-        let mut model = KernelPca::new().n_components(k);
-        model.fit(x.view()).unwrap();
+        let model = KernelPca::new().n_components(k);
+        let model = model.fit(x.view()).unwrap();
         assert_eq!(model.transform(held_out.view()).unwrap().dim(), (2, k));
     }
 }
@@ -179,8 +176,9 @@ fn sklearn_component_count_shapes_the_projection() {
 #[test]
 fn sklearn_null_modes_project_consistently() {
     let x = array![[1.0, 1.0], [0.0, 0.0]];
-    let mut model = KernelPca::new().n_components(2);
+    let model = KernelPca::new().n_components(2);
     let together = model.fit_transform(x.view()).unwrap();
+    let model = model.fit(x.view()).unwrap();
     let separate = model.transform(x.view()).unwrap();
     assert!(separate.iter().all(|v| v.is_finite()));
     columns_close(&separate, &together, 1.5e-6);
@@ -190,11 +188,10 @@ fn sklearn_null_modes_project_consistently() {
 #[test]
 fn sklearn_ill_conditioned_linear_kernel_clips_to_zero() {
     let x = array![[5.0, 1.0], [5.0 + 1e-8, 1e-8], [5.0 + 1e-8, 0.0]];
-    let mut model = KernelPca::new().kernel(LINEAR).n_components(2);
-    model.fit(x.view()).unwrap();
+    let model = KernelPca::new().kernel(LINEAR).n_components(2);
+    let model = model.fit(x.view()).unwrap();
     let smallest = model
         .eigenvalues()
-        .unwrap()
         .iter()
         .fold(f64::INFINITY, |m, &v| m.min(v));
     assert_eq!(smallest, 0.0);

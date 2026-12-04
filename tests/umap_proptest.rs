@@ -1,9 +1,8 @@
 use ndarray::Array2;
 use proptest::prelude::*;
+use raso::__internal::{fuzzy_simplicial_set, knn_search};
+use raso::projection::umap::DistanceMetric;
 use raso::projection::umap::Umap;
-use raso::projection::umap::distance::DistanceMetric;
-use raso::projection::umap::graph::fuzzy_simplicial_set;
-use raso::projection::umap::nn::knn_search;
 
 fn point_cloud_strategy(min_n: usize, max_n: usize) -> impl Strategy<Value = Array2<f64>> {
     prop::collection::vec(

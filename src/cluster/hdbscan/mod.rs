@@ -1,8 +1,7 @@
 //! Hierarchical density-based clustering (HDBSCAN*).
 mod condensed_tree;
 mod core_distance;
-/// Distance functions used by HDBSCAN's pairwise distance matrix.
-pub mod distance;
+mod distance;
 mod error;
 mod extraction;
 #[allow(
@@ -16,4 +15,4 @@ mod mst;
 pub use distance::DistanceMetric;
 pub use error::HdbscanError;
 pub use extraction::ClusterSelectionMethod;
-pub use hdbscan::{Hdbscan, HdbscanResult};
+pub use hdbscan::{Hdbscan, HdbscanModel};

@@ -8,13 +8,13 @@
     reason = "the module is named after its estimator"
 )]
 mod pca;
-pub use pca::{Pca, PcaError};
+pub use pca::{Pca, PcaError, PcaModel};
 
 mod ppca;
-pub use ppca::{Ppca, PpcaError, PpcaSolver, PpcaStop};
+pub use ppca::{Ppca, PpcaError, PpcaModel, PpcaSolver, PpcaStop};
 
 mod truncated_svd;
-pub use truncated_svd::{SvdError, TruncatedSvd};
+pub use truncated_svd::{SvdError, TruncatedSvd, TruncatedSvdModel};
 
 mod kernel_pca;
-pub use kernel_pca::{Kernel, KernelPca, KernelPcaError};
+pub use kernel_pca::{Kernel, KernelPca, KernelPcaError, KernelPcaModel};

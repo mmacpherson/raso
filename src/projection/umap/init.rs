@@ -27,7 +27,7 @@ pub enum UmapInit {
     /// enough to need one (only that component's part of the layout), or for
     /// the embedding of component centroids. It also does so when the whole
     /// graph has fewer than `n_components + 1` vertices.
-    /// [`Umap::init_used`](super::Umap::init_used) reports `Random` in exactly
+    /// [`UmapModel::init_used`](super::UmapModel::init_used) reports `Random` in exactly
     /// these cases.
     ///
     /// Separately, a disconnected graph's components smaller than

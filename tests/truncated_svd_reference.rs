@@ -5,15 +5,16 @@
 mod reference_support;
 
 use ndarray::{Array1, Array2, Axis, array};
-use raso::projection::TruncatedSvd;
+use raso::projection::{TruncatedSvd, TruncatedSvdModel};
 use reference_support::*;
 use serde_json::Value;
 
-fn fit(input: &Value) -> (TruncatedSvd, Array2<f64>, Array2<f64>) {
-    let mut model = TruncatedSvd::new().n_components(count(input, "n_components"));
+fn fit(input: &Value) -> (TruncatedSvdModel, Array2<f64>, Array2<f64>) {
+    let model = TruncatedSvd::new().n_components(count(input, "n_components"));
     let train = model
         .fit_transform(matrix(&input["train"]).view())
         .expect("fit");
+    let model = model.fit(matrix(&input["train"]).view()).expect("fit");
     let test = model
         .transform(matrix(&input["test"]).view())
         .expect("transform");
@@ -23,7 +24,7 @@ fn fit(input: &Value) -> (TruncatedSvd, Array2<f64>, Array2<f64>) {
 fn golden(input: &str, reference: &str) {
     let (input, reference) = (load(input), load(reference));
     let (model, train, test) = fit(&input);
-    let slice = |v: Option<&Array1<f64>>| v.unwrap().to_vec();
+    let slice = |v: &Array1<f64>| v.to_vec();
     for (name, actual) in [
         ("singular_values", slice(model.singular_values())),
         ("explained_variance", slice(model.explained_variance())),
@@ -37,7 +38,7 @@ fn golden(input: &str, reference: &str) {
     let transpose = |m: &Array2<f64>| m.t().to_owned();
     columns_up_to_sign(
         "component",
-        &transpose(model.components().unwrap()),
+        &transpose(model.components()),
         &transpose(&matrix(&reference["components"])),
         TOL,
         // Components are unit vectors.
@@ -65,7 +66,6 @@ fn signs(input: &str) {
     let (model, ..) = fit(&input);
     for (a, e) in model
         .components()
-        .unwrap()
         .rows()
         .into_iter()
         .zip(matrix(&input["components"]).rows())
@@ -135,17 +135,18 @@ fn tfidf_like() -> Array2<f64> {
     x
 }
 
-fn fitted(x: &Array2<f64>, k: usize) -> TruncatedSvd {
-    let mut model = TruncatedSvd::new().n_components(k);
-    model.fit(x.view()).expect("fit");
-    model
+fn fitted(x: &Array2<f64>, k: usize) -> TruncatedSvdModel {
+    TruncatedSvd::new()
+        .n_components(k)
+        .fit(x.view())
+        .expect("fit")
 }
 
 #[test]
 fn sklearn_attributes_have_the_requested_shape() {
     let x = tfidf_like();
     for k in [10, 25, 41, 55] {
-        assert_eq!(fitted(&x, k).components().unwrap().dim(), (k, x.ncols()));
+        assert_eq!(fitted(&x, k).components().dim(), (k, x.ncols()));
     }
 }
 
@@ -163,8 +164,9 @@ fn sklearn_too_many_components_are_rejected() {
 #[test]
 fn sklearn_inverse_transform_is_close_with_many_components() {
     let x = tfidf_like();
-    let mut model = TruncatedSvd::new().n_components(52);
+    let model = TruncatedSvd::new().n_components(52);
     let scores = model.fit_transform(x.view()).unwrap();
+    let model = model.fit(x.view()).unwrap();
     let rebuilt = model.inverse_transform(scores.view()).unwrap();
     // Upstream's bound. It is loose by design, not because of the solver: three
     // of the 55 components are dropped, so the error is not zero.
@@ -173,15 +175,10 @@ fn sklearn_inverse_transform_is_close_with_many_components() {
     }
     // Added: the exact identities behind it. The residual energy is that of the
     // dropped singular values, and with all 55 components nothing is lost.
-    let mut full = TruncatedSvd::new().n_components(55);
+    let full = TruncatedSvd::new().n_components(55);
     let all_scores = full.fit_transform(x.view()).unwrap();
-    let dropped: f64 = full
-        .singular_values()
-        .unwrap()
-        .iter()
-        .skip(52)
-        .map(|s| s * s)
-        .sum();
+    let full = full.fit(x.view()).unwrap();
+    let dropped: f64 = full.singular_values().iter().skip(52).map(|s| s * s).sum();
     let residual: f64 = (&rebuilt - &x).iter().map(|v| v * v).sum();
     close("residual energy", residual, dropped, 1e-11 * dropped);
     for (&a, &e) in full
@@ -198,9 +195,10 @@ fn sklearn_inverse_transform_is_close_with_many_components() {
 fn sklearn_explained_variance_is_score_variance() {
     let x = tfidf_like();
     for k in [10, 20] {
-        let mut model = TruncatedSvd::new().n_components(k);
+        let model = TruncatedSvd::new().n_components(k);
         let scores = model.fit_transform(x.view()).unwrap();
-        let ratio = model.explained_variance_ratio().unwrap();
+        let model = model.fit(x.view()).unwrap();
+        let ratio = model.explained_variance_ratio();
         assert!(ratio.iter().all(|&r| r > 0.0));
         assert!(ratio.sum() < 1.0);
         let expected = scores.var_axis(Axis(0), 0.0) / x.var_axis(Axis(0), 0.0).sum();
@@ -211,8 +209,8 @@ fn sklearn_explained_variance_is_score_variance() {
 #[test]
 fn sklearn_ten_and_twenty_components_agree() {
     let x = tfidf_like();
-    let ten = fitted(&x, 10).explained_variance_ratio().unwrap().clone();
-    let twenty = fitted(&x, 20).explained_variance_ratio().unwrap().clone();
+    let ten = fitted(&x, 10).explained_variance_ratio().clone();
+    let twenty = fitted(&x, 20).explained_variance_ratio().clone();
     // Upstream allows for its randomized solver; an exact one gives the same
     // leading ratios whatever k is.
     relative("leading", &ten.to_vec(), &twenty.to_vec()[..10], 1e-12);
@@ -222,9 +220,10 @@ fn sklearn_ten_and_twenty_components_agree() {
 #[test]
 fn sklearn_singular_values_are_score_norms() {
     let x = normal(100, 80, 51);
-    let mut model = TruncatedSvd::new().n_components(2);
+    let model = TruncatedSvd::new().n_components(2);
     let scores = model.fit_transform(x.view()).unwrap();
-    let values = model.singular_values().unwrap();
+    let model = model.fit(x.view()).unwrap();
+    let values = model.singular_values();
     let frobenius: f64 = scores.iter().map(|v| v * v).sum();
     // Exact identities for an exact solver, so far tighter than upstream's
     // tolerances for its randomized one.
@@ -251,19 +250,20 @@ fn sklearn_singular_values_are_score_norms() {
 #[allow(clippy::approx_constant)] // upstream's literals, not pi and e
 fn sklearn_singular_values_are_recovered() {
     let x = normal(100, 110, 52);
-    let mut model = TruncatedSvd::new().n_components(3);
-    let mut scores = model.fit_transform(x.view()).unwrap();
+    let params = TruncatedSvd::new().n_components(3);
+    let mut scores = params.fit_transform(x.view()).unwrap();
+    let model = params.fit(x.view()).unwrap();
     for mut column in scores.columns_mut() {
         let norm = column.dot(&column).sqrt();
         column /= norm;
     }
     scores.column_mut(0).mapv_inplace(|v| v * 3.142);
     scores.column_mut(1).mapv_inplace(|v| v * 2.718);
-    let rebuilt = scores.dot(model.components().unwrap());
-    model.fit(rebuilt.view()).unwrap();
+    let rebuilt = scores.dot(model.components());
+    let model = params.fit(rebuilt.view()).unwrap();
     relative(
         "singular values",
-        &model.singular_values().unwrap().to_vec(),
+        &model.singular_values().to_vec(),
         &array![3.142, 2.718, 1.0].to_vec(),
         5e-14,
     );
@@ -273,20 +273,17 @@ fn sklearn_singular_values_are_recovered() {
 fn sklearn_truncated_svd_of_centered_data_is_pca() {
     let x = tfidf_like();
     let centered = &x - &x.mean_axis(Axis(0)).unwrap();
-    let mut svd = TruncatedSvd::new().n_components(10);
+    let svd = TruncatedSvd::new().n_components(10);
     let svd_scores = svd.fit_transform(centered.view()).unwrap();
-    let mut pca = raso::projection::Pca::new().n_components(10);
+    let svd = svd.fit(centered.view()).unwrap();
+    let pca = raso::projection::Pca::new().n_components(10);
     let pca_scores = pca.fit_transform(centered.view()).unwrap();
+    let pca = pca.fit(centered.view()).unwrap();
     for (&a, &e) in svd_scores.iter().zip(&pca_scores) {
         close("score", a, e, 1e-9 * e.abs());
     }
-    assert!(pca.mean().unwrap().iter().all(|m| m.abs() < 1e-9));
-    for (&a, &e) in svd
-        .components()
-        .unwrap()
-        .iter()
-        .zip(pca.components().unwrap())
-    {
+    assert!(pca.mean().iter().all(|m| m.abs() < 1e-9));
+    for (&a, &e) in svd.components().iter().zip(pca.components()) {
         close("component", a, e, 1e-7 * e.abs());
     }
 }
@@ -294,7 +291,7 @@ fn sklearn_truncated_svd_of_centered_data_is_pca() {
 #[test]
 fn sklearn_fit_transform_equals_fit_then_transform() {
     let x = tfidf_like();
-    let mut model = TruncatedSvd::new().n_components(5);
+    let model = TruncatedSvd::new().n_components(5);
     let first = model.fit_transform(x.view()).unwrap();
     let second = model.fit(x.view()).unwrap().transform(x.view()).unwrap();
     for (&a, &e) in first.iter().zip(&second) {

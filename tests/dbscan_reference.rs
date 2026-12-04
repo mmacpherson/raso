@@ -27,14 +27,14 @@ fn run(
     eps: f64,
     min_samples: usize,
 ) -> (Vec<i64>, Vec<i64>) {
-    let mut model = Dbscan::new()
+    let model = Dbscan::new()
         .metric(metric)
         .eps(eps)
         .min_samples(min_samples);
     let labels = wide(model.fit_predict(x.view()).expect("fit"));
+    let model = model.fit(x.view()).expect("fit");
     let core = model
         .core_sample_indices()
-        .unwrap()
         .iter()
         .map(|&i| i as i64)
         .collect();

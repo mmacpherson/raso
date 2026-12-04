@@ -19,7 +19,7 @@ use super::error::TsneError;
 /// openTSNE 1.0.4. scikit-learn 1.9.1 resets both when exaggeration ends,
 /// so raso's trajectory just after that phase differs from scikit-learn's;
 /// final results agree with it within seed-to-seed variation.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Tsne {
     n_components: usize,
     perplexity: f64,
@@ -28,10 +28,34 @@ pub struct Tsne {
     early_exaggeration: f64,
     early_exaggeration_iter: usize,
     metric: DistanceMetric,
-    random_state: Option<u64>,
+    random_state: u64,
     initial_embedding: Option<Array2<f64>>,
-    embedding: Option<Array2<f64>>,
-    kl_divergence: Option<f64>,
+}
+
+/// A fitted t-SNE embedding, returned by [`Tsne::fit`]: the layout and its
+/// final Kullback-Leibler divergence. t-SNE defines no out-of-sample
+/// transform.
+#[derive(Clone, Debug)]
+pub struct TsneModel {
+    embedding: Array2<f64>,
+    kl_divergence: f64,
+}
+
+impl TsneModel {
+    /// The embedding, shape `(n_samples, n_components)`.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+
+    /// Kullback-Leibler divergence `KL(P || Q)` of the final embedding.
+    pub fn kl_divergence(&self) -> f64 {
+        self.kl_divergence
+    }
+
+    /// The embedding, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
+    }
 }
 
 impl Default for Tsne {
@@ -51,10 +75,8 @@ impl Tsne {
             early_exaggeration: 12.0,
             early_exaggeration_iter: 250,
             metric: DistanceMetric::default(),
-            random_state: None,
+            random_state: 0,
             initial_embedding: None,
-            embedding: None,
-            kl_divergence: None,
         }
     }
 
@@ -127,7 +149,7 @@ impl Tsne {
     /// instead of the default random Gaussian start (standard deviation
     /// 1e-4). The array is used as given, without rescaling, as scikit-learn
     /// does for an array `init`; with it set, `random_state` has no effect.
-    /// Shape and finiteness are checked by `fit_transform`, which also
+    /// Shape and finiteness are checked by [`fit`](Self::fit), which also
     /// returns [`TsneError::NumericalOverflow`] if squared distances between
     /// its rows overflow `f64` (coordinates beyond about `1e154`).
     #[must_use]
@@ -136,27 +158,13 @@ impl Tsne {
         self
     }
 
-    /// Seed for the random initial embedding. Without one the seed is 0, so
-    /// results are deterministic either way. Unused when
+    /// Seed for the random initial embedding (default 0, so results are
+    /// deterministic either way). Unused when
     /// [`initial_embedding`](Self::initial_embedding) is set.
     #[must_use]
     pub fn random_state(mut self, seed: u64) -> Self {
-        self.random_state = Some(seed);
+        self.random_state = seed;
         self
-    }
-
-    /// The embedding from the last successful
-    /// [`fit_transform`](Self::fit_transform), shape `(n_samples,
-    /// n_components)`. `None` before fitting.
-    pub fn embedding(&self) -> Option<&Array2<f64>> {
-        self.embedding.as_ref()
-    }
-
-    /// Kullback-Leibler divergence `KL(P || Q)` of the final embedding from
-    /// the last successful [`fit_transform`](Self::fit_transform). `None`
-    /// before fitting.
-    pub fn kl_divergence(&self) -> Option<f64> {
-        self.kl_divergence
     }
 
     fn validate(&self, data: ArrayView2<'_, f64>) -> Result<(), TsneError> {
@@ -201,18 +209,31 @@ impl Tsne {
         Ok(())
     }
 
-    /// Fit t-SNE and return the low-dimensional embedding.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, TsneError> {
+    /// Fit t-SNE: affinities, then gradient descent from the start layout.
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<TsneModel, TsneError> {
+        let (p, y) = self.prepare(data)?;
+        self.optimize(&p, y)
+    }
+
+    /// Fit t-SNE and return the low-dimensional embedding: [`fit`](Self::fit)
+    /// followed by [`TsneModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, TsneError> {
+        Ok(self.fit(data)?.into_embedding())
+    }
+
+    /// Validate, compute the joint probabilities `P` and build the start
+    /// layout: everything before gradient descent.
+    fn prepare(&self, data: ArrayView2<'_, f64>) -> Result<(Array2<f64>, Array2<f64>), TsneError> {
         self.validate(data)?;
 
         let n = data.nrows();
         let d = self.n_components;
         let p = joint_probabilities(data, self.perplexity, self.metric);
 
-        let mut y = match &self.initial_embedding {
+        let y = match &self.initial_embedding {
             Some(init) => init.clone(),
             None => {
-                let mut rng = ChaCha8Rng::seed_from_u64(self.random_state.unwrap_or(0));
+                let mut rng = ChaCha8Rng::seed_from_u64(self.random_state);
                 let mut y = Array2::zeros((n, d));
                 for i in 0..n {
                     for k in 0..d {
@@ -225,14 +246,22 @@ impl Tsne {
                 y
             }
         };
+        Ok((p, y))
+    }
 
-        let mut velocity = Array2::<f64>::zeros((n, d));
-        let mut gains = Array2::from_elem((n, d), 1.0_f64);
-        let mut grad = Array2::zeros((n, d));
-        let mut q_num = Array2::zeros((n, n));
+    /// Gradient descent with early exaggeration from the start layout `y`,
+    /// then the final KL divergence.
+    fn optimize(&self, p: &Array2<f64>, y: Array2<f64>) -> Result<TsneModel, TsneError> {
+        let (n, d) = y.dim();
+        let mut state = Descent {
+            y,
+            velocity: Array2::<f64>::zeros((n, d)),
+            gains: Array2::from_elem((n, d), 1.0_f64),
+            grad: Array2::zeros((n, d)),
+            q_num: Array2::zeros((n, n)),
+        };
 
         let exag_stop = self.early_exaggeration_iter.min(self.n_iter);
-        let min_gain = 0.01_f64;
 
         // Velocity and gains deliberately carry across the end of early
         // exaggeration (exag_stop), as in van der Maaten's tsne.py, tsne_p.m
@@ -249,63 +278,11 @@ impl Tsne {
                 1.0
             };
             let momentum = if iter < exag_stop { 0.5 } else { 0.8 };
-
-            let inv_sum_q = 1.0 / student_t(&y, &mut q_num)?;
-
-            // Gradient: dC/dy_i = 4 * sum_j (exag * P_ij - Q_ij) * (y_i - y_j) * q_num[i, j]
-            grad.fill(0.0);
-            for i in 0..n {
-                for j in 0..n {
-                    if i == j {
-                        continue;
-                    }
-                    let q_ij = (q_num[[i, j]] * inv_sum_q).max(1e-12);
-                    let mult = 4.0 * (exag * p[[i, j]] - q_ij) * q_num[[i, j]];
-                    for k in 0..d {
-                        grad[[i, k]] += mult * (y[[i, k]] - y[[j, k]]);
-                    }
-                }
-            }
-
-            // Adaptive gains + momentum update. The gain rule is tsne.py's
-            // (grow by 0.2 when gradient and velocity signs differ, else shrink
-            // by 0.8, floor 0.01). Implementations differ only when the
-            // previous update is exactly zero: scikit-learn always shrinks,
-            // bhtsne/tsne_p.m/openTSNE grow for any nonzero gradient, and
-            // tsne.py (and raso) grow if the gradient is positive.
-            for i in 0..n {
-                for k in 0..d {
-                    let g = grad[[i, k]];
-                    let v = velocity[[i, k]];
-                    let same_sign = (g > 0.0) == (v > 0.0);
-                    let next_gain = if same_sign {
-                        (gains[[i, k]] * 0.8).max(min_gain)
-                    } else {
-                        gains[[i, k]] + 0.2
-                    };
-                    gains[[i, k]] = next_gain;
-                    let next_v = momentum * v - self.learning_rate * next_gain * g;
-                    velocity[[i, k]] = next_v;
-                    y[[i, k]] += next_v;
-                }
-            }
-
-            // Re-center embedding around zero mean
-            for k in 0..d {
-                let mean = (0..n).map(|i| y[[i, k]]).sum::<f64>() / n as f64;
-                if !mean.is_finite() {
-                    return Err(TsneError::NumericalOverflow);
-                }
-                for i in 0..n {
-                    y[[i, k]] -= mean;
-                    if !y[[i, k]].is_finite() {
-                        return Err(TsneError::NumericalOverflow);
-                    }
-                }
-            }
+            gradient_step(p, &mut state, exag, momentum, self.learning_rate)?;
         }
 
         // Compute final KL(P || Q)
+        let Descent { y, mut q_num, .. } = state;
         let inv_sum_q = 1.0 / student_t(&y, &mut q_num)?;
         let mut kl = 0.0;
         for i in 0..n {
@@ -320,10 +297,100 @@ impl Tsne {
             return Err(TsneError::NumericalOverflow);
         }
 
-        self.kl_divergence = Some(kl.max(0.0));
-        self.embedding = Some(y.clone());
-        Ok(y)
+        Ok(TsneModel {
+            embedding: y,
+            kl_divergence: kl.max(0.0),
+        })
     }
+}
+
+/// Gradient-descent state carried from one iteration to the next.
+#[derive(Debug)]
+struct Descent {
+    /// Current layout, `(n_samples, n_components)`.
+    y: Array2<f64>,
+    velocity: Array2<f64>,
+    gains: Array2<f64>,
+    /// Scratch for the gradient.
+    grad: Array2<f64>,
+    /// Scratch for the Student-t numerators, `(n_samples, n_samples)`.
+    q_num: Array2<f64>,
+}
+
+/// One gradient-descent iteration: Student-t affinities of the current
+/// layout, the KL gradient with affinities `P` multiplied by `exag`, the
+/// adaptive-gain momentum update, and re-centring.
+fn gradient_step(
+    p: &Array2<f64>,
+    state: &mut Descent,
+    exag: f64,
+    momentum: f64,
+    learning_rate: f64,
+) -> Result<(), TsneError> {
+    let Descent {
+        y,
+        velocity,
+        gains,
+        grad,
+        q_num,
+    } = state;
+    let (n, d) = y.dim();
+    let min_gain = 0.01_f64;
+
+    let inv_sum_q = 1.0 / student_t(y, q_num)?;
+
+    // Gradient: dC/dy_i = 4 * sum_j (exag * P_ij - Q_ij) * (y_i - y_j) * q_num[i, j]
+    grad.fill(0.0);
+    for i in 0..n {
+        for j in 0..n {
+            if i == j {
+                continue;
+            }
+            let q_ij = (q_num[[i, j]] * inv_sum_q).max(1e-12);
+            let mult = 4.0 * (exag * p[[i, j]] - q_ij) * q_num[[i, j]];
+            for k in 0..d {
+                grad[[i, k]] += mult * (y[[i, k]] - y[[j, k]]);
+            }
+        }
+    }
+
+    // Adaptive gains + momentum update. The gain rule is tsne.py's
+    // (grow by 0.2 when gradient and velocity signs differ, else shrink
+    // by 0.8, floor 0.01). Implementations differ only when the
+    // previous update is exactly zero: scikit-learn always shrinks,
+    // bhtsne/tsne_p.m/openTSNE grow for any nonzero gradient, and
+    // tsne.py (and raso) grow if the gradient is positive.
+    for i in 0..n {
+        for k in 0..d {
+            let g = grad[[i, k]];
+            let v = velocity[[i, k]];
+            let same_sign = (g > 0.0) == (v > 0.0);
+            let next_gain = if same_sign {
+                (gains[[i, k]] * 0.8).max(min_gain)
+            } else {
+                gains[[i, k]] + 0.2
+            };
+            gains[[i, k]] = next_gain;
+            let next_v = momentum * v - learning_rate * next_gain * g;
+            velocity[[i, k]] = next_v;
+            y[[i, k]] += next_v;
+        }
+    }
+
+    // Re-center embedding around zero mean
+    for k in 0..d {
+        let mean = (0..n).map(|i| y[[i, k]]).sum::<f64>() / n as f64;
+        if !mean.is_finite() {
+            return Err(TsneError::NumericalOverflow);
+        }
+        for i in 0..n {
+            y[[i, k]] -= mean;
+            if !y[[i, k]].is_finite() {
+                return Err(TsneError::NumericalOverflow);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Student-t affinities `q_num[i, j] = 1 / (1 + |y_i - y_j|^2)` (zero
@@ -358,5 +425,67 @@ fn student_t(y: &Array2<f64>, q_num: &mut Array2<f64>) -> Result<f64, TsneError>
         Ok(sum_q)
     } else {
         Err(TsneError::NumericalOverflow)
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    /// Layout 0, 1, 3 on a line: Student-t numerators 1/2, 1/10 and 1/5.
+    #[test]
+    fn student_t_numerators_and_normalizer() {
+        let mut q = Array2::from_elem((3, 3), f64::NAN);
+        let sum = student_t(&array![[0.0], [1.0], [3.0]], &mut q).unwrap();
+        let want = array![[0.0, 0.5, 0.1], [0.5, 0.0, 0.2], [0.1, 0.2, 0.0]];
+        assert!((&q - &want).iter().all(|v| v.abs() < 1e-15), "{q}");
+        assert!((sum - 1.6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn student_t_reports_an_overflowing_distance() {
+        let mut q = Array2::zeros((2, 2));
+        let outcome = student_t(&array![[-1e200], [1e200]], &mut q);
+        assert!(matches!(outcome, Err(TsneError::NumericalOverflow)));
+    }
+
+    fn state(velocity: Array2<f64>, gains: Array2<f64>) -> Descent {
+        Descent {
+            y: array![[0.0], [1.0], [3.0]],
+            velocity,
+            gains,
+            grad: Array2::zeros((3, 1)),
+            q_num: Array2::zeros((3, 3)),
+        }
+    }
+
+    /// One iteration by hand. Q = (0.3125, 0.0625, 0.125); with exaggeration 2
+    /// the gradient is (-0.74, 0.455, 0.285).
+    #[test]
+    fn one_gradient_step_matches_the_hand_computed_values() {
+        let p = array![[0.0, 0.3, 0.1], [0.3, 0.0, 0.1], [0.1, 0.1, 0.0]];
+        let mut s = state(array![[-0.1], [-0.1], [0.1]], Array2::ones((3, 1)));
+        gradient_step(&p, &mut s, 2.0, 0.5, 10.0).unwrap();
+        let close = |a: &Array2<f64>, b: [f64; 3]| {
+            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-12), "{a}");
+        };
+        close(&s.grad, [-0.74, 0.455, 0.285]);
+        // Gains shrink where gradient and velocity agree in sign, else grow.
+        close(&s.gains, [0.8, 1.2, 0.8]);
+        close(&s.velocity, [5.87, -5.51, -2.23]);
+        // Positions 5.87, -4.51 and 0.77, re-centred on their mean 0.71.
+        close(&s.y, [5.16, -5.22, 0.06]);
+    }
+
+    #[test]
+    fn gains_do_not_shrink_below_their_floor() {
+        let p = array![[0.0, 0.3, 0.1], [0.3, 0.0, 0.1], [0.1, 0.1, 0.0]];
+        let mut s = state(
+            array![[-0.1], [0.1], [0.1]],
+            Array2::from_elem((3, 1), 0.01),
+        );
+        gradient_step(&p, &mut s, 2.0, 0.5, 10.0).unwrap();
+        assert!(s.gains.iter().all(|&g| g == 0.01), "{}", s.gains);
     }
 }

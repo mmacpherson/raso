@@ -1,6 +1,7 @@
 use ndarray::{Array2, array};
 use proptest::prelude::*;
-use raso::projection::pacmap::{Pacmap, PairKind, pair_objective_gradient, phase_weights};
+use raso::__internal::{PairKind, pair_objective_gradient, phase_weights};
+use raso::projection::pacmap::Pacmap;
 
 fn cloud(n: usize) -> Array2<f64> {
     Array2::from_shape_fn((n, 3), |(i, j)| ((i * (j + 3) + j * j) as f64).sin())
@@ -56,12 +57,12 @@ fn finite_difference_gradient_for_each_pair_type() {
 #[test]
 fn sampled_pairs_respect_classes_counts_and_seed() {
     let x = cloud(40);
-    let mut a = fast();
-    a.fit(x.view()).unwrap();
-    let mut b = fast();
-    b.fit(x.view()).unwrap();
-    let p = a.pairs().unwrap();
-    assert_eq!(p, b.pairs().unwrap());
+    let a = fast();
+    let a = a.fit(x.view()).unwrap();
+    let b = fast();
+    let b = b.fit(x.view()).unwrap();
+    let p = a.pairs();
+    assert_eq!(p, b.pairs());
     assert_eq!(p.neighbors.len(), 40 * 3);
     assert_eq!(p.mid_near.len(), 40 * 2);
     assert_eq!(p.further.len(), 40 * 6);
@@ -97,32 +98,15 @@ fn same_seed_reproduces_and_changed_seed_changes_embedding() {
 fn fits_tiny_and_duplicate_inputs_without_sampling_loops() {
     for n in [2, 3, 5, 6, 7, 12] {
         let x = Array2::zeros((n, 2));
-        let mut model = fast();
+        let model = fast();
         let y = model.fit_transform(x.view()).unwrap();
+        let model = model.fit(x.view()).unwrap();
         assert_eq!(y.dim(), (n, 2));
         assert!(y.iter().all(|v| v.is_finite()));
-        for &[i, j] in &model.pairs().unwrap().further {
+        for &[i, j] in &model.pairs().further {
             assert_ne!(i, j);
         }
     }
-}
-
-#[test]
-fn embedding_shape_state_and_centering() {
-    let x = cloud(15);
-    let original = x.clone();
-    for d in [1, 2, 4] {
-        let mut model = fast().n_components(d);
-        assert!(model.embedding().is_none());
-        assert!(model.pairs().is_none());
-        let y = model.fit_transform(x.view()).unwrap();
-        assert_eq!(y.dim(), (15, d));
-        assert_eq!(model.embedding().unwrap(), &y);
-        for c in y.columns() {
-            assert!(c.sum().abs() < 1e-8);
-        }
-    }
-    assert_eq!(x, original);
 }
 
 #[test]
@@ -151,11 +135,12 @@ fn validates_inputs_and_optimizer_parameters() {
 #[test]
 fn extreme_finite_inputs_keep_meaningful_pairs() {
     let x = array![[0.0], [1.0], [3.0], [7.0], [12.0], [19.0], [28.0], [39.0]];
-    let mut base = fast();
-    base.fit(x.view()).unwrap();
+    let base = fast();
+    let base = base.fit(x.view()).unwrap();
     for scale in [1e-155, 1e-12, 1e12, 1e155] {
-        let mut other = fast();
+        let other = fast();
         let y = other.fit_transform((&x * scale).view()).unwrap();
+        let other = other.fit((&x * scale).view()).unwrap();
         assert!(y.iter().all(|v| v.is_finite()));
         assert_eq!(base.pairs(), other.pairs());
     }
@@ -202,8 +187,8 @@ proptest! {
  #[test]
  fn translation_reflection_and_scale_preserve_pairs(seed in any::<u64>(), shift in -100.0f64..100.0, scale in 0.1f64..100.0) {
     let x=cloud(16);let changed=x.mapv(|v|-v*scale+shift);
-    let mut a=fast().random_state(seed);a.fit(x.view()).unwrap();
-    let mut b=fast().random_state(seed);b.fit(changed.view()).unwrap();
+    let a=fast().random_state(seed);let a = a.fit(x.view()).unwrap();
+    let b=fast().random_state(seed);let b = b.fit(changed.view()).unwrap();
     prop_assert_eq!(a.pairs(),b.pairs());
  }
  #[test]
@@ -218,22 +203,22 @@ proptest! {
 fn huge_constant_column_does_not_erase_small_feature_geometry() {
     let x = Array2::from_shape_fn((12, 1), |(i, _)| (i * i + i) as f64 * 1e-100);
     let augmented = Array2::from_shape_fn((12, 2), |(i, j)| if j == 0 { 1e308 } else { x[[i, 0]] });
-    let mut a = fast();
-    a.fit(x.view()).unwrap();
-    let mut b = fast();
-    b.fit(augmented.view()).unwrap();
+    let a = fast();
+    let a = a.fit(x.view()).unwrap();
+    let b = fast();
+    let b = b.fit(augmented.view()).unwrap();
     assert_eq!(a.pairs(), b.pairs());
 }
 
 #[test]
 fn local_density_scaled_neighbor_fixture() {
     let x = array![[0.0], [1.0], [2.0], [3.0], [4.0], [10.0], [12.0], [20.0]];
-    let mut model = fast().n_neighbors(2);
-    model.fit(x.view()).unwrap();
+    let model = fast().n_neighbors(2);
+    let model = model.fit(x.view()).unwrap();
     // Independently evaluated d²/(sigma_i sigma_j), sigma = mean fourth-sixth
     // distances. Not ordinary kNN: point 10 selects point 20 ahead of point 4.
     assert_eq!(
-        model.pairs().unwrap().neighbors,
+        model.pairs().neighbors,
         vec![
             [0, 1],
             [0, 2],
@@ -268,9 +253,9 @@ fn widely_separated_outlier_does_not_turn_distinct_neighbors_into_ties() {
         [6e-200],
         [1e100]
     ];
-    let mut model = fast().n_neighbors(1);
-    model.fit(x.view()).unwrap();
-    assert_eq!(model.pairs().unwrap().neighbors[0], [0, 2]);
+    let model = fast().n_neighbors(1);
+    let model = model.fit(x.view()).unwrap();
+    assert_eq!(model.pairs().neighbors[0], [0, 2]);
 }
 
 #[test]
@@ -296,13 +281,30 @@ fn choosing_an_outlier_as_first_row_does_not_erase_local_geometry() {
         [4e-200],
         [6e-200]
     ];
-    let mut model = fast().n_neighbors(1);
-    model.fit(x.view()).unwrap();
-    assert_eq!(model.pairs().unwrap().neighbors[1], [1, 3]);
+    let model = fast().n_neighbors(1);
+    let model = model.fit(x.view()).unwrap();
+    assert_eq!(model.pairs().neighbors[1], [1, 3]);
 }
 
 #[test]
 fn unrepresentable_distance_dynamic_range_returns_error_instead_of_false_ties() {
     let x = array![[0.0], [1e-200], [2e-200], [1e200]];
     assert!(fast().fit_transform(x.view()).is_err());
+}
+
+#[test]
+fn embedding_shape_state_and_centering() {
+    let x = cloud(15);
+    let original = x.clone();
+    for d in [1, 2, 4] {
+        let params = fast().n_components(d);
+        let y = params.fit_transform(x.view()).unwrap();
+        let model = params.fit(x.view()).unwrap();
+        assert_eq!(y.dim(), (15, d));
+        assert_eq!(model.embedding(), &y);
+        for c in y.columns() {
+            assert!(c.sum().abs() < 1e-8);
+        }
+    }
+    assert_eq!(x, original);
 }

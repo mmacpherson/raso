@@ -16,15 +16,17 @@ fn partition(a: &Array1<i32>, b: &[i32]) {
 #[test]
 fn dbscan_closed_radius_counts_self_and_recovers_early_noise() {
     let x = array![[0.], [1.], [2.], [10.]];
-    let mut db = Dbscan::new().eps(1.).min_samples(3);
+    let db = Dbscan::new().eps(1.).min_samples(3);
     partition(&db.fit_predict(x.view()).unwrap(), &[0, 0, 0, -1]);
-    assert_eq!(db.core_sample_indices().unwrap(), &array![1usize]);
-    let mut singleton = Dbscan::new().min_samples(1);
+    let db = db.fit(x.view()).unwrap();
+    assert_eq!(db.core_sample_indices(), &array![1usize]);
+    let singleton = Dbscan::new().min_samples(1);
     assert_eq!(
         singleton.fit_predict(array![[7.]].view()).unwrap(),
         array![0]
     );
-    assert_eq!(singleton.core_sample_indices().unwrap(), &array![0usize]);
+    let singleton = singleton.fit(array![[7.]].view()).unwrap();
+    assert_eq!(singleton.core_sample_indices(), &array![0usize]);
     assert_eq!(
         Dbscan::new()
             .min_samples(2)
@@ -47,13 +49,14 @@ fn dbscan_shared_border_goes_to_first_discovered_cluster() {
         [1.8],
         [1.9]
     ];
-    let mut db = Dbscan::new().eps(1.).min_samples(4);
+    let db = Dbscan::new().eps(1.).min_samples(4);
     assert_eq!(
         db.fit_predict(x.view()).unwrap(),
         array![0, 0, 0, 0, 0, 1, 1, 1, 1]
     );
+    let db = db.fit(x.view()).unwrap();
     assert_eq!(
-        db.core_sample_indices().unwrap(),
+        db.core_sample_indices(),
         &array![0usize, 1, 2, 3, 5, 6, 7, 8]
     );
 }
@@ -93,45 +96,14 @@ fn dbscan_metric_and_duplicate_fixtures() {
         DistanceMetric::Manhattan,
         DistanceMetric::Cosine,
     ] {
-        let mut db = Dbscan::new().eps(0.01).min_samples(3).metric(metric);
+        let db = Dbscan::new().eps(0.01).min_samples(3).metric(metric);
         assert_eq!(
             db.fit_predict(Array2::zeros((4, 2)).view()).unwrap(),
             array![0, 0, 0, 0]
         );
-        assert_eq!(db.core_sample_indices().unwrap().len(), 4);
+        let db = db.fit(Array2::zeros((4, 2)).view()).unwrap();
+        assert_eq!(db.core_sample_indices().len(), 4);
     }
-}
-
-#[test]
-fn density_and_hierarchy_reject_invalid_inputs() {
-    let good = array![[0., 1.], [1., 2.]];
-    for eps in [0., -1., f64::NAN, f64::INFINITY] {
-        assert!(Dbscan::new().eps(eps).fit(good.view()).is_err());
-    }
-    assert!(Dbscan::new().min_samples(0).fit(good.view()).is_err());
-    for k in [0, 3] {
-        assert!(Agglomerative::new().n_clusters(k).fit(good.view()).is_err());
-    }
-    for metric in [DistanceMetric::Cosine, DistanceMetric::Manhattan] {
-        assert!(
-            Agglomerative::new()
-                .linkage(Linkage::Ward)
-                .metric(metric)
-                .fit(good.view())
-                .is_err()
-        );
-    }
-    for x in [
-        Array2::zeros((0, 2)),
-        Array2::zeros((2, 0)),
-        array![[f64::NAN]],
-        array![[f64::INFINITY]],
-    ] {
-        assert!(Dbscan::new().fit(x.view()).is_err());
-        assert!(Agglomerative::new().n_clusters(1).fit(x.view()).is_err());
-    }
-    assert!(Dbscan::new().labels().is_none());
-    assert!(Agglomerative::new().children().is_none());
 }
 
 #[test]
@@ -146,16 +118,17 @@ fn hierarchy_analytical_full_tree_and_ward_height_convention() {
             [1., (49f64 / 3.).sqrt(), (625f64 / 6.).sqrt()],
         ),
     ] {
-        let mut model = Agglomerative::new().n_clusters(2).linkage(linkage);
+        let model = Agglomerative::new().n_clusters(2).linkage(linkage);
         partition(&model.fit_predict(x.view()).unwrap(), &[0, 0, 0, 1]);
-        let children = model.children().unwrap();
+        let model = model.fit(x.view()).unwrap();
+        let children = model.children();
         assert_eq!(children.dim(), (3, 2));
         for (i, pair) in [[0, 1], [2, 4], [3, 5]].iter().enumerate() {
             let mut actual = [children[[i, 0]], children[[i, 1]]];
             actual.sort();
             assert_eq!(actual, *pair);
         }
-        for (actual, expected) in model.distances().unwrap().iter().zip(expected) {
+        for (actual, expected) in model.distances().iter().zip(expected) {
             assert!((actual - expected).abs() < 1e-12);
         }
     }
@@ -199,12 +172,13 @@ fn hierarchy_all_metrics_reference_heights() {
             [0.10557280900008414, 0.29289321881345254, 1.144030237925857],
         ),
     ] {
-        let mut model = Agglomerative::new()
+        let model = Agglomerative::new()
             .n_clusters(2)
             .linkage(linkage)
             .metric(metric);
         partition(&model.fit_predict(x.view()).unwrap(), &[0, 0, 1, 1]);
-        for (actual, expected) in model.distances().unwrap().iter().zip(expected) {
+        let model = model.fit(x.view()).unwrap();
+        for (actual, expected) in model.distances().iter().zip(expected) {
             assert!((actual - expected).abs() < 1e-12);
         }
     }
@@ -212,13 +186,14 @@ fn hierarchy_all_metrics_reference_heights() {
 
 #[test]
 fn hierarchy_singleton_duplicates_and_ties() {
-    let mut singleton = Agglomerative::new().n_clusters(1);
+    let singleton = Agglomerative::new().n_clusters(1);
     assert_eq!(
         singleton.fit_predict(array![[3., 2.]].view()).unwrap(),
         array![0]
     );
-    assert_eq!(singleton.children().unwrap().dim(), (0, 2));
-    assert!(singleton.distances().unwrap().is_empty());
+    let singleton = singleton.fit(array![[3., 2.]].view()).unwrap();
+    assert_eq!(singleton.children().dim(), (0, 2));
+    assert!(singleton.distances().is_empty());
     for linkage in [
         Linkage::Single,
         Linkage::Complete,
@@ -226,15 +201,17 @@ fn hierarchy_singleton_duplicates_and_ties() {
         Linkage::Ward,
     ] {
         let x = Array2::zeros((5, 2));
-        let mut a = Agglomerative::new().n_clusters(3).linkage(linkage);
+        let a = Agglomerative::new().n_clusters(3).linkage(linkage);
         let labels = a.fit_predict(x.view()).unwrap();
+        let a = a.fit(x.view()).unwrap();
         let mut unique = labels.to_vec();
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), 3);
-        assert!(a.distances().unwrap().iter().all(|&d| d == 0.));
-        let mut b = Agglomerative::new().n_clusters(3).linkage(linkage);
+        assert!(a.distances().iter().all(|&d| d == 0.));
+        let b = Agglomerative::new().n_clusters(3).linkage(linkage);
         assert_eq!(labels, b.fit_predict(x.view()).unwrap());
+        let b = b.fit(x.view()).unwrap();
         assert_eq!(a.children(), b.children());
     }
 }
@@ -249,16 +226,11 @@ fn hierarchy_extreme_representable_scales() {
             Linkage::Average,
             Linkage::Ward,
         ] {
-            let mut model = Agglomerative::new().n_clusters(2).linkage(linkage);
+            let model = Agglomerative::new().n_clusters(2).linkage(linkage);
             partition(&model.fit_predict(x.view()).unwrap(), &[0, 0, 0, 1]);
-            assert!(
-                model
-                    .distances()
-                    .unwrap()
-                    .iter()
-                    .all(|d| d.is_finite() && *d > 0.)
-            );
-            assert!((model.distances().unwrap()[0] / scale - 1.).abs() < 1e-12);
+            let model = model.fit(x.view()).unwrap();
+            assert!(model.distances().iter().all(|d| d.is_finite() && *d > 0.));
+            assert!((model.distances()[0] / scale - 1.).abs() < 1e-12);
         }
     }
 }
@@ -278,15 +250,16 @@ proptest! {
         let n=values.len(); let k=requested.min(n);
         let x=Array2::from_shape_vec((n,1),values.iter().map(|&v|v as f64).collect()).unwrap();
         for linkage in [Linkage::Single,Linkage::Complete,Linkage::Average,Linkage::Ward] {
-            let mut model=Agglomerative::new().n_clusters(k).linkage(linkage);
+            let model=Agglomerative::new().n_clusters(k).linkage(linkage);
             let labels=model.fit_predict(x.view()).unwrap();
+            let model = model.fit(x.view()).unwrap();
             let mut unique=labels.to_vec();unique.sort();unique.dedup();prop_assert_eq!(unique.len(),k);
             let mut active=vec![true;2*n-1];
-            for (i,row) in model.children().unwrap().rows().into_iter().enumerate() {
+            for (i,row) in model.children().rows().into_iter().enumerate() {
                 prop_assert!(row[0]<n+i && row[1]<n+i && row[0]!=row[1]);
                 prop_assert!(active[row[0]] && active[row[1]]);active[row[0]]=false;active[row[1]]=false;
             }
-            let heights=model.distances().unwrap();
+            let heights=model.distances();
             prop_assert_eq!(heights.len(),n-1);
             prop_assert!(heights.iter().all(|d| d.is_finite() && *d>=0.));
             for i in 1..heights.len() {prop_assert!(heights[i]+1e-10>=heights[i-1]);}
@@ -353,5 +326,35 @@ fn euclidean_rotation_and_permutation_preserve_partitions() {
                 .unwrap(),
             &expected,
         );
+    }
+}
+
+#[test]
+fn density_and_hierarchy_reject_invalid_inputs() {
+    let good = array![[0., 1.], [1., 2.]];
+    for eps in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(Dbscan::new().eps(eps).fit(good.view()).is_err());
+    }
+    assert!(Dbscan::new().min_samples(0).fit(good.view()).is_err());
+    for k in [0, 3] {
+        assert!(Agglomerative::new().n_clusters(k).fit(good.view()).is_err());
+    }
+    for metric in [DistanceMetric::Cosine, DistanceMetric::Manhattan] {
+        assert!(
+            Agglomerative::new()
+                .linkage(Linkage::Ward)
+                .metric(metric)
+                .fit(good.view())
+                .is_err()
+        );
+    }
+    for x in [
+        Array2::zeros((0, 2)),
+        Array2::zeros((2, 0)),
+        array![[f64::NAN]],
+        array![[f64::INFINITY]],
+    ] {
+        assert!(Dbscan::new().fit(x.view()).is_err());
+        assert!(Agglomerative::new().n_clusters(1).fit(x.view()).is_err());
     }
 }

@@ -58,11 +58,11 @@ proptest! {
             .unwrap();
 
         let n = data.nrows();
-        prop_assert_eq!(res.labels.len(), n);
-        prop_assert_eq!(res.probabilities.len(), n);
+        prop_assert_eq!(res.labels().len(), n);
+        prop_assert_eq!(res.probabilities().len(), n);
 
         let mut counts: HashMap<i32, usize> = HashMap::new();
-        for (&label, &prob) in res.labels.iter().zip(&res.probabilities) {
+        for (&label, &prob) in res.labels().iter().zip(res.probabilities()) {
             prop_assert!(prob.is_finite());
             prop_assert!((0.0..=1.0).contains(&prob));
             if label == -1 {
@@ -74,8 +74,8 @@ proptest! {
         }
 
         let unique: HashSet<i32> = counts.keys().copied().collect();
-        prop_assert_eq!(res.cluster_persistence.len(), unique.len());
-        for &pers in &res.cluster_persistence {
+        prop_assert_eq!(res.cluster_persistence().len(), unique.len());
+        for &pers in res.cluster_persistence() {
             prop_assert!(pers.is_finite());
             prop_assert!((0.0..=1.0).contains(&pers));
         }
@@ -111,8 +111,8 @@ proptest! {
             .cluster_selection_epsilon(eps2)
             .fit(data.view())
             .unwrap();
-        let n1: HashSet<i32> = r1.labels.iter().copied().filter(|&l| l >= 0).collect();
-        let n2: HashSet<i32> = r2.labels.iter().copied().filter(|&l| l >= 0).collect();
+        let n1: HashSet<i32> = r1.labels().iter().copied().filter(|&l| l >= 0).collect();
+        let n2: HashSet<i32> = r2.labels().iter().copied().filter(|&l| l >= 0).collect();
         prop_assert!(n2.len() <= n1.len());
     }
 
@@ -129,7 +129,7 @@ proptest! {
         }
         let r1 = Hdbscan::new().min_cluster_size(3).fit(data.view()).unwrap();
         let r2 = Hdbscan::new().min_cluster_size(3).fit(shifted.view()).unwrap();
-        prop_assert_eq!(canonicalize_labels(&r1.labels), canonicalize_labels(&r2.labels));
+        prop_assert_eq!(canonicalize_labels(r1.labels()), canonicalize_labels(r2.labels()));
     }
 
     #[test]
@@ -140,6 +140,6 @@ proptest! {
         let scaled = &data * scale;
         let r1 = Hdbscan::new().min_cluster_size(3).fit(data.view()).unwrap();
         let r2 = Hdbscan::new().min_cluster_size(3).fit(scaled.view()).unwrap();
-        prop_assert_eq!(canonicalize_labels(&r1.labels), canonicalize_labels(&r2.labels));
+        prop_assert_eq!(canonicalize_labels(r1.labels()), canonicalize_labels(r2.labels()));
     }
 }

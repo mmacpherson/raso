@@ -1,7 +1,7 @@
 /// Perplexity-matched joint probabilities of the input data.
-pub mod affinity;
+pub(crate) mod affinity;
 /// Distance functions used to compute t-SNE affinities.
-pub mod distance;
+mod distance;
 /// Errors returned by [`Tsne`].
 pub mod error;
 /// The [`Tsne`] estimator.
@@ -11,7 +11,6 @@ pub mod error;
 )]
 pub mod tsne;
 
-pub use affinity::joint_probabilities;
 pub use distance::DistanceMetric;
 pub use error::TsneError;
-pub use tsne::Tsne;
+pub use tsne::{Tsne, TsneModel};

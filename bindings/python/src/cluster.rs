@@ -5,9 +5,14 @@ use numpy::{
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::cluster::{
-    Agglomerative, CovarianceType, Covariances, Dbscan, DistanceMetric, GaussianMixture, KMeans,
-    Linkage, Precisions,
+    Agglomerative, AgglomerativeModel, CovarianceType, Covariances, Dbscan, DbscanModel,
+    DistanceMetric, GaussianMixture, GaussianMixtureModel, KMeans, KMeansModel, Linkage,
+    Precisions,
 };
+/// The message of `ClusterError::NotFitted`, which the Rust crate no longer
+/// has; stateful wrappers raise it themselves, so Python sees the same error.
+const CLUSTER_NOT_FITTED: &str = "estimator is not fitted";
+
 fn err(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
@@ -59,7 +64,13 @@ fn precisions(kind: CovarianceType, p: PyReadonlyArrayDyn<'_, f64>) -> PyResult<
 
 #[pyclass(name = "_KMeansModel")]
 struct PyKMeans {
-    inner: KMeans,
+    params: KMeans,
+    model: Option<KMeansModel>,
+}
+impl PyKMeans {
+    fn fitted(&self) -> PyResult<&KMeansModel> {
+        self.model.as_ref().ok_or_else(|| err(CLUSTER_NOT_FITTED))
+    }
 }
 #[pymethods]
 impl PyKMeans {
@@ -83,21 +94,27 @@ impl PyKMeans {
         if let Some(c) = init_centers {
             inner = inner.init_centers(c.as_array().to_owned());
         }
-        Ok(Self { inner })
+        Ok(Self {
+            params: inner,
+            model: None,
+        })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(x.view()).map(|_| ()))
-            .map_err(err)
+        let params = &self.params;
+        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        self.model = Some(model);
+        Ok(())
     }
     fn predict<'py>(
         &self,
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<i32>>> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| self.inner.predict(x.view()))
+            .allow_threads(|| model.predict(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -106,31 +123,35 @@ impl PyKMeans {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| self.inner.transform(x.view()))
+            .allow_threads(|| model.transform(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
     fn labels<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<i32>>> {
-        self.inner.labels().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.labels().to_owned().into_pyarray(py))
     }
     fn cluster_centers<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
-        self.inner
-            .cluster_centers()
-            .map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.cluster_centers().to_owned().into_pyarray(py))
     }
     fn inertia(&self) -> Option<f64> {
-        self.inner.inertia()
+        self.model.as_ref().map(KMeansModel::inertia)
     }
     fn n_iter(&self) -> Option<usize> {
-        self.inner.n_iter()
+        self.model.as_ref().map(KMeansModel::n_iter)
     }
 }
 
 #[pyclass(name = "_DbscanModel")]
 struct PyDbscan {
-    inner: Dbscan,
+    params: Dbscan,
+    model: Option<DbscanModel>,
 }
 #[pymethods]
 impl PyDbscan {
@@ -138,30 +159,36 @@ impl PyDbscan {
     #[allow(clippy::too_many_arguments)]
     fn new(eps: f64, min_samples: usize, metric_name: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Dbscan::new()
+            params: Dbscan::new()
                 .eps(eps)
                 .min_samples(min_samples)
                 .metric(metric(metric_name)?),
+            model: None,
         })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(x.view()).map(|_| ()))
-            .map_err(err)
+        let params = &self.params;
+        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        self.model = Some(model);
+        Ok(())
     }
     fn labels<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<i32>>> {
-        self.inner.labels().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.labels().to_owned().into_pyarray(py))
     }
     fn core_sample_indices<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<usize>>> {
-        self.inner
-            .core_sample_indices()
-            .map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.core_sample_indices().to_owned().into_pyarray(py))
     }
 }
 
 #[pyclass(name = "_AgglomerativeModel")]
 struct PyAgglomerative {
-    inner: Agglomerative,
+    params: Agglomerative,
+    model: Option<AgglomerativeModel>,
 }
 #[pymethods]
 impl PyAgglomerative {
@@ -169,33 +196,46 @@ impl PyAgglomerative {
     #[allow(clippy::too_many_arguments)]
     fn new(n_clusters: usize, linkage_name: &str, metric_name: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Agglomerative::new()
+            params: Agglomerative::new()
                 .n_clusters(n_clusters)
                 .linkage(linkage(linkage_name)?)
                 .metric(metric(metric_name)?),
+            model: None,
         })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(x.view()).map(|_| ()))
-            .map_err(err)
+        let params = &self.params;
+        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        self.model = Some(model);
+        Ok(())
     }
     fn labels<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<i32>>> {
-        self.inner.labels().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.labels().to_owned().into_pyarray(py))
     }
     fn children<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<usize>>> {
-        self.inner.children().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.children().to_owned().into_pyarray(py))
     }
     fn distances<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner
-            .distances()
-            .map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.distances().to_owned().into_pyarray(py))
     }
 }
 
 #[pyclass(name = "_GaussianMixtureModel")]
 struct PyGaussianMixture {
-    inner: GaussianMixture,
+    params: GaussianMixture,
+    model: Option<GaussianMixtureModel>,
+}
+impl PyGaussianMixture {
+    fn fitted(&self) -> PyResult<&GaussianMixtureModel> {
+        self.model.as_ref().ok_or_else(|| err(CLUSTER_NOT_FITTED))
+    }
 }
 #[pymethods]
 impl PyGaussianMixture {
@@ -235,21 +275,27 @@ impl PyGaussianMixture {
         if let Some(p) = precisions_init {
             inner = inner.precisions_init(precisions(kind, p)?);
         }
-        Ok(Self { inner })
+        Ok(Self {
+            params: inner,
+            model: None,
+        })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(x.view()).map(|_| ()))
-            .map_err(err)
+        let params = &self.params;
+        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        self.model = Some(model);
+        Ok(())
     }
     fn predict<'py>(
         &self,
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<i32>>> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| self.inner.predict(x.view()))
+            .allow_threads(|| model.predict(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -258,9 +304,10 @@ impl PyGaussianMixture {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| self.inner.predict_proba(x.view()))
+            .allow_threads(|| model.predict_proba(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -269,29 +316,36 @@ impl PyGaussianMixture {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| self.inner.score_samples(x.view()))
+            .allow_threads(|| model.score_samples(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
     fn weights<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner.weights().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.weights().to_owned().into_pyarray(py))
     }
     fn means<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
-        self.inner.means().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.means().to_owned().into_pyarray(py))
     }
     fn n_iter(&self) -> Option<usize> {
-        self.inner.n_iter()
+        self.model.as_ref().map(GaussianMixtureModel::n_iter)
     }
     fn lower_bound(&self) -> Option<f64> {
-        self.inner.lower_bound()
+        self.model.as_ref().map(GaussianMixtureModel::lower_bound)
     }
     fn converged(&self) -> bool {
-        self.inner.converged()
+        self.model
+            .as_ref()
+            .is_some_and(GaussianMixtureModel::converged)
     }
     fn covariances<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArrayDyn<f64>>> {
-        self.inner.covariances().map(|c| match c {
+        self.model.as_ref().map(|m| match m.covariances() {
             Covariances::Full(a) => a.clone().into_dyn().into_pyarray(py),
             Covariances::Diag(a) => a.clone().into_dyn().into_pyarray(py),
             Covariances::Spherical(a) => a.clone().into_dyn().into_pyarray(py),
@@ -299,12 +353,14 @@ impl PyGaussianMixture {
         })
     }
     fn aic(&self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<f64> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.aic(x.view())).map_err(err)
+        py.allow_threads(|| model.aic(x.view())).map_err(err)
     }
     fn bic(&self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<f64> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.bic(x.view())).map_err(err)
+        py.allow_threads(|| model.bic(x.view())).map_err(err)
     }
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

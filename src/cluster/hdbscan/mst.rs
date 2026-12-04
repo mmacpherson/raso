@@ -72,3 +72,40 @@ pub(crate) fn minimum_spanning_tree(
 fn mutual_reachability(i: usize, j: usize, dist: &Array2<f64>, core: &Array1<f64>) -> f64 {
     dist[[i, j]].max(core[i]).max(core[j])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ndarray::{Array1, array};
+
+    fn edges(core: &Array1<f64>) -> Vec<(usize, usize, f64)> {
+        let at = [0.0_f64, 1.0, 3.0, 7.0];
+        let d = Array2::from_shape_fn((4, 4), |(i, j)| (at[i] - at[j]).abs());
+        minimum_spanning_tree(&d, core)
+            .iter()
+            .map(|e| (e.from.min(e.to), e.from.max(e.to), e.weight))
+            .collect()
+    }
+
+    #[test]
+    fn spans_a_line_with_its_gaps_in_weight_order() {
+        assert_eq!(
+            edges(&Array1::zeros(4)),
+            [(0, 1, 1.0), (1, 2, 2.0), (2, 3, 4.0)]
+        );
+    }
+
+    /// Mutual reachability is the larger of the distance and both core
+    /// distances.
+    #[test]
+    fn core_distances_raise_edge_weights() {
+        let got = edges(&array![0.0, 0.0, 5.0, 10.0]);
+        let weights: Vec<f64> = got.iter().map(|e| e.2).collect();
+        assert_eq!(weights, [1.0, 5.0, 10.0]);
+    }
+
+    #[test]
+    fn a_single_sample_has_no_edges() {
+        assert!(minimum_spanning_tree(&Array2::zeros((1, 1)), &Array1::zeros(1)).is_empty());
+    }
+}

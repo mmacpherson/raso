@@ -88,8 +88,11 @@ let clusters = Hdbscan::new()
     .min_cluster_size(2)
     .metric(HdbscanMetric::Euclidean)
     .fit(coords.view())?;
+let hdbscan_labels = clusters.labels();
 let km = KMeans::new().n_clusters(2).random_state(42).fit_predict(data.view())?;
 ```
+
+On `main` (0.4), each estimator is a settings value: `fit(&self)` returns a fitted model (`Pca` → `PcaModel`, `Hdbscan` → `HdbscanModel`, and so on) that holds the results and any out-of-sample methods. See [Parameters and fitted models](#parameters-and-fitted-models).
 
 #### Single-threaded & `wasm32-unknown-unknown`
 
@@ -117,6 +120,28 @@ All algorithms live in one `raso` crate, organized into two namespaces, and are 
 | `raso::cluster` | HDBSCAN, k-Means (k-Means++), DBSCAN, Agglomerative (Ward/Complete/Average/Single), Gaussian Mixture Models |
 
 In 0.3.0 each algorithm has its own feature (`pca`, `umap`, `kmeans` and so on, grouped as `projection` and `cluster`, all on by default). 0.4 removes them: drop them from `features = [...]` when upgrading.
+
+### Parameters and fitted models
+
+From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `KMeans`, ...) holds only settings, with builder setters, and is `Clone`, `Debug` and `Default`. `fit(&self, x)` returns `Result<Model, Error>`: the model type (`PcaModel`, `UmapModel`, `KMeansModel`, ...) holds the fitted results behind plain getters and has the out-of-sample methods (`transform`, `inverse_transform`, `predict`, ...), and nothing else. A model has no setters, so its results and its `transform` cannot change after fitting, and one parameters value can fit many datasets. The conveniences `fit_transform`, `fit_predict`, `fit_transform_distances` (MDS) and `fit_transform_affinity` (spectral embedding) remain and return owned arrays.
+
+| 0.3 | 0.4 |
+| --- | --- |
+| `let mut p = Pca::new().n_components(2); p.fit(x.view())?; p.components().unwrap()` | `let m = Pca::new().n_components(2).fit(x.view())?; m.components()` |
+| `p.transform(y)` (could return `NotFitted`) | `m.transform(y)` on the model |
+| `Pca::new().fit_transform(x)` | unchanged |
+| `tsne.fit_transform(x)?` then `tsne.kl_divergence().unwrap()` | `let m = Tsne::new().fit(x)?; m.embedding(); m.kl_divergence()` |
+| `mds.fit_transform_distances(d)?` then `mds.eigenvalues()` | `let m = Mds::new().fit_distances(d)?; m.embedding(); m.eigenvalues()` |
+| `spectral.fit_transform_affinity(a)?` then `spectral.affinity()` | `let m = SpectralEmbedding::new().fit_affinity(a)?; m.affinity()` |
+| `let mut k = KMeans::new(); k.fit(x)?; k.labels().unwrap()` | `let m = KMeans::new().fit(x)?; m.labels()` |
+| `KMeans::new().fit_predict(x)` | unchanged |
+| `gmm.fit(x)?; gmm.predict(y)?; gmm.converged()` | `let m = GaussianMixture::new().fit(x)?; m.predict(y)?; m.converged()` |
+| `let r = Hdbscan::new().fit(x)?; r.labels` | `let m = Hdbscan::new().fit(x)?; m.labels()` (`HdbscanResult` is now `HdbscanModel`) |
+| `match e { PcaError::NotFitted => .. }` | removed from every error enum |
+| `umap.n_neighbors(..)` after `fit` changed what `transform` used | `UmapModel::transform` uses the settings of its fit |
+| `raso::projection::umap::{graph, layout, nn, distance}`, `raso::projection::tsne::{affinity, distance}`, `raso::cluster::hdbscan::distance`, `pacmap::{phase_weights, pair_objective_gradient, PairKind}`, `tsne::joint_probabilities` | no longer public; the `DistanceMetric` enums stay public |
+
+Models with an embedding or labels also have a consuming `into_embedding()` or `into_labels()`, so the result can be taken without a copy.
 
 ## Browser playground
 
@@ -155,8 +180,8 @@ use raso::projection::{Mds, Pca, Ppca};
 let x = array![[1., 0., 0.], [-1., 0., 0.],
                [0., 2., 0.], [0., -2., 0.],
                [0., 0., 0.5], [0., 0., -0.5]];
-let mut pca = Pca::new().n_components(2);
-let scores = pca.fit_transform(x.view())?;
+let pca = Pca::new().n_components(2).fit(x.view())?;
+let scores = pca.transform(x.view())?;
 let reconstructed = pca.inverse_transform(scores.view())?;
 let posterior = Ppca::new().n_components(2).random_state(42)
     .max_iter(500).tol(1e-6).fit_transform(x.view())?;
@@ -165,7 +190,7 @@ let coords = Mds::new().n_components(2).fit_transform(x.view())?;
 
 - **PCA** centers features without standardizing them. Component rows are orthonormal; explained variances use the sample divisor `n - 1`. A scale-normalized cyclic Jacobi solver diagonalizes the feature covariance matrix. Memory is `O(n*d + d²)` and time is `O(n*d² + d³)` for bounded sweeps. Wide data may favor PPCA instead.
 - **PPCA** fits the isotropic-noise latent Gaussian model from Tipping & Bishop (1999). The default solver is the closed-form maximum-likelihood solution (divisor `n`) from a Jacobi eigendecomposition of the `min(n, d)`-square covariance or Gram matrix. `.solver(PpcaSolver::Em)` selects EM, which never forms a `d × d` or `n × n` matrix (iteration cost `O(n*d*k + (n+d)*k² + k³)`) and stops when the estimated remaining relative parameter change is within `tol`; `stop_reason()` distinguishes convergence, numerical stalling and the iteration cap. Component rows are loadings, not orthonormal PCA axes; `transform` returns posterior latent means, `inverse_transform` the optimal reconstruction `W (W'W)^+ M z + mean` (Tipping & Bishop section 3.4), so a round trip is PCA's projection onto the principal subspace, and `observation_mean` the generative mapping `W z + mean`. Require `0 < k < d` and `k < n`. A documented scale-relative positive noise floor handles rank deficiency.
-- **Classical MDS** double-centers squared distances and diagonalizes the resulting Gram matrix with a pure-Rust Jacobi solver. `fit_transform` accepts feature rows; `fit_transform_distances` accepts a symmetric nonnegative distance matrix with a zero diagonal. `eigenvalues()` includes negative modes for diagnosis; the embedding uses only positive modes and zero-fills remaining requested dimensions. Memory is `O(n²)` and bounded-sweep time is `O(n³)`. This is classical scaling, not iterative SMACOF stress minimization.
+- **Classical MDS** double-centers squared distances and diagonalizes the resulting Gram matrix with a pure-Rust Jacobi solver. `fit` accepts feature rows; `fit_distances` accepts a symmetric nonnegative distance matrix with a zero diagonal; both return an `MdsModel` (`fit_transform` and `fit_transform_distances` return just the embedding). The model's `eigenvalues()` includes negative modes for diagnosis; the embedding uses only positive modes and zero-fills remaining requested dimensions. Memory is `O(n²)` and bounded-sweep time is `O(n³)`. This is classical scaling, not iterative SMACOF stress minimization.
 
 ### Truncated SVD, Kernel PCA, Spectral Embedding, Isomap, and PaCMAP
 

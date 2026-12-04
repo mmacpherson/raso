@@ -8,14 +8,14 @@ mod reference_support;
 use ndarray::Array2;
 use raso::cluster::Hdbscan;
 use raso::cluster::hdbscan::HdbscanError;
-use raso::cluster::hdbscan::{ClusterSelectionMethod, DistanceMetric, HdbscanResult};
+use raso::cluster::hdbscan::{ClusterSelectionMethod, DistanceMetric, HdbscanModel};
 use reference_support::*;
 use serde_json::Value;
 
 /// Membership probabilities and persistence are ratios of reciprocal distances.
 const TOL: f64 = 1e-9;
 
-fn fit(x: &Array2<f64>, run: &Value) -> HdbscanResult {
+fn fit(x: &Array2<f64>, run: &Value) -> HdbscanModel {
     Hdbscan::new()
         .min_cluster_size(count(run, "min_cluster_size"))
         .min_samples(count(run, "min_samples"))
@@ -57,23 +57,23 @@ fn differs(actual: &[f64], expected: &[f64]) -> bool {
 
 /// Compare one raso fit with one reference record, returning what differs.
 /// Cluster numbering is free; persistence is matched cluster by cluster.
-fn compare(result: &HdbscanResult, expected: &Value) -> Vec<&'static str> {
-    let labels = wide(result.labels.iter().copied());
+fn compare(result: &HdbscanModel, expected: &Value) -> Vec<&'static str> {
+    let labels = wide(result.labels().iter().copied());
     let theirs = integers(&expected["labels"]);
     let mut out = Vec::new();
     if noise(&labels) != noise(&theirs) || partition(&labels) != partition(&theirs) {
         out.push("labels");
     }
-    if differs(&result.probabilities, &numbers(&expected["probabilities"])) {
+    if differs(result.probabilities(), &numbers(&expected["probabilities"])) {
         out.push("probabilities");
     }
     if let Some(persistence) = expected.get("persistence") {
         let persistence = numbers(persistence);
         let matched = !out.contains(&"labels")
-            && persistence.len() == result.cluster_persistence.len()
+            && persistence.len() == result.cluster_persistence().len()
             && labels.iter().zip(&theirs).all(|(&a, &e)| {
                 a < 0
-                    || (result.cluster_persistence[a as usize] - persistence[e as usize]).abs()
+                    || (result.cluster_persistence()[a as usize] - persistence[e as usize]).abs()
                         <= TOL
             });
         if !matched {
@@ -288,7 +288,7 @@ fn r_differences_from_hdbscan_are_ties_or_r_rules() {
                 continue;
             }
             disagreeing.push((dataset, i));
-            let ours = wide(fit(&x, run).labels.iter().copied());
+            let ours = wide(fit(&x, run).labels().iter().copied());
             if !TIE_RUNS.contains(&(dataset, i)) {
                 assert!(
                     same_partition(&ours, &python),
@@ -368,7 +368,7 @@ fn tied_levels_are_resolved_one_edge_at_a_time_as_hdbscan_does() {
             count(v, "extra_noise"),
         )
     };
-    let raso = against_definition(|x, run| wide(fit(x, run).labels.iter().copied()));
+    let raso = against_definition(|x, run| wide(fit(x, run).labels().iter().copied()));
     let python = against_definition(|_, run| integers(&run["references"]["hdbscan"]["labels"]));
     assert_eq!(raso, expected("raso"), "raso");
     assert_eq!(python, expected("hdbscan"), "hdbscan");
@@ -428,8 +428,8 @@ fn tie_order_runs_equal_hdbscan_on_rasos_spanning_tree() {
             "{dataset} run {i} now matches hdbscan; remove it from the tie list"
         );
         let again = fit(&x, &run);
-        assert_eq!(result.labels, again.labels);
-        assert_eq!(result.probabilities, again.probabilities);
+        assert_eq!(result.labels(), again.labels());
+        assert_eq!(result.probabilities(), again.probabilities());
     }
 }
 
@@ -454,12 +454,12 @@ fn persistence_is_the_clusters_own_stability() {
             let result = fit(&x, run);
             let theirs = integers(&run["references"]["hdbscan"]["labels"]);
             let own = numbers(&run["own_persistence"]);
-            assert_eq!(own.len(), result.cluster_persistence.len());
-            for (&ours, &other) in result.labels.iter().zip(&theirs) {
+            assert_eq!(own.len(), result.cluster_persistence().len());
+            for (&ours, &other) in result.labels().iter().zip(&theirs) {
                 if ours >= 0 {
                     close(
                         &format!("{dataset} run {i}"),
-                        result.cluster_persistence[ours as usize],
+                        result.cluster_persistence()[ours as usize],
                         own[other as usize],
                         TOL,
                     );
@@ -555,7 +555,7 @@ fn upstream_blobs() -> (Array2<f64>, Vec<i64>) {
 }
 
 fn labels_of(model: Hdbscan, x: &Array2<f64>) -> Vec<i64> {
-    wide(model.fit(x.view()).expect("fit").labels)
+    wide(model.fit(x.view()).expect("fit").into_labels())
 }
 
 fn fowlkes_mallows(a: &[i64], b: &[i64]) -> f64 {
@@ -743,7 +743,7 @@ fn hdbscan_allow_single_cluster_with_epsilon() {
 // <https://github.com/scikit-learn-contrib/hdbscan/blob/release-0.8.44/hdbscan/_hdbscan_tree.pyx>).
 
 /// (raso's fit, hdbscan's record) for one named case.
-fn selection(name: &str) -> (HdbscanResult, Value) {
+fn selection(name: &str) -> (HdbscanModel, Value) {
     let fixture = load(include_str!("fixtures/hdbscan/selection.json"));
     let case = fixture["cases"]
         .as_array()
@@ -760,7 +760,7 @@ fn matches_hdbscan_on(names: &[&str]) {
         .filter_map(|name| {
             let (ours, theirs) = selection(name);
             let wrong = compare(&ours, &theirs);
-            (!wrong.is_empty()).then(|| format!("{name}: {wrong:?}, raso {:?}", ours.labels))
+            (!wrong.is_empty()).then(|| format!("{name}: {wrong:?}, raso {:?}", ours.labels()))
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -801,15 +801,15 @@ fn tied_edges_inside_a_cluster_follow_rasos_order() {
         let ours = fit(&matrix(&case["data"]), case);
         let wrong = compare(&ours, &case["hdbscan_on_raso_tree"]);
         assert!(wrong.is_empty(), "{name}: {wrong:?}");
-        assert_eq!(ours.labels, [0, 0, 0, 0, 1, 1], "{name}");
+        assert_eq!(ours.labels(), [0, 0, 0, 0, 1, 1], "{name}");
         values_close(
             name,
-            &ours.probabilities,
+            ours.probabilities(),
             &[1.0, 1.0, 0.5, 0.5, 1.0, 1.0],
             TOL,
             1.0,
         );
-        values_close(name, &ours.cluster_persistence, &[0.5, 0.75], TOL, 1.0);
+        values_close(name, ours.cluster_persistence(), &[0.5, 0.75], TOL, 1.0);
         // hdbscan's own tree order gives another answer.
         let theirs = &case["hdbscan"];
         values_close(
@@ -837,9 +837,9 @@ fn selection_cases_on_which_both_agree() {
 /// raso's result, and that it still differs from hdbscan's recorded one.
 fn keeps(name: &str, labels: &[i32], probabilities: &[f64], persistence: &[f64]) -> Value {
     let (ours, theirs) = selection(name);
-    assert_eq!(ours.labels, labels, "{name}");
-    values_close(name, &ours.probabilities, probabilities, TOL, 1.0);
-    values_close(name, &ours.cluster_persistence, persistence, TOL, 1.0);
+    assert_eq!(ours.labels(), labels, "{name}");
+    values_close(name, ours.probabilities(), probabilities, TOL, 1.0);
+    values_close(name, ours.cluster_persistence(), persistence, TOL, 1.0);
     assert!(!compare(&ours, &theirs).is_empty(), "{name} now matches");
     theirs
 }
@@ -894,7 +894,7 @@ fn an_epsilon_equal_to_a_birth_distance_keeps_that_cluster() {
         &[1.0 / 3.0, 5.0 / 6.0],
     );
     assert_eq!(integers(&theirs["labels"]), [-1, -1, -1, -1, 1, 1]);
-    assert_eq!(selection("epsilon_past_a_birth").0.labels, [0; 6]);
+    assert_eq!(selection("epsilon_past_a_birth").0.labels(), [0; 6]);
 }
 
 /// Intended: persistence is clamped to [0, 1]; hdbscan reports 4/3 here.
@@ -921,8 +921,8 @@ fn persistence_is_at_most_one() {
 fn an_empty_cluster_has_no_persistence() {
     // `compare` matches persistence through labelled points, and there are none.
     let (ours, theirs) = selection("epsilon_leaves_a_cluster_empty");
-    assert_eq!(ours.labels, [-1; 5]);
+    assert_eq!(ours.labels(), [-1; 5]);
     assert_eq!(integers(&theirs["labels"]), [-1; 5]);
-    assert_eq!(ours.cluster_persistence, [0.0]);
+    assert_eq!(ours.cluster_persistence(), [0.0]);
     assert_eq!(numbers(&theirs["persistence"]), [1.0]);
 }

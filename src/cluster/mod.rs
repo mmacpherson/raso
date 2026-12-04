@@ -8,11 +8,11 @@ pub mod hdbscan;
 pub mod kmeans;
 
 pub use crate::metric::DistanceMetric;
-pub use agglomerative::{Agglomerative, Linkage};
-pub use dbscan::Dbscan;
-pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
-pub use hdbscan::Hdbscan;
-pub use kmeans::KMeans;
+pub use agglomerative::{Agglomerative, AgglomerativeModel, Linkage};
+pub use dbscan::{Dbscan, DbscanModel};
+pub use gmm::{CovarianceType, Covariances, GaussianMixture, GaussianMixtureModel, Precisions};
+pub use hdbscan::{Hdbscan, HdbscanModel};
+pub use kmeans::{KMeans, KMeansModel};
 
 /// Invalid parameters or input, or a numerical failure, for k-means, DBSCAN,
 /// agglomerative clustering and Gaussian mixtures.
@@ -30,9 +30,6 @@ pub enum ClusterError {
     /// names the parameter.
     #[error("invalid parameter: {0}")]
     InvalidParameter(&'static str),
-    /// A method that needs a fitted model was called before a successful fit.
-    #[error("estimator is not fitted")]
-    NotFitted,
     /// Input has a different number of features from the fitted model.
     #[error("input has {got} features, expected {expected}")]
     FeatureMismatch {

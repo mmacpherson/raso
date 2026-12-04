@@ -4,54 +4,17 @@ use rand_chacha::ChaCha8Rng;
 
 use super::graph::FuzzyGraph;
 
-/// Optimize the low-dimensional embedding via stochastic gradient descent.
+/// Optimize the low-dimensional embedding via stochastic gradient descent,
+/// from the starting `embedding` (`n_vertices` rows), drawing negative
+/// samples from `rng`.
 ///
 /// Uses the cross-entropy objective from UMAP: attractive forces between
 /// connected vertices and repulsive forces from negative sampling.
-/// Starts from a uniform `[-10, 10]` random embedding; see
-/// [`optimize_layout_from`] to supply the starting embedding.
 #[allow(
     clippy::too_many_arguments,
     reason = "the UMAP layout parameters, passed through unchanged"
 )]
-pub fn optimize_layout(
-    graph: &FuzzyGraph,
-    n_components: usize,
-    n_epochs: usize,
-    a: f64,
-    b: f64,
-    initial_alpha: f64,
-    negative_sample_rate: usize,
-    rng_seed: u64,
-) -> Array2<f64> {
-    let n = graph.n_vertices;
-    let mut rng = ChaCha8Rng::seed_from_u64(rng_seed);
-
-    let mut embedding = Array2::zeros((n, n_components));
-    for i in 0..n {
-        for j in 0..n_components {
-            embedding[[i, j]] = rng.random::<f64>() * 20.0 - 10.0;
-        }
-    }
-    optimize_layout_from(
-        embedding,
-        graph,
-        n_epochs,
-        a,
-        b,
-        initial_alpha,
-        negative_sample_rate,
-        &mut rng,
-    )
-}
-
-/// [`optimize_layout`] from a given starting `embedding` (`n_vertices` rows),
-/// drawing negative samples from `rng`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the UMAP layout parameters, passed through unchanged"
-)]
-pub fn optimize_layout_from(
+pub(crate) fn optimize_layout_from(
     mut embedding: Array2<f64>,
     graph: &FuzzyGraph,
     n_epochs: usize,
@@ -144,7 +107,7 @@ pub fn optimize_layout_from(
 /// Compute the a, b curve parameters from min_dist and spread.
 ///
 /// Fits 1/(1 + a*d^(2b)) to the piecewise target via grid search + refinement.
-pub fn find_ab_params(spread: f64, min_dist: f64) -> (f64, f64) {
+pub(crate) fn find_ab_params(spread: f64, min_dist: f64) -> (f64, f64) {
     let xs: Vec<f64> = (0..300)
         .map(|i| f64::from(i) * 3.0 * spread / 300.0)
         .collect();

@@ -1,8 +1,8 @@
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::{exceptions::PyValueError, prelude::*};
-use raso::projection::manifold::Isomap;
-use raso::projection::pca::TruncatedSvd;
-use raso::projection::pca::{Kernel, KernelPca};
+use raso::projection::manifold::{Isomap, IsomapModel};
+use raso::projection::pca::{Kernel, KernelPca, KernelPcaModel};
+use raso::projection::pca::{TruncatedSvd, TruncatedSvdModel};
 
 fn value_error(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -10,7 +10,15 @@ fn value_error(e: impl std::fmt::Display) -> PyErr {
 
 #[pyclass(name = "_SvdModel")]
 struct PySvdModel {
-    inner: TruncatedSvd,
+    params: TruncatedSvd,
+    model: Option<TruncatedSvdModel>,
+}
+impl PySvdModel {
+    fn fitted(&self) -> PyResult<&TruncatedSvdModel> {
+        self.model
+            .as_ref()
+            .ok_or_else(|| value_error(crate::NOT_FITTED))
+    }
 }
 #[pymethods]
 impl PySvdModel {
@@ -18,7 +26,8 @@ impl PySvdModel {
     #[pyo3(signature=(n_components=2))]
     fn new(n_components: usize) -> Self {
         Self {
-            inner: TruncatedSvd::new().n_components(n_components),
+            params: TruncatedSvd::new().n_components(n_components),
+            model: None,
         }
     }
     fn fit_transform<'py>(
@@ -27,9 +36,15 @@ impl PySvdModel {
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let owned = data.as_array().to_owned();
-        let y = py
-            .allow_threads(|| self.inner.fit_transform(owned.view()))
+        let params = &self.params;
+        let (model, y) = py
+            .allow_threads(|| {
+                let model = params.fit(owned.view())?;
+                let y = model.transform(owned.view())?;
+                Ok::<_, raso::projection::pca::SvdError>((model, y))
+            })
             .map_err(value_error)?;
+        self.model = Some(model);
         Ok(y.into_pyarray(py))
     }
     fn transform<'py>(
@@ -37,9 +52,10 @@ impl PySvdModel {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| self.inner.transform(owned.view()))
+            .allow_threads(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -48,37 +64,46 @@ impl PySvdModel {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| self.inner.inverse_transform(owned.view()))
+            .allow_threads(|| model.inverse_transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
     fn components<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
-        self.inner
-            .components()
-            .map(|a| a.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.components().to_owned().into_pyarray(py))
     }
     fn singular_values<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner
-            .singular_values()
-            .map(|a| a.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.singular_values().to_owned().into_pyarray(py))
     }
     fn explained_variance<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner
-            .explained_variance()
-            .map(|a| a.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.explained_variance().to_owned().into_pyarray(py))
     }
     fn explained_variance_ratio<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner
-            .explained_variance_ratio()
-            .map(|a| a.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.explained_variance_ratio().to_owned().into_pyarray(py))
     }
 }
 
 #[pyclass(name = "_KernelModel")]
 struct PyKernelModel {
-    inner: KernelPca,
+    params: KernelPca,
+    model: Option<KernelPcaModel>,
+}
+impl PyKernelModel {
+    fn fitted(&self) -> PyResult<&KernelPcaModel> {
+        self.model
+            .as_ref()
+            .ok_or_else(|| value_error(crate::NOT_FITTED))
+    }
 }
 #[pymethods]
 impl PyKernelModel {
@@ -102,7 +127,8 @@ impl PyKernelModel {
             _ => return Err(value_error("kernel must be rbf, poly, or cosine")),
         };
         Ok(Self {
-            inner: KernelPca::new().n_components(n_components).kernel(kernel),
+            params: KernelPca::new().n_components(n_components).kernel(kernel),
+            model: None,
         })
     }
     fn fit_transform<'py>(
@@ -111,9 +137,12 @@ impl PyKernelModel {
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let owned = data.as_array().to_owned();
-        let y = py
-            .allow_threads(|| self.inner.fit_transform(owned.view()))
+        let params = &self.params;
+        let model = py
+            .allow_threads(|| params.fit(owned.view()))
             .map_err(value_error)?;
+        let y = model.embedding().to_owned();
+        self.model = Some(model);
         Ok(y.into_pyarray(py))
     }
     fn transform<'py>(
@@ -121,22 +150,31 @@ impl PyKernelModel {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| self.inner.transform(owned.view()))
+            .allow_threads(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
     fn eigenvalues<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner
-            .eigenvalues()
-            .map(|a| a.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.eigenvalues().to_owned().into_pyarray(py))
     }
 }
 
 #[pyclass(name = "_IsomapModel")]
 struct PyIsomapModel {
-    inner: Isomap,
+    params: Isomap,
+    model: Option<IsomapModel>,
+}
+impl PyIsomapModel {
+    fn fitted(&self) -> PyResult<&IsomapModel> {
+        self.model
+            .as_ref()
+            .ok_or_else(|| value_error(crate::NOT_FITTED))
+    }
 }
 #[pymethods]
 impl PyIsomapModel {
@@ -144,9 +182,10 @@ impl PyIsomapModel {
     #[pyo3(signature=(n_components=2,n_neighbors=5))]
     fn new(n_components: usize, n_neighbors: usize) -> Self {
         Self {
-            inner: Isomap::new()
+            params: Isomap::new()
                 .n_components(n_components)
                 .n_neighbors(n_neighbors),
+            model: None,
         }
     }
     fn fit_transform<'py>(
@@ -155,9 +194,12 @@ impl PyIsomapModel {
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let owned = data.as_array().to_owned();
-        let y = py
-            .allow_threads(|| self.inner.fit_transform(owned.view()))
+        let params = &self.params;
+        let model = py
+            .allow_threads(|| params.fit(owned.view()))
             .map_err(value_error)?;
+        let y = model.embedding().to_owned();
+        self.model = Some(model);
         Ok(y.into_pyarray(py))
     }
     fn transform<'py>(
@@ -165,16 +207,17 @@ impl PyIsomapModel {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| self.inner.transform(owned.view()))
+            .allow_threads(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
     fn eigenvalues<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner
-            .eigenvalues()
-            .map(|a| a.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.eigenvalues().to_owned().into_pyarray(py))
     }
 }
 

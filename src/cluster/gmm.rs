@@ -105,9 +105,7 @@ struct State {
 /// and ranks restarts by the likelihood of the returned parameters;
 /// scikit-learn ranks them by the preceding E step's bound.
 /// Unrepresentable model parameters or mixture likelihoods return a numerical
-/// error; individual vanishing component densities are allowed. Failed fits
-/// retain any previous fitted model. Prediction always uses the fitted state,
-/// even if builder options are subsequently changed.
+/// error; individual vanishing component densities are allowed.
 ///
 /// # Initial parameters
 ///
@@ -120,7 +118,7 @@ struct State {
 /// restart. When all three are supplied every restart would be identical, so
 /// the fit runs once regardless of `n_init` (scikit-learn repeats the
 /// identical run and keeps the first, which gives the same model).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct GaussianMixture {
     n_components: usize,
     covariance_type: CovarianceType,
@@ -132,7 +130,16 @@ pub struct GaussianMixture {
     tol: f64,
     n_init: usize,
     random_state: u64,
-    state: Option<State>,
+}
+
+/// A fitted Gaussian mixture, returned by [`GaussianMixture::fit`]: the
+/// winning restart's weights, means and covariances with its diagnostics,
+/// and [`predict`](Self::predict), [`predict_proba`](Self::predict_proba),
+/// [`score_samples`](Self::score_samples), [`aic`](Self::aic) and
+/// [`bic`](Self::bic) for new observations.
+#[derive(Clone, Debug)]
+pub struct GaussianMixtureModel {
+    state: State,
 }
 impl Default for GaussianMixture {
     fn default() -> Self {
@@ -153,7 +160,6 @@ impl GaussianMixture {
             tol: 1e-3,
             n_init: 1,
             random_state: 0,
-            state: None,
         }
     }
     /// Set the number of components.
@@ -231,7 +237,7 @@ impl GaussianMixture {
         self
     }
     /// Fit the mixture, retaining the best restart.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ClusterError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<GaussianMixtureModel, ClusterError> {
         validate_data(data)?;
         if self.n_components == 0 || self.n_components > data.nrows() {
             return Err(ClusterError::InvalidParameter(
@@ -271,10 +277,10 @@ impl GaussianMixture {
                 Err(e) => last_error = Some(e),
             }
         }
-        self.state = Some(best.ok_or_else(|| {
+        let state = best.ok_or_else(|| {
             last_error.unwrap_or(ClusterError::NumericalError("no valid mixture restart"))
-        })?);
-        Ok(self)
+        })?;
+        Ok(GaussianMixtureModel { state })
     }
     fn validated_init(&self, d: usize) -> Result<Init, ClusterError> {
         let k = self.n_components;
@@ -313,13 +319,25 @@ impl GaussianMixture {
         }
         Ok(init)
     }
+    /// One restart: its initial parameters, then EM.
     fn fit_once(
         &self,
         data: ArrayView2<'_, f64>,
         seed: u64,
         given: &Init,
     ) -> Result<State, ClusterError> {
-        let mut state = if let (Some(weights), Some(means), Some(covariances)) =
+        let state = self.initial_state(data, seed, given)?;
+        self.em(data, state)
+    }
+    /// A restart's starting parameters: the given ones, with any missing
+    /// estimated from the k-means responsibilities for `seed`.
+    fn initial_state(
+        &self,
+        data: ArrayView2<'_, f64>,
+        seed: u64,
+        given: &Init,
+    ) -> Result<State, ClusterError> {
+        let state = if let (Some(weights), Some(means), Some(covariances)) =
             (&given.weights, &given.means, &given.covariances)
         {
             State {
@@ -331,18 +349,13 @@ impl GaussianMixture {
                 lower_bound: f64::NEG_INFINITY,
             }
         } else {
-            let mut init = KMeans::new()
+            let init = KMeans::new()
                 .n_clusters(self.n_components)
                 .n_init(1)
-                .random_state(seed);
-            init.fit(data)?;
+                .random_state(seed)
+                .fit(data)?;
             let mut resp = Array2::zeros((data.nrows(), self.n_components));
-            for (i, &label) in init
-                .labels()
-                .ok_or(ClusterError::NotFitted)?
-                .iter()
-                .enumerate()
-            {
+            for (i, &label) in init.labels().iter().enumerate() {
                 resp[[
                     i,
                     usize::try_from(label).expect("k-means labels are nonnegative"),
@@ -360,6 +373,11 @@ impl GaussianMixture {
             }
             state
         };
+        Ok(state)
+    }
+    /// EM iterations from `state` until the stopping rule, then the final
+    /// likelihood.
+    fn em(&self, data: ArrayView2<'_, f64>, mut state: State) -> Result<State, ClusterError> {
         // scikit-learn 1.9.1 `BaseMixture.fit_predict`: each iteration takes
         // the E step of the current parameters (their mean log likelihood),
         // then the M step, then tests the change in that likelihood. So it
@@ -392,33 +410,36 @@ impl GaussianMixture {
         state.converged = converged;
         Ok(state)
     }
+}
+
+impl GaussianMixtureModel {
     /// Component weights, summing to one.
-    pub fn weights(&self) -> Option<&Array1<f64>> {
-        self.state.as_ref().map(|s| &s.weights)
+    pub fn weights(&self) -> &Array1<f64> {
+        &self.state.weights
     }
     /// Component means, shape `(components, features)`.
-    pub fn means(&self) -> Option<&Array2<f64>> {
-        self.state.as_ref().map(|s| &s.means)
+    pub fn means(&self) -> &Array2<f64> {
+        &self.state.means
     }
     /// Covariance estimates, including diagonal regularization.
-    pub fn covariances(&self) -> Option<&Covariances> {
-        self.state.as_ref().map(|s| &s.covariances)
+    pub fn covariances(&self) -> &Covariances {
+        &self.state.covariances
     }
     /// Whether the winning restart met the convergence tolerance.
     pub fn converged(&self) -> bool {
-        self.state.as_ref().is_some_and(|s| s.converged)
+        self.state.converged
     }
     /// EM iterations in the winning restart.
-    pub fn n_iter(&self) -> Option<usize> {
-        self.state.as_ref().map(|s| s.n_iter)
+    pub fn n_iter(&self) -> usize {
+        self.state.n_iter
     }
     /// Final mean training log likelihood.
-    pub fn lower_bound(&self) -> Option<f64> {
-        self.state.as_ref().map(|s| s.lower_bound)
+    pub fn lower_bound(&self) -> f64 {
+        self.state.lower_bound
     }
     /// Posterior probabilities for new observations.
     pub fn predict_proba(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ClusterError> {
-        let state = self.state.as_ref().ok_or(ClusterError::NotFitted)?;
+        let state = &self.state;
         validate_predict(data, state.means.ncols())?;
         Ok(expectation(data, state)?.0)
     }
@@ -437,31 +458,31 @@ impl GaussianMixture {
     }
     /// Log mixture density for each observation.
     pub fn score_samples(&self, data: ArrayView2<'_, f64>) -> Result<Array1<f64>, ClusterError> {
-        let state = self.state.as_ref().ok_or(ClusterError::NotFitted)?;
+        let state = &self.state;
         validate_predict(data, state.means.ncols())?;
         Ok(expectation(data, state)?.1)
     }
-    fn parameters(&self) -> Result<f64, ClusterError> {
-        let s = self.state.as_ref().ok_or(ClusterError::NotFitted)?;
+    fn parameters(&self) -> f64 {
+        let s = &self.state;
         let k = s.means.nrows() as f64;
         let d = s.means.ncols() as f64;
-        Ok(k * d + k - 1.
+        k * d + k - 1.
             + match s.covariances {
                 Covariances::Full(_) => k * d * (d + 1.) / 2.,
                 Covariances::Tied(_) => d * (d + 1.) / 2.,
                 Covariances::Diag(_) => k * d,
                 Covariances::Spherical(_) => k,
-            })
+            }
     }
     /// Akaike information criterion on nonempty observations (smaller is better).
     pub fn aic(&self, data: ArrayView2<'_, f64>) -> Result<f64, ClusterError> {
-        let p = self.parameters()?;
+        let p = self.parameters();
         validate_data(data)?;
         finite(-2. * self.score_samples(data)?.sum() + 2. * p)
     }
     /// Bayesian information criterion on nonempty observations (smaller is better).
     pub fn bic(&self, data: ArrayView2<'_, f64>) -> Result<f64, ClusterError> {
-        let p = self.parameters()?;
+        let p = self.parameters();
         validate_data(data)?;
         finite(-2. * self.score_samples(data)?.sum() + (data.nrows() as f64).ln() * p)
     }
@@ -830,4 +851,122 @@ fn expectation(
         }
     }
     Ok((logs, scores))
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    fn close<'a>(
+        actual: impl IntoIterator<Item = &'a f64>,
+        expected: impl IntoIterator<Item = f64>,
+    ) {
+        let actual: Vec<f64> = actual.into_iter().copied().collect();
+        let expected: Vec<f64> = expected.into_iter().collect();
+        assert_eq!(actual.len(), expected.len());
+        for (a, e) in actual.iter().zip(&expected) {
+            assert!((a - e).abs() < 1e-12, "{actual:?} against {expected:?}");
+        }
+    }
+
+    /// Hard responsibilities: component 0 holds (0,0) and (2,4), component 1
+    /// holds (10,0) and (14,0). `reg` is added to every variance.
+    #[test]
+    fn m_step_gives_weighted_moments_for_each_covariance_type() {
+        let x = array![[0.0, 0.0], [2.0, 4.0], [10.0, 0.0], [14.0, 0.0]];
+        let resp = array![[1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0]];
+        let step = |kind| maximize(x.view(), &resp, kind, 0.5).unwrap();
+        let full = step(CovarianceType::Full);
+        close(&full.weights, [0.5, 0.5]);
+        close(&full.means, [1.0, 2.0, 12.0, 0.0]);
+        let Covariances::Full(c) = full.covariances else {
+            panic!("full")
+        };
+        close(&c, [1.5, 2.0, 2.0, 4.5, 4.5, 0.0, 0.0, 0.5]);
+        let Covariances::Tied(c) = step(CovarianceType::Tied).covariances else {
+            panic!("tied")
+        };
+        close(&c, [3.0, 1.0, 1.0, 2.5]);
+        let Covariances::Diag(c) = step(CovarianceType::Diag).covariances else {
+            panic!("diag")
+        };
+        close(&c, [1.5, 4.5, 4.5, 0.5]);
+        let Covariances::Spherical(c) = step(CovarianceType::Spherical).covariances else {
+            panic!("spherical")
+        };
+        close(&c, [3.0, 2.5]);
+    }
+
+    #[test]
+    fn m_step_weights_soft_responsibilities() {
+        let x = array![[0.0], [4.0]];
+        let resp = array![[0.75, 0.25], [0.25, 0.75]];
+        let s = maximize(x.view(), &resp, CovarianceType::Diag, 0.0).unwrap();
+        close(&s.weights, [0.5, 0.5]);
+        close(&s.means, [1.0, 3.0]);
+        let Covariances::Diag(c) = s.covariances else {
+            panic!("diag")
+        };
+        close(&c, [3.0, 3.0]);
+    }
+
+    fn state(weights: Array1<f64>, means: Array2<f64>, covariances: Covariances) -> State {
+        State {
+            weights,
+            means,
+            covariances,
+            converged: false,
+            n_iter: 0,
+            lower_bound: f64::NEG_INFINITY,
+        }
+    }
+
+    #[test]
+    fn e_step_gives_posteriors_and_log_densities() {
+        let s = state(
+            array![0.25, 0.75],
+            array![[0.0], [4.0]],
+            Covariances::Spherical(array![1.0, 4.0]),
+        );
+        let (resp, scores) = expectation(array![[1.0]].view(), &s).unwrap();
+        let density = |w: f64, m: f64, v: f64| {
+            w * (-0.5 * (1.0 - m) * (1.0 - m) / v).exp() / (2.0 * std::f64::consts::PI * v).sqrt()
+        };
+        let (a, b) = (density(0.25, 0.0, 1.0), density(0.75, 4.0, 4.0));
+        close(&resp, [a / (a + b), b / (a + b)]);
+        close(&scores, [(a + b).ln()]);
+    }
+
+    /// Covariance [[2,1],[1,2]]: determinant 3, and (1,0) has squared
+    /// Mahalanobis distance 2/3.
+    #[test]
+    fn e_step_solves_a_correlated_covariance() {
+        let c = array![[2.0, 1.0], [1.0, 2.0]];
+        let want = -0.5 * (2.0 * (2.0 * std::f64::consts::PI).ln() + 3.0_f64.ln() + 2.0 / 3.0);
+        for covariances in [
+            Covariances::Full(c.clone().insert_axis(ndarray::Axis(0))),
+            Covariances::Tied(c),
+        ] {
+            let s = state(array![1.0], array![[0.0, 0.0]], covariances);
+            let (resp, scores) = expectation(array![[1.0, 0.0]].view(), &s).unwrap();
+            close(&resp, [1.0]);
+            close(&scores, [want]);
+        }
+    }
+
+    #[test]
+    fn e_step_gives_a_vanishing_component_no_responsibility() {
+        let s = state(
+            array![0.5, 0.5],
+            array![[0.0], [1e200]],
+            Covariances::Diag(array![[1.0], [1.0]]),
+        );
+        let (resp, scores) = expectation(array![[0.0]].view(), &s).unwrap();
+        close(&resp, [1.0, 0.0]);
+        close(
+            &scores,
+            [0.5_f64.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln()],
+        );
+    }
 }

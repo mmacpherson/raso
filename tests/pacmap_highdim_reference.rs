@@ -51,9 +51,9 @@ fn input(fixture: &Value) -> Array2<f64> {
 }
 
 fn neighbor_lists(x: &Array2<f64>, model: Pacmap) -> Vec<Vec<usize>> {
-    let mut model = model.num_iters([1, 0, 0]);
-    model.fit(x.view()).expect("fit");
-    let pairs = &model.pairs().expect("pairs").neighbors;
+    let model = model.num_iters([1, 0, 0]);
+    let model = model.fit(x.view()).expect("fit");
+    let pairs = &model.pairs().neighbors;
     pairs
         .chunks(pairs.len() / x.nrows())
         .map(|c| c.iter().map(|p| p[1]).collect())

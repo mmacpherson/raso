@@ -15,6 +15,9 @@ use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use thiserror::Error;
 
+pub(crate) mod objective;
+use objective::{PairKind, pair_objective_gradient, phase_weights};
+
 /// Invalid parameters, invalid input or a numerical failure while fitting PaCMAP.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
@@ -81,51 +84,6 @@ pub struct PairSet {
     pub further: Vec<[usize; 2]>,
 }
 
-/// Kind of sample pair, which selects the loss in [`pair_objective_gradient`].
-#[derive(Clone, Copy, Debug)]
-pub enum PairKind {
-    /// Neighbour pair; loss `(1 + d²) / (11 + d²)` in the embedding distance `d`.
-    Neighbor,
-    /// Mid-near pair; loss `(1 + d²) / (10001 + d²)`.
-    MidNear,
-    /// Further pair; loss `1 / (2 + d²)`, which repels.
-    Further,
-}
-
-/// Original phase weights, ordered [neighbor, mid-near, further].
-/// Zero-length phases are skipped. After the schedule, final-phase weights apply.
-pub fn phase_weights(iter: usize, num_iters: [usize; 3]) -> [f64; 3] {
-    if iter < num_iters[0] {
-        let ratio = iter as f64 / num_iters[0] as f64;
-        [2.0, (1.0 - ratio) * 1000.0 + ratio * 3.0, 1.0]
-    } else if iter.saturating_sub(num_iters[0]) < num_iters[1] {
-        [3.0, 3.0, 1.0]
-    } else {
-        [1.0, 0.0, 1.0]
-    }
-}
-
-/// Return the weighted pair loss and its gradient multiplier: multiplying the
-/// second result by `(y_i-y_j)` gives the gradient at endpoint i (negate for j).
-/// `squared_distance` must be nonnegative and finite, and weight finite.
-pub fn pair_objective_gradient(squared_distance: f64, kind: PairKind, weight: f64) -> (f64, f64) {
-    let shifted = 1.0 + squared_distance;
-    match kind {
-        PairKind::Neighbor => {
-            let inv = 1.0 / (10.0 + shifted);
-            (weight * (shifted * inv), weight * (20.0 * inv * inv))
-        }
-        PairKind::MidNear => {
-            let inv = 1.0 / (10000.0 + shifted);
-            (weight * (shifted * inv), weight * (20000.0 * inv * inv))
-        }
-        PairKind::Further => {
-            let inv = 1.0 / (1.0 + shifted);
-            (weight * inv, -weight * 2.0 * inv * inv)
-        }
-    }
-}
-
 /// Seeded exact-neighbor PaCMAP. Pair counts follow pacmap 0.9.1: ratios
 /// scale the requested `n_neighbors` and round half to even, counts clamp to
 /// the available distinct candidates, and when neighbour, mid-near and further
@@ -159,8 +117,7 @@ pub fn pair_objective_gradient(squared_distance: f64, kind: PairKind, weight: f6
 /// Input distances are normalized globally before local density scaling, so
 /// changing input units does not change the effective sigma floor. Distances
 /// whose dynamic range cannot be represented after normalization return an
-/// error rather than silently treating distinct samples as duplicates. Failures
-/// preserve any previously fitted model rather than publishing partial state.
+/// error rather than silently treating distinct samples as duplicates.
 #[derive(Clone, Debug)]
 pub struct Pacmap {
     n_components: usize,
@@ -172,8 +129,29 @@ pub struct Pacmap {
     seed: u64,
     apply_pca: bool,
     init: PacmapInit,
-    embedding: Option<Array2<f64>>,
-    pairs: Option<PairSet>,
+}
+
+/// A fitted PaCMAP layout, returned by [`Pacmap::fit`]: the embedding and the
+/// pairs it was optimised on. PaCMAP defines no out-of-sample transform.
+#[derive(Clone, Debug)]
+pub struct PacmapModel {
+    embedding: Array2<f64>,
+    pairs: PairSet,
+}
+
+impl PacmapModel {
+    /// Fitted layout, shape `(n_samples, n_components)`.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+    /// Pairs sampled by the fit.
+    pub fn pairs(&self) -> &PairSet {
+        &self.pairs
+    }
+    /// The layout, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
+    }
 }
 impl Default for Pacmap {
     fn default() -> Self {
@@ -181,7 +159,7 @@ impl Default for Pacmap {
     }
 }
 impl Pacmap {
-    /// Create an unfitted model with raso's defaults: 2 components, 10
+    /// Create a PaCMAP with raso's defaults: 2 components, 10
     /// neighbours, `mn_ratio` 0.5, `fp_ratio` 2.0, learning rate 1.0, phases
     /// of 100, 100 and 250 iterations, SVD reduction on and the PCA start, as
     /// in pacmap 0.9.1; and seed 0, raso's own choice for deterministic
@@ -197,8 +175,6 @@ impl Pacmap {
             seed: 0,
             apply_pca: true,
             init: PacmapInit::Pca,
-            embedding: None,
-            pairs: None,
         }
     }
     /// Set the number of output dimensions (default 2); must be positive.
@@ -235,7 +211,9 @@ impl Pacmap {
         self
     }
     /// Set the iteration counts of the three weight phases (default
-    /// `[100, 100, 250]`); their sum must be positive. See [`phase_weights`].
+    /// `[100, 100, 250]`); their sum must be positive. The phases weight
+    /// neighbour, mid-near and further pairs as the original PaCMAP schedule
+    /// does (`phase_weights` in the source).
     #[must_use]
     pub fn num_iters(mut self, v: [usize; 3]) -> Self {
         self.num_iters = v;
@@ -261,18 +239,24 @@ impl Pacmap {
         self.init = init;
         self
     }
-    /// Fitted layout, shape `(n_samples, n_components)`; `None` before a
-    /// successful fit.
-    pub fn embedding(&self) -> Option<&Array2<f64>> {
-        self.embedding.as_ref()
+    /// Sample pairs and optimise the layout.
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<PacmapModel, PacmapError> {
+        let (pairs, start, total) = self.prepare(data)?;
+        let embedding = self.optimize(&pairs, start, total)?;
+        Ok(PacmapModel { embedding, pairs })
     }
-    /// Pairs sampled by the last successful fit; `None` before one.
-    pub fn pairs(&self) -> Option<&PairSet> {
-        self.pairs.as_ref()
+    /// Fit the model and return the embedding: [`fit`](Self::fit) followed by
+    /// [`PacmapModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
+        Ok(self.fit(data)?.into_embedding())
     }
-    /// Sample pairs and optimise the layout. A failed fit keeps the previous
-    /// fitted state.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, PacmapError> {
+    /// Validate, reduce, sample pairs and build the start layout: everything
+    /// before the Adam phases. Returns the pairs, the start and the total
+    /// iteration count.
+    fn prepare(
+        &self,
+        data: ArrayView2<'_, f64>,
+    ) -> Result<(PairSet, Array2<f64>, usize), PacmapError> {
         let (n, d) = data.dim();
         if n < 2 || d == 0 {
             return Err(PacmapError::InvalidShape);
@@ -319,12 +303,23 @@ impl Pacmap {
             PacmapInit::Pca => pca_start(data, reduced.as_ref(), self.n_components)?,
             PacmapInit::Random => None,
         };
-        let mut y = start.unwrap_or_else(|| {
+        let y = start.unwrap_or_else(|| {
             Array2::from_shape_fn((n, self.n_components), |_| {
                 let u = rng.random::<f64>().max(f64::MIN_POSITIVE);
                 (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * rng.random::<f64>()).cos() * 1e-4
             })
         });
+        Ok((pairs, y, total))
+    }
+    /// The three Adam phases over `total` iterations from the start layout
+    /// `y`, re-centring the columns after each step.
+    fn optimize(
+        &self,
+        pairs: &PairSet,
+        mut y: Array2<f64>,
+        total: usize,
+    ) -> Result<Array2<f64>, PacmapError> {
+        let n = y.nrows();
         let mut adam = Adam::new(y.dim());
         let mut grad = Array2::<f64>::zeros(y.dim());
         for iter in 0..total {
@@ -364,18 +359,7 @@ impl Pacmap {
                 return Err(PacmapError::NumericalOverflow);
             }
         }
-        self.embedding = Some(y);
-        self.pairs = Some(pairs);
-        Ok(self)
-    }
-    /// Fit the model and return a copy of the embedding.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
-        self.fit(data)?;
-        Ok(self
-            .embedding
-            .as_ref()
-            .expect("fit populated embedding")
-            .clone())
+        Ok(y)
     }
 }
 
@@ -773,11 +757,10 @@ mod tests {
     fn apply_pca_false_keeps_unreduced_pairs() {
         for fixture in &HIGHDIM[2..] {
             let (f, x) = highdim(fixture);
-            let mut model = Pacmap::new().apply_pca(false).num_iters([1, 0, 0]);
-            model.fit(x.view()).unwrap();
+            let model = Pacmap::new().apply_pca(false).num_iters([1, 0, 0]);
+            let model = model.fit(x.view()).unwrap();
             let ours: Vec<Vec<f64>> = model
                 .pairs()
-                .unwrap()
                 .neighbors
                 .chunks(10)
                 .map(|c| c.iter().map(|p| p[1] as f64).collect())
@@ -820,5 +803,105 @@ mod tests {
             adam.step(&mut position, array![[g]].view(), 0.7).unwrap();
             assert!((position[[0, 0]] - expected).abs() < 1e-12);
         }
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+    use ndarray::array;
+
+    /// Counts worked by hand from pacmap 0.9.1's rules, as `(neighbours,
+    /// candidates, mid-near, further)`.
+    #[test]
+    fn pair_counts_follow_the_reference_rules() {
+        assert_eq!(pair_counts(1000, 10, 0.5, 2.0), (10, 60, 5, 20));
+        // Ratios round half to even: 2.5 -> 2, 3.5 -> 4.
+        assert_eq!(pair_counts(1000, 5, 0.5, 2.0), (5, 55, 2, 10));
+        assert_eq!(pair_counts(1000, 7, 0.5, 2.0), (7, 57, 4, 14));
+        // 10 + 5 + 9 reaches n = 20, so all three are rebalanced from 20 / 3.5.
+        assert_eq!(pair_counts(20, 10, 0.5, 2.0), (5, 19, 2, 11));
+        // Rebalancing would leave no neighbour: the clamped counts stay.
+        assert_eq!(pair_counts(3, 10, 0.5, 2.0), (2, 2, 2, 0));
+    }
+
+    /// With at most seven samples the six-point draw is everyone else, so the
+    /// mid-near picks do not depend on the generator: the second closest, then
+    /// the second closest of the rest.
+    #[test]
+    fn sampled_pairs_follow_their_definitions() {
+        let at = [0.0_f64, 1.0, 3.0, 7.0, 15.0, 31.0, 63.0];
+        let x = Array2::from_shape_fn((7, 1), |(i, _)| at[i]);
+        let d = |i: usize, j: usize| (at[i] - at[j]).abs();
+        let by_distance = |i: usize| {
+            let mut others: Vec<usize> = (0..7).filter(|&j| j != i).collect();
+            others.sort_by(|&a, &b| d(i, a).total_cmp(&d(i, b)).then(a.cmp(&b)));
+            others
+        };
+        // Mean distance to the fourth to sixth nearest.
+        let sigma: Vec<f64> = (0..7)
+            .map(|i| by_distance(i)[3..6].iter().map(|&j| d(i, j)).sum::<f64>() / 3.0)
+            .collect();
+        for seed in 0..5 {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let pairs = sample_pairs(x.view(), 2, 1.0, 0.5, &mut rng).unwrap();
+            assert_eq!(pairs.neighbors.len(), 7 * 2);
+            assert_eq!(pairs.mid_near.len(), 7 * 2);
+            assert_eq!(pairs.further.len(), 7);
+            for i in 0..7 {
+                let mut scaled = by_distance(i);
+                scaled.sort_by(|&a, &b| {
+                    let score = |j: usize| d(i, j).powi(2) / (sigma[i] * sigma[j]);
+                    score(a).total_cmp(&score(b))
+                });
+                let near: Vec<[usize; 2]> = scaled[..2].iter().map(|&j| [i, j]).collect();
+                assert_eq!(pairs.neighbors[2 * i..2 * i + 2], near[..], "sample {i}");
+                let order = by_distance(i);
+                assert_eq!(
+                    pairs.mid_near[2 * i..2 * i + 2],
+                    [[i, order[1]], [i, order[2]]],
+                    "sample {i}"
+                );
+                let [from, to] = pairs.further[i];
+                assert_eq!(from, i);
+                assert!(to != i && !scaled[..2].contains(&to));
+            }
+        }
+    }
+
+    /// Adam with beta (0.9, 0.999), bias correction folded into the rate.
+    #[test]
+    fn adam_steps_match_the_update_rule() {
+        let g = array![[2.0, -0.5, 0.0]];
+        let mut position = array![[1.0, 1.0, 1.0]];
+        let mut adam = Adam::new(position.dim());
+        adam.step(&mut position, g.view(), 0.1).unwrap();
+        let first = |g: f64| {
+            let rate = 0.1 * 0.001_f64.sqrt() / 0.1;
+            rate * (0.1 * g) / ((0.001 * g * g).sqrt() + 1e-7)
+        };
+        for j in 0..3 {
+            let want = 1.0 - first(g[[0, j]]);
+            assert!((position[[0, j]] - want).abs() < 1e-12, "{position}");
+        }
+        assert_eq!(position[[0, 2]], 1.0, "a zero gradient moves nothing");
+        let before = position.clone();
+        adam.step(&mut position, g.view(), 0.1).unwrap();
+        let second = |g: f64| {
+            let rate = 0.1 * (1.0 - 0.999_f64 * 0.999).sqrt() / (1.0 - 0.9 * 0.9);
+            rate * (0.19 * g) / ((0.001_999 * g * g).sqrt() + 1e-7)
+        };
+        for j in 0..3 {
+            let want = before[[0, j]] - second(g[[0, j]]);
+            assert!((position[[0, j]] - want).abs() < 1e-12, "{position}");
+        }
+    }
+
+    #[test]
+    fn adam_reports_a_non_finite_gradient() {
+        let mut position = array![[0.0]];
+        let mut adam = Adam::new(position.dim());
+        let outcome = adam.step(&mut position, array![[f64::INFINITY]].view(), 0.1);
+        assert!(matches!(outcome, Err(PacmapError::NumericalOverflow)));
     }
 }

@@ -37,32 +37,14 @@ fn assert_centered(data: ArrayView2<'_, f64>, tol: f64) {
 }
 
 #[test]
-fn rectangle_has_analytic_spectrum_and_recovers_distances() {
-    let data = array![[-2., -1.], [-2., 1.], [2., -1.], [2., 1.]];
-    let mut model = Mds::new().n_components(2);
-    assert!(model.eigenvalues().is_none());
-    let embedding = model.fit_transform(data.view()).unwrap();
-    let eig = model.eigenvalues().unwrap();
-    assert_eq!(eig.len(), 4);
-    for (actual, expected) in eig.iter().zip([16., 4., 0., 0.]) {
-        assert!((actual - expected).abs() < 1e-9);
-    }
-    assert_centered(embedding.view(), 1e-9);
-    assert_close(
-        distances(embedding.view()).view(),
-        distances(data.view()).view(),
-        1e-9,
-    );
-}
-
-#[test]
 fn regular_simplex_retains_repeated_eigenvalues_without_sign_assumptions() {
     let d = Array2::from_shape_fn((4, 4), |(i, j)| if i == j { 0. } else { 1. });
-    let mut model = Mds::new().n_components(3);
+    let model = Mds::new().n_components(3);
     let embedding = model.fit_transform_distances(d.view()).unwrap();
+    let model = model.fit_distances(d.view()).unwrap();
     assert_eq!(embedding.dim(), (4, 3));
     assert_close(distances(embedding.view()).view(), d.view(), 1e-8);
-    let eig = model.eigenvalues().unwrap();
+    let eig = model.eigenvalues();
     for actual in eig.iter().take(3) {
         assert!((actual - 0.5).abs() < 1e-9);
     }
@@ -112,9 +94,10 @@ fn non_euclidean_distances_keep_negative_eigenvalues_but_not_negative_modes() {
     // A triangle with sides 1, 1, 3 violates the triangle inequality.
     // Eigenvalues of -J D^2 J/2 are 9/2, 0, -5/6.
     let d = array![[0., 1., 3.], [1., 0., 1.], [3., 1., 0.]];
-    let mut model = Mds::new().n_components(3);
+    let model = Mds::new().n_components(3);
     let embedding = model.fit_transform_distances(d.view()).unwrap();
-    let eig = model.eigenvalues().unwrap();
+    let model = model.fit_distances(d.view()).unwrap();
+    let eig = model.eigenvalues();
     for (actual, expected) in eig.iter().zip([4.5, 0., -5. / 6.]) {
         assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
     }
@@ -139,18 +122,20 @@ fn repeated_and_constant_points_are_supported_and_extra_modes_are_zero() {
     );
     assert!(embedding.slice(s![.., 1..]).iter().all(|v| v.abs() < 1e-8));
     let constant = Array2::from_elem((5, 3), 7.);
-    let mut model = Mds::new().n_components(3);
+    let model = Mds::new().n_components(3);
     let zero = model.fit_transform(constant.view()).unwrap();
+    let model = model.fit(constant.view()).unwrap();
     assert!(zero.iter().all(|v| *v == 0.));
-    assert!(model.eigenvalues().unwrap().iter().all(|v| *v == 0.));
+    assert!(model.eigenvalues().iter().all(|v| *v == 0.));
 }
 
 #[test]
 fn one_point_has_zero_embedding() {
-    let mut model = Mds::new().n_components(1);
+    let model = Mds::new().n_components(1);
     let embedding = model.fit_transform(array![[42., -8.]].view()).unwrap();
+    let model = model.fit(array![[42., -8.]].view()).unwrap();
     assert_eq!(embedding, array![[0.]]);
-    assert_eq!(model.eigenvalues().unwrap().to_vec(), vec![0.]);
+    assert_eq!(model.eigenvalues().to_vec(), vec![0.]);
 }
 
 #[test]
@@ -285,11 +270,12 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
     #[test]
     fn full_euclidean_embedding_preserves_distances_and_is_centered(data in cloud()) {
-        let mut model = Mds::new().n_components(3);
+        let model = Mds::new().n_components(3);
         let embedding = model.fit_transform(data.view()).unwrap();
+        let model = model.fit(data.view()).unwrap();
         assert_close(distances(embedding.view()).view(), distances(data.view()).view(), 1e-6);
         assert_centered(embedding.view(), 1e-6);
-        let eig = model.eigenvalues().unwrap();
+        let eig = model.eigenvalues();
         prop_assert!(eig.iter().zip(eig.iter().skip(1)).all(|(a,b)| a >= b));
         prop_assert!(eig.iter().skip(3).all(|v| v.abs() < 1e-7));
     }
@@ -318,13 +304,15 @@ proptest! {
 
     #[test]
     fn scaling_scales_distances_and_eigenvalues(data in cloud(), scale in 0.25f64..4.) {
-        let mut model = Mds::new().n_components(3);
+        let model = Mds::new().n_components(3);
         let a = model.fit_transform(data.view()).unwrap();
-        let eig = model.eigenvalues().unwrap().to_owned();
-        let mut scaled_model = Mds::new().n_components(3);
+        let model = model.fit(data.view()).unwrap();
+        let eig = model.eigenvalues().to_owned();
+        let scaled_model = Mds::new().n_components(3);
         let b = scaled_model.fit_transform((&data * scale).view()).unwrap();
+        let scaled_model = scaled_model.fit((&data * scale).view()).unwrap();
         assert_close(distances(b.view()).view(), (distances(a.view()) * scale).view(), 1e-6);
-        for (original, scaled) in eig.iter().zip(scaled_model.eigenvalues().unwrap()) {
+        for (original, scaled) in eig.iter().zip(scaled_model.eigenvalues()) {
             prop_assert!((scaled - original * scale * scale).abs() < 1e-6);
         }
     }
@@ -336,12 +324,32 @@ fn tiny_and_large_distance_scales_preserve_relative_geometry() {
     let reference = distances(data.view());
     for scale in [1e-10, 1e-5, 1e5, 1e10] {
         let d = &reference * scale;
-        let mut model = Mds::new().n_components(2);
+        let model = Mds::new().n_components(2);
         let embedding = model.fit_transform_distances(d.view()).unwrap();
+        let model = model.fit_distances(d.view()).unwrap();
         let recovered = distances(embedding.view()) / scale;
         assert_close(recovered.view(), reference.view(), 1e-7);
-        let eig = model.eigenvalues().unwrap();
+        let eig = model.eigenvalues();
         assert!((eig[0] / scale.powi(2) - 16.).abs() < 1e-7);
         assert!((eig[1] / scale.powi(2) - 4.).abs() < 1e-7);
     }
+}
+
+#[test]
+fn rectangle_has_analytic_spectrum_and_recovers_distances() {
+    let data = array![[-2., -1.], [-2., 1.], [2., -1.], [2., 1.]];
+    let params = Mds::new().n_components(2);
+    let embedding = params.fit_transform(data.view()).unwrap();
+    let model = params.fit(data.view()).unwrap();
+    let eig = model.eigenvalues();
+    assert_eq!(eig.len(), 4);
+    for (actual, expected) in eig.iter().zip([16., 4., 0., 0.]) {
+        assert!((actual - expected).abs() < 1e-9);
+    }
+    assert_centered(embedding.view(), 1e-9);
+    assert_close(
+        distances(embedding.view()).view(),
+        distances(data.view()).view(),
+        1e-9,
+    );
 }

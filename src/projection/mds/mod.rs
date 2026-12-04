@@ -35,7 +35,7 @@ pub enum MdsError {
     #[error("input contains a non-finite value")]
     NonFiniteInput,
     /// Distances are negative, asymmetric or have a nonzero diagonal beyond
-    /// the roundoff tolerance of [`Mds::fit_transform_distances`].
+    /// the roundoff tolerance of [`Mds::fit_distances`].
     #[error("distances must be nonnegative, symmetric and zero-diagonal")]
     InvalidDistances,
     /// A distance, its square or the embedding is not representable in `f64`.
@@ -46,17 +46,43 @@ pub enum MdsError {
     NoConvergence,
 }
 
-/// Classical MDS configuration and the spectrum from the latest successful fit.
+/// Classical MDS configuration.
 ///
 /// Only positive eigenmodes larger than floating-point roundoff contribute to
 /// the embedding. Extra requested dimensions are zero-filled; all eigenvalues,
 /// including negative values for non-Euclidean distances, remain available via
-/// [`Self::eigenvalues`]. No additive correction to non-Euclidean distances is
-/// applied. Eigenvector signs and bases of repeated eigenspaces are arbitrary.
+/// [`MdsModel::eigenvalues`]. No additive correction to non-Euclidean distances
+/// is applied. Eigenvector signs and bases of repeated eigenspaces are
+/// arbitrary.
 #[derive(Debug, Clone)]
 pub struct Mds {
     n_components: usize,
-    eigenvalues: Option<Array1<f64>>,
+}
+
+/// A fitted classical MDS, returned by [`Mds::fit`] and [`Mds::fit_distances`]:
+/// the embedding and the full spectrum. MDS defines no out-of-sample
+/// transform.
+#[derive(Debug, Clone)]
+pub struct MdsModel {
+    embedding: Array2<f64>,
+    eigenvalues: Array1<f64>,
+}
+
+impl MdsModel {
+    /// The embedding, shape `(n_samples, n_components)`.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+
+    /// All centered-Gram eigenvalues in descending order.
+    pub fn eigenvalues(&self) -> &Array1<f64> {
+        &self.eigenvalues
+    }
+
+    /// The embedding, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
+    }
 }
 
 impl Default for Mds {
@@ -66,12 +92,9 @@ impl Default for Mds {
 }
 
 impl Mds {
-    /// Create an unfitted model with two output dimensions.
+    /// Create a classical MDS with two output dimensions.
     pub fn new() -> Self {
-        Self {
-            n_components: 2,
-            eigenvalues: None,
-        }
+        Self { n_components: 2 }
     }
 
     /// Set the number of output dimensions, in `1..=n_samples`.
@@ -79,12 +102,6 @@ impl Mds {
     pub fn n_components(mut self, n: usize) -> Self {
         self.n_components = n;
         self
-    }
-
-    /// All centered-Gram eigenvalues in descending order after a successful fit.
-    /// `None` before fitting.
-    pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
-        self.eigenvalues.as_ref()
     }
 
     fn validate_size(&self, n: usize) -> Result<(), MdsError> {
@@ -103,8 +120,8 @@ impl Mds {
     /// Embed finite feature rows using their Euclidean distances.
     ///
     /// Computing distances adds O(n² d) work. Noncontiguous ndarray views are
-    /// accepted. Failed fits leave the previous successful spectrum unchanged.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, MdsError> {
+    /// accepted.
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<MdsModel, MdsError> {
         let (n, d) = data.dim();
         self.validate_size(n)?;
         if d == 0 {
@@ -128,7 +145,23 @@ impl Mds {
                 distances[[j, i]] = distance;
             }
         }
-        self.fit_transform_distances(distances.view())
+        self.fit_distances(distances.view())
+    }
+
+    /// Fit and return the embedding: [`fit`](Self::fit) followed by
+    /// [`MdsModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, MdsError> {
+        Ok(self.fit(data)?.into_embedding())
+    }
+
+    /// Fit precomputed distances and return the embedding:
+    /// [`fit_distances`](Self::fit_distances) followed by
+    /// [`MdsModel::into_embedding`].
+    pub fn fit_transform_distances(
+        &self,
+        distances: ArrayView2<'_, f64>,
+    ) -> Result<Array2<f64>, MdsError> {
+        Ok(self.fit_distances(distances)?.into_embedding())
     }
 
     /// Embed a square, symmetric, nonnegative matrix of pairwise distances.
@@ -138,10 +171,7 @@ impl Mds {
     /// negative entries clamped to zero, and the diagonal cleared. Distances
     /// whose squares overflow or underflow are rejected. Coordinate truncation
     /// uses a scale-relative threshold, not an absolute distance cutoff.
-    pub fn fit_transform_distances(
-        &mut self,
-        distances: ArrayView2<'_, f64>,
-    ) -> Result<Array2<f64>, MdsError> {
+    pub fn fit_distances(&self, distances: ArrayView2<'_, f64>) -> Result<MdsModel, MdsError> {
         let (n, columns) = distances.dim();
         self.validate_size(n)?;
         if columns != n {
@@ -171,8 +201,10 @@ impl Mds {
             }
         }
         if scale == 0.0 {
-            self.eigenvalues = Some(Array1::zeros(n));
-            return Ok(Array2::zeros((n, self.n_components)));
+            return Ok(MdsModel {
+                embedding: Array2::zeros((n, self.n_components)),
+                eigenvalues: Array1::zeros(n),
+            });
         }
         let square_scale = scale * scale;
         if !square_scale.is_finite() || square_scale == 0.0 {
@@ -208,7 +240,9 @@ impl Mds {
         {
             return Err(MdsError::NumericalOverflow);
         }
-        self.eigenvalues = Some(values);
-        Ok(embedding)
+        Ok(MdsModel {
+            embedding,
+            eigenvalues: values,
+        })
     }
 }

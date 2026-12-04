@@ -7,6 +7,12 @@
 //! - [`cluster`]: HDBSCAN, k-means, DBSCAN, agglomerative clustering and
 //!   Gaussian mixtures
 //!
+//! Each estimator is a parameters type with builder setters, such as
+//! [`projection::Pca`]; its `fit` returns a model, such as
+//! [`projection::PcaModel`], that holds the fitted results and any
+//! out-of-sample methods (`transform`, `predict`). Parameters types also keep
+//! `fit_transform` or `fit_predict`, which return the result array directly.
+//!
 //! Every algorithm is always compiled. The one Cargo feature, `parallel`
 //! (Rayon, on by default), can be disabled for single-threaded or
 //! `wasm32-unknown-unknown` builds.
@@ -38,3 +44,24 @@ pub use metric::{DistanceError, DistanceMetric};
 pub mod cluster;
 mod pairwise;
 pub mod projection;
+
+/// Internal functions that raso's own integration tests call directly.
+///
+/// Not part of the public API: these items have no stability guarantee and
+/// may change or disappear in any release, including a patch release.
+#[doc(hidden)]
+pub mod __internal {
+    pub use crate::projection::pacmap::objective::{
+        PairKind, pair_objective_gradient, phase_weights,
+    };
+    pub use crate::projection::tsne::affinity::joint_probabilities;
+    pub use crate::projection::umap::distance::euclidean;
+    pub use crate::projection::umap::graph::{FuzzyGraph, fuzzy_simplicial_set};
+    pub use crate::projection::umap::nn::{NnIndex, knn_search};
+}
+
+/// Compile-fail cases for the parameters/model API, with a compiling twin for
+/// each; see `tests/compile_fail.md`.
+#[cfg(doctest)]
+#[doc = include_str!("../tests/compile_fail.md")]
+struct CompileFail;

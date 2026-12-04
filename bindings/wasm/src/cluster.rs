@@ -40,24 +40,24 @@ pub fn kmeans_fit(
     seed: u64,
 ) -> Result<JsValue, JsValue> {
     let x = data_view(data, n_samples, n_features)?;
-    let mut m = KMeans::new()
+    let m = KMeans::new()
         .n_clusters(n_clusters)
         .n_init(n_init)
         .max_iter(max_iter)
         .tol(tol)
-        .random_state(seed);
-    m.fit(x).map_err(err)?;
+        .random_state(seed)
+        .fit(x)
+        .map_err(err)?;
     serde_wasm_bindgen::to_value(&KMeansOutput {
-        labels: m.labels().unwrap().to_vec(),
+        labels: m.labels().to_vec(),
         cluster_centers: m
             .cluster_centers()
-            .unwrap()
             .rows()
             .into_iter()
             .map(|r| r.to_vec())
             .collect(),
-        inertia: m.inertia().unwrap(),
-        n_iter: m.n_iter().unwrap(),
+        inertia: m.inertia(),
+        n_iter: m.n_iter(),
     })
     .map_err(err)
 }
@@ -76,15 +76,15 @@ pub fn dbscan_fit(
     min_samples: usize,
     metric_name: &str,
 ) -> Result<JsValue, JsValue> {
-    let mut m = Dbscan::new()
+    let m = Dbscan::new()
         .eps(eps)
         .min_samples(min_samples)
-        .metric(metric(metric_name)?);
-    m.fit(data_view(data, n_samples, n_features)?)
+        .metric(metric(metric_name)?)
+        .fit(data_view(data, n_samples, n_features)?)
         .map_err(err)?;
     serde_wasm_bindgen::to_value(&DbscanOutput {
-        labels: m.labels().unwrap().to_vec(),
-        core_sample_indices: m.core_sample_indices().unwrap().to_vec(),
+        labels: m.labels().to_vec(),
+        core_sample_indices: m.core_sample_indices().to_vec(),
     })
     .map_err(err)
 }
@@ -110,22 +110,21 @@ pub fn agglomerative_fit(
         "complete" => Linkage::Complete,
         _ => return Err(err("unknown linkage")),
     };
-    let mut m = Agglomerative::new()
+    let m = Agglomerative::new()
         .n_clusters(n_clusters)
         .linkage(l)
-        .metric(metric(metric_name)?);
-    m.fit(data_view(data, n_samples, n_features)?)
+        .metric(metric(metric_name)?)
+        .fit(data_view(data, n_samples, n_features)?)
         .map_err(err)?;
     serde_wasm_bindgen::to_value(&AggOutput {
-        labels: m.labels().unwrap().to_vec(),
+        labels: m.labels().to_vec(),
         children: m
             .children()
-            .unwrap()
             .rows()
             .into_iter()
             .map(|r| r.to_vec())
             .collect(),
-        distances: m.distances().unwrap().to_vec(),
+        distances: m.distances().to_vec(),
     })
     .map_err(err)
 }
@@ -172,25 +171,20 @@ pub fn gmm_fit(
         _ => return Err(err("unknown covariance type")),
     };
     let x = data_view(data, n_samples, n_features)?;
-    let mut m = GaussianMixture::new()
+    let m = GaussianMixture::new()
         .n_components(n_components)
         .covariance_type(c)
         .reg_covar(reg_covar)
         .max_iter(max_iter)
         .tol(tol)
         .n_init(n_init)
-        .random_state(seed);
-    m.fit(x).map_err(err)?;
+        .random_state(seed)
+        .fit(x)
+        .map_err(err)?;
     serde_wasm_bindgen::to_value(&GmmOutput {
         labels: m.predict(x).map_err(err)?.to_vec(),
-        weights: m.weights().unwrap().to_vec(),
-        means: m
-            .means()
-            .unwrap()
-            .rows()
-            .into_iter()
-            .map(|r| r.to_vec())
-            .collect(),
+        weights: m.weights().to_vec(),
+        means: m.means().rows().into_iter().map(|r| r.to_vec()).collect(),
         probabilities: m
             .predict_proba(x)
             .map_err(err)?
@@ -198,7 +192,7 @@ pub fn gmm_fit(
             .into_iter()
             .map(|r| r.to_vec())
             .collect(),
-        covariances: match m.covariances().unwrap() {
+        covariances: match m.covariances() {
             Covariances::Full(a) => CovarianceOutput::Full(
                 a.outer_iter()
                     .map(|matrix| matrix.rows().into_iter().map(|row| row.to_vec()).collect())
@@ -211,8 +205,8 @@ pub fn gmm_fit(
         },
         covariance_type: covariance_type.to_owned(),
         converged: m.converged(),
-        n_iter: m.n_iter().unwrap(),
-        lower_bound: m.lower_bound().unwrap(),
+        n_iter: m.n_iter(),
+        lower_bound: m.lower_bound(),
     })
     .map_err(err)
 }
