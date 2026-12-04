@@ -76,15 +76,15 @@ pub fn dbscan_fit(
     min_samples: usize,
     metric_name: &str,
 ) -> Result<JsValue, JsValue> {
-    let mut m = Dbscan::new()
+    let m = Dbscan::new()
         .eps(eps)
         .min_samples(min_samples)
-        .metric(metric(metric_name)?);
-    m.fit(data_view(data, n_samples, n_features)?)
+        .metric(metric(metric_name)?)
+        .fit(data_view(data, n_samples, n_features)?)
         .map_err(err)?;
     serde_wasm_bindgen::to_value(&DbscanOutput {
-        labels: m.labels().unwrap().to_vec(),
-        core_sample_indices: m.core_sample_indices().unwrap().to_vec(),
+        labels: m.labels().to_vec(),
+        core_sample_indices: m.core_sample_indices().to_vec(),
     })
     .map_err(err)
 }

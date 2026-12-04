@@ -9,8 +9,30 @@ pub struct Dbscan {
     eps: f64,
     min_samples: usize,
     metric: DistanceMetric,
-    labels: Option<Array1<i32>>,
-    core_sample_indices: Option<Array1<usize>>,
+}
+
+/// A fitted DBSCAN clustering, returned by [`Dbscan::fit`]: the labels and
+/// core samples. DBSCAN defines no prediction for new samples.
+#[derive(Debug, Clone)]
+pub struct DbscanModel {
+    labels: Array1<i32>,
+    core_sample_indices: Array1<usize>,
+}
+
+impl DbscanModel {
+    /// Cluster index of each training sample, numbered from 0; -1 marks
+    /// noise.
+    pub fn labels(&self) -> &Array1<i32> {
+        &self.labels
+    }
+    /// Indices of the core samples, in ascending order.
+    pub fn core_sample_indices(&self) -> &Array1<usize> {
+        &self.core_sample_indices
+    }
+    /// The cluster labels, consuming the model.
+    pub fn into_labels(self) -> Array1<i32> {
+        self.labels
+    }
 }
 impl Default for Dbscan {
     fn default() -> Self {
@@ -18,8 +40,6 @@ impl Default for Dbscan {
             eps: 0.5,
             min_samples: 5,
             metric: DistanceMetric::Euclidean,
-            labels: None,
-            core_sample_indices: None,
         }
     }
 }
@@ -51,19 +71,8 @@ impl Dbscan {
         self.metric = metric;
         self
     }
-    /// Cluster index of each training sample, numbered from 0; -1 marks
-    /// noise. `None` before fitting.
-    pub fn labels(&self) -> Option<&Array1<i32>> {
-        self.labels.as_ref()
-    }
-    /// Indices of the core samples, in ascending order. `None` before
-    /// fitting.
-    pub fn core_sample_indices(&self) -> Option<&Array1<usize>> {
-        self.core_sample_indices.as_ref()
-    }
-
     /// Fit in O(n² d) time and O(n²) worst-case neighborhood storage.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ClusterError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<DbscanModel, ClusterError> {
         validate_data(data)?;
         if !self.eps.is_finite() || self.eps <= 0. {
             return Err(ClusterError::InvalidParameter(
@@ -130,14 +139,14 @@ impl Dbscan {
             }
             cluster += 1;
         }
-        self.labels = Some(labels);
-        self.core_sample_indices = Some(Array1::from_iter((0..n).filter(|&i| core[i])));
-        Ok(self)
+        Ok(DbscanModel {
+            labels,
+            core_sample_indices: Array1::from_iter((0..n).filter(|&i| core[i])),
+        })
     }
     /// Fit to `data` and return the cluster index of each sample (-1 for
-    /// noise).
-    pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
-        self.fit(data)?;
-        Ok(self.labels.as_ref().expect("fit populated labels").clone())
+    /// noise): [`fit`](Self::fit) followed by [`DbscanModel::into_labels`].
+    pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
+        Ok(self.fit(data)?.into_labels())
     }
 }

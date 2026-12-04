@@ -5,8 +5,8 @@ use numpy::{
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::cluster::{
-    Agglomerative, CovarianceType, Covariances, Dbscan, DistanceMetric, GaussianMixture, KMeans,
-    Linkage, Precisions,
+    Agglomerative, CovarianceType, Covariances, Dbscan, DbscanModel, DistanceMetric,
+    GaussianMixture, KMeans, Linkage, Precisions,
 };
 fn err(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -130,7 +130,8 @@ impl PyKMeans {
 
 #[pyclass(name = "_DbscanModel")]
 struct PyDbscan {
-    inner: Dbscan,
+    params: Dbscan,
+    model: Option<DbscanModel>,
 }
 #[pymethods]
 impl PyDbscan {
@@ -138,24 +139,29 @@ impl PyDbscan {
     #[allow(clippy::too_many_arguments)]
     fn new(eps: f64, min_samples: usize, metric_name: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Dbscan::new()
+            params: Dbscan::new()
                 .eps(eps)
                 .min_samples(min_samples)
                 .metric(metric(metric_name)?),
+            model: None,
         })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(x.view()).map(|_| ()))
-            .map_err(err)
+        let params = &self.params;
+        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        self.model = Some(model);
+        Ok(())
     }
     fn labels<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<i32>>> {
-        self.inner.labels().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.labels().to_owned().into_pyarray(py))
     }
     fn core_sample_indices<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<usize>>> {
-        self.inner
-            .core_sample_indices()
-            .map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.core_sample_indices().to_owned().into_pyarray(py))
     }
 }
 
