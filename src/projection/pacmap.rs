@@ -159,8 +159,7 @@ pub fn pair_objective_gradient(squared_distance: f64, kind: PairKind, weight: f6
 /// Input distances are normalized globally before local density scaling, so
 /// changing input units does not change the effective sigma floor. Distances
 /// whose dynamic range cannot be represented after normalization return an
-/// error rather than silently treating distinct samples as duplicates. Failures
-/// preserve any previously fitted model rather than publishing partial state.
+/// error rather than silently treating distinct samples as duplicates.
 #[derive(Clone, Debug)]
 pub struct Pacmap {
     n_components: usize,
@@ -172,8 +171,29 @@ pub struct Pacmap {
     seed: u64,
     apply_pca: bool,
     init: PacmapInit,
-    embedding: Option<Array2<f64>>,
-    pairs: Option<PairSet>,
+}
+
+/// A fitted PaCMAP layout, returned by [`Pacmap::fit`]: the embedding and the
+/// pairs it was optimised on. PaCMAP defines no out-of-sample transform.
+#[derive(Clone, Debug)]
+pub struct PacmapModel {
+    embedding: Array2<f64>,
+    pairs: PairSet,
+}
+
+impl PacmapModel {
+    /// Fitted layout, shape `(n_samples, n_components)`.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+    /// Pairs sampled by the fit.
+    pub fn pairs(&self) -> &PairSet {
+        &self.pairs
+    }
+    /// The layout, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
+    }
 }
 impl Default for Pacmap {
     fn default() -> Self {
@@ -181,7 +201,7 @@ impl Default for Pacmap {
     }
 }
 impl Pacmap {
-    /// Create an unfitted model with raso's defaults: 2 components, 10
+    /// Create a PaCMAP with raso's defaults: 2 components, 10
     /// neighbours, `mn_ratio` 0.5, `fp_ratio` 2.0, learning rate 1.0, phases
     /// of 100, 100 and 250 iterations, SVD reduction on and the PCA start, as
     /// in pacmap 0.9.1; and seed 0, raso's own choice for deterministic
@@ -197,8 +217,6 @@ impl Pacmap {
             seed: 0,
             apply_pca: true,
             init: PacmapInit::Pca,
-            embedding: None,
-            pairs: None,
         }
     }
     /// Set the number of output dimensions (default 2); must be positive.
@@ -261,18 +279,24 @@ impl Pacmap {
         self.init = init;
         self
     }
-    /// Fitted layout, shape `(n_samples, n_components)`; `None` before a
-    /// successful fit.
-    pub fn embedding(&self) -> Option<&Array2<f64>> {
-        self.embedding.as_ref()
+    /// Sample pairs and optimise the layout.
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<PacmapModel, PacmapError> {
+        let (pairs, start, total) = self.prepare(data)?;
+        let embedding = self.optimize(&pairs, start, total)?;
+        Ok(PacmapModel { embedding, pairs })
     }
-    /// Pairs sampled by the last successful fit; `None` before one.
-    pub fn pairs(&self) -> Option<&PairSet> {
-        self.pairs.as_ref()
+    /// Fit the model and return the embedding: [`fit`](Self::fit) followed by
+    /// [`PacmapModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
+        Ok(self.fit(data)?.into_embedding())
     }
-    /// Sample pairs and optimise the layout. A failed fit keeps the previous
-    /// fitted state.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, PacmapError> {
+    /// Validate, reduce, sample pairs and build the start layout: everything
+    /// before the Adam phases. Returns the pairs, the start and the total
+    /// iteration count.
+    fn prepare(
+        &self,
+        data: ArrayView2<'_, f64>,
+    ) -> Result<(PairSet, Array2<f64>, usize), PacmapError> {
         let (n, d) = data.dim();
         if n < 2 || d == 0 {
             return Err(PacmapError::InvalidShape);
@@ -319,12 +343,23 @@ impl Pacmap {
             PacmapInit::Pca => pca_start(data, reduced.as_ref(), self.n_components)?,
             PacmapInit::Random => None,
         };
-        let mut y = start.unwrap_or_else(|| {
+        let y = start.unwrap_or_else(|| {
             Array2::from_shape_fn((n, self.n_components), |_| {
                 let u = rng.random::<f64>().max(f64::MIN_POSITIVE);
                 (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * rng.random::<f64>()).cos() * 1e-4
             })
         });
+        Ok((pairs, y, total))
+    }
+    /// The three Adam phases over `total` iterations from the start layout
+    /// `y`, re-centring the columns after each step.
+    fn optimize(
+        &self,
+        pairs: &PairSet,
+        mut y: Array2<f64>,
+        total: usize,
+    ) -> Result<Array2<f64>, PacmapError> {
+        let n = y.nrows();
         let mut adam = Adam::new(y.dim());
         let mut grad = Array2::<f64>::zeros(y.dim());
         for iter in 0..total {
@@ -364,18 +399,7 @@ impl Pacmap {
                 return Err(PacmapError::NumericalOverflow);
             }
         }
-        self.embedding = Some(y);
-        self.pairs = Some(pairs);
-        Ok(self)
-    }
-    /// Fit the model and return a copy of the embedding.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
-        self.fit(data)?;
-        Ok(self
-            .embedding
-            .as_ref()
-            .expect("fit populated embedding")
-            .clone())
+        Ok(y)
     }
 }
 
@@ -773,11 +797,10 @@ mod tests {
     fn apply_pca_false_keeps_unreduced_pairs() {
         for fixture in &HIGHDIM[2..] {
             let (f, x) = highdim(fixture);
-            let mut model = Pacmap::new().apply_pca(false).num_iters([1, 0, 0]);
-            model.fit(x.view()).unwrap();
+            let model = Pacmap::new().apply_pca(false).num_iters([1, 0, 0]);
+            let model = model.fit(x.view()).unwrap();
             let ours: Vec<Vec<f64>> = model
                 .pairs()
-                .unwrap()
                 .neighbors
                 .chunks(10)
                 .map(|c| c.iter().map(|p| p[1] as f64).collect())

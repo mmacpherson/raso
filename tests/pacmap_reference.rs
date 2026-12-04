@@ -67,9 +67,9 @@ fn pair_losses_and_gradients_match_the_reference() {
 
 fn pairs_of(x: &Array2<f64>, k: usize) -> PairSet {
     // Pair selection happens before optimisation, so one iteration suffices.
-    let mut model = Pacmap::new().n_neighbors(k).num_iters([1, 0, 0]);
-    model.fit(x.view()).expect("fit");
-    model.pairs().expect("pairs").clone()
+    let model = Pacmap::new().n_neighbors(k).num_iters([1, 0, 0]);
+    let model = model.fit(x.view()).expect("fit");
+    model.pairs().clone()
 }
 
 fn rows(v: &Value) -> Vec<[usize; 2]> {
@@ -256,10 +256,7 @@ fn pacmap_same_seed_gives_same_embedding() {
 #[test]
 fn pacmap_is_deterministic_without_a_seed() {
     let x = normal(200, 20, 113);
-    let run = |model: Pacmap| {
-        let mut model = model;
-        model.fit_transform(x.view()).unwrap()
-    };
+    let run = |model: Pacmap| model.fit_transform(x.view()).unwrap();
     assert_eq!(run(Pacmap::new()), run(Pacmap::new()));
     assert_ne!(run(Pacmap::new()), run(Pacmap::new().random_state(1)));
 }
