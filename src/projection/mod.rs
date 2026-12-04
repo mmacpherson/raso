@@ -11,7 +11,7 @@ pub mod tsne;
 /// Uniform Manifold Approximation and Projection (UMAP).
 pub mod umap;
 
-pub use manifold::Isomap;
+pub use manifold::{Isomap, IsomapModel};
 pub use manifold::{KnnGraph, SpectralEmbedding};
 pub use mds::{Mds, MdsModel};
 pub use pacmap::{Pacmap, PacmapInit};

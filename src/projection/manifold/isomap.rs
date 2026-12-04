@@ -1,29 +1,36 @@
 use super::{KnnGraph, ManifoldError, graph::distance};
 use crate::pairwise::nearest_first;
 use crate::projection::mds::Mds;
-use ndarray::{Array1, Array2, ArrayView2};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 
 /// Isomap: union kNN distance graph, exact shortest paths, classical MDS.
 ///
 /// Components use only positive MDS modes, with zero-filled extra dimensions.
 /// Disconnected graphs return an error instead of inventing intercomponent links.
-/// Failed fits preserve the previous successful fit. Transform extends geodesic
-/// distances through the nearest training neighbors and projects into fitted axes.
-/// Builder changes affect the next fit only; transform retains fitted dimensions
-/// and neighbor count. Normalized projection state avoids subnormal eigenvalue
-/// rounding; physical spectrum diagnostics may underflow at very small scales.
+/// [`IsomapModel::transform`] extends geodesic distances through the nearest
+/// training neighbors and projects into the fitted axes, with the neighbor
+/// count and dimensions used at fit. Normalized projection state avoids
+/// subnormal eigenvalue rounding; physical spectrum diagnostics may underflow
+/// at very small scales.
 #[derive(Debug, Clone)]
 pub struct Isomap {
     n_neighbors: usize,
     n_components: usize,
-    fitted_neighbors: usize,
-    normalized_embedding: Option<Array2<f64>>,
-    normalized_eigenvalues: Option<Array1<f64>>,
-    training: Option<Array2<f64>>,
-    embedding: Option<Array2<f64>>,
-    eigenvalues: Option<Array1<f64>>,
-    geodesics: Option<Array2<f64>>,
-    means: Option<Array1<f64>>,
+}
+
+/// A fitted Isomap, returned by [`Isomap::fit`]: the training embedding,
+/// spectrum and geodesic distances, and the state
+/// [`transform`](Self::transform) needs.
+#[derive(Debug, Clone)]
+pub struct IsomapModel {
+    n_neighbors: usize,
+    normalized_embedding: Array2<f64>,
+    normalized_eigenvalues: Array1<f64>,
+    training: Array2<f64>,
+    embedding: Array2<f64>,
+    eigenvalues: Array1<f64>,
+    geodesics: Array2<f64>,
+    means: Array1<f64>,
     grand_mean: f64,
     scale: f64,
 }
@@ -33,21 +40,11 @@ impl Default for Isomap {
     }
 }
 impl Isomap {
-    /// Create an unfitted model with 5 neighbours and 2 components.
+    /// Create an Isomap with 5 neighbours and 2 components.
     pub fn new() -> Self {
         Self {
             n_neighbors: 5,
             n_components: 2,
-            fitted_neighbors: 0,
-            normalized_embedding: None,
-            normalized_eigenvalues: None,
-            training: None,
-            embedding: None,
-            eigenvalues: None,
-            geodesics: None,
-            means: None,
-            grand_mean: 0.0,
-            scale: 1.0,
         }
     }
     /// Number of nearest neighbours of each point, excluding the point
@@ -64,32 +61,9 @@ impl Isomap {
         self.n_components = k;
         self
     }
-    /// Training embedding, shape `(n_samples, n_components)`; `None` before a
-    /// successful fit.
-    pub fn embedding(&self) -> Option<&Array2<f64>> {
-        self.embedding.as_ref()
-    }
-    /// Full classical-MDS spectrum, including negative modes, in descending order.
-    /// `None` before fitting.
-    pub fn eigenvalues(&self) -> Option<&Array1<f64>> {
-        self.eigenvalues.as_ref()
-    }
-    /// Shortest-path distances between training samples, shape
-    /// `(n_samples, n_samples)`. `None` before fitting.
-    pub fn geodesic_distances(&self) -> Option<&Array2<f64>> {
-        self.geodesics.as_ref()
-    }
-    /// Fit the model; see [`fit_transform`](Self::fit_transform).
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ManifoldError> {
-        self.fit_transform(data)?;
-        Ok(self)
-    }
-    /// Build the neighbour graph, compute geodesic distances, embed them by
-    /// classical MDS and return the training embedding.
-    pub fn fit_transform(
-        &mut self,
-        data: ArrayView2<'_, f64>,
-    ) -> Result<Array2<f64>, ManifoldError> {
+    /// Build the neighbour graph, compute geodesic distances and embed them
+    /// by classical MDS.
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<IsomapModel, ManifoldError> {
         if self.n_components == 0 || self.n_components > data.nrows() {
             return Err(ManifoldError::InvalidComponents(self.n_components));
         }
@@ -119,23 +93,49 @@ impl Isomap {
                 row.iter().map(|d| (d / scale).powi(2)).sum::<f64>() / data.nrows() as f64
             }));
         let grand_mean = means.sum() / data.nrows() as f64;
-        self.fitted_neighbors = self.n_neighbors;
-        self.normalized_embedding = Some(normalized_embedding);
-        self.normalized_eigenvalues = Some(normalized_eigenvalues);
-        self.training = Some(data.to_owned());
-        self.embedding = Some(embedding.clone());
-        self.eigenvalues = Some(eigenvalues);
-        self.geodesics = Some(distances);
-        self.means = Some(means);
-        self.grand_mean = grand_mean;
-        self.scale = scale;
-        Ok(embedding)
+        Ok(IsomapModel {
+            n_neighbors: self.n_neighbors,
+            normalized_embedding,
+            normalized_eigenvalues,
+            training: data.to_owned(),
+            embedding,
+            eigenvalues,
+            geodesics: distances,
+            means,
+            grand_mean,
+            scale,
+        })
+    }
+    /// Fit and return the training embedding: [`fit`](Self::fit) followed by
+    /// [`IsomapModel::into_embedding`].
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ManifoldError> {
+        Ok(self.fit(data)?.into_embedding())
+    }
+}
+
+impl IsomapModel {
+    /// Training embedding, shape `(n_samples, n_components)`.
+    pub fn embedding(&self) -> &Array2<f64> {
+        &self.embedding
+    }
+    /// Full classical-MDS spectrum, including negative modes, in descending order.
+    pub fn eigenvalues(&self) -> &Array1<f64> {
+        &self.eigenvalues
+    }
+    /// Shortest-path distances between training samples, shape
+    /// `(n_samples, n_samples)`.
+    pub fn geodesic_distances(&self) -> &Array2<f64> {
+        &self.geodesics
+    }
+    /// The training embedding, consuming the model.
+    pub fn into_embedding(self) -> Array2<f64> {
+        self.embedding
     }
     /// Embed new rows. Geodesic distances to the training samples are
     /// extended through each row's `n_neighbors` nearest training samples (the
     /// count used at fit time) and projected onto the fitted MDS axes.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ManifoldError> {
-        let train = self.training.as_ref().ok_or(ManifoldError::NotFitted)?;
+        let train = &self.training;
         if data.ncols() != train.ncols() {
             return Err(ManifoldError::FeatureMismatch {
                 expected: train.ncols(),
@@ -146,34 +146,14 @@ impl Isomap {
             return Err(ManifoldError::NonFiniteInput);
         }
         let n = train.nrows();
-        let distances = self.geodesics.as_ref().expect("set with training by fit");
-        let embedding = self
-            .normalized_embedding
-            .as_ref()
-            .expect("set with training by fit");
-        let eigenvalues = self
-            .normalized_eigenvalues
-            .as_ref()
-            .expect("set with training by fit");
+        let embedding = &self.normalized_embedding;
+        let eigenvalues = &self.normalized_eigenvalues;
         let fitted_components = embedding.ncols();
-        let means = self.means.as_ref().expect("set with training by fit");
+        let means = &self.means;
         let mut result = Array2::<f64>::zeros((data.nrows(), fitted_components));
         let cutoff = 64.0 * f64::EPSILON * n as f64 * eigenvalues[0].max(0.0);
         for i in 0..data.nrows() {
-            let mut neighbors = Vec::with_capacity(n);
-            for j in 0..n {
-                neighbors.push((distance(data.row(i), train.row(j))?, j));
-            }
-            neighbors.sort_by(|&a, &b| nearest_first(a, b));
-            let mut squared = vec![0.0; n];
-            for j in 0..n {
-                let d = neighbors
-                    .iter()
-                    .take(self.fitted_neighbors)
-                    .map(|(v, k)| v + distances[[*k, j]])
-                    .fold(f64::INFINITY, f64::min);
-                squared[j] = (d / self.scale).powi(2);
-            }
+            let squared = self.extended_squared_geodesics(data.row(i))?;
             if squared.iter().any(|v| !v.is_finite()) {
                 return Err(ManifoldError::NumericalOverflow);
             }
@@ -194,5 +174,32 @@ impl Isomap {
             return Err(ManifoldError::NumericalOverflow);
         }
         Ok(result)
+    }
+
+    /// Squared geodesic distances, divided by the fit's scale, from a new row
+    /// to every training sample: the shortest path through one of the row's
+    /// `n_neighbors` nearest training samples (Euclidean step, then the
+    /// training geodesic).
+    fn extended_squared_geodesics(
+        &self,
+        row: ArrayView1<'_, f64>,
+    ) -> Result<Vec<f64>, ManifoldError> {
+        let n = self.training.nrows();
+        let mut neighbors = Vec::with_capacity(n);
+        for j in 0..n {
+            neighbors.push((distance(row, self.training.row(j))?, j));
+        }
+        neighbors.sort_by(|&a, &b| nearest_first(a, b));
+        let squared = (0..n)
+            .map(|j| {
+                let d = neighbors
+                    .iter()
+                    .take(self.n_neighbors)
+                    .map(|(v, k)| v + self.geodesics[[*k, j]])
+                    .fold(f64::INFINITY, f64::min);
+                (d / self.scale).powi(2)
+            })
+            .collect();
+        Ok(squared)
     }
 }

@@ -10,7 +10,7 @@ mod isomap;
 mod spectral;
 
 pub use graph::KnnGraph;
-pub use isomap::Isomap;
+pub use isomap::{Isomap, IsomapModel};
 pub use spectral::SpectralEmbedding;
 
 use ndarray::ArrayView2;
