@@ -33,7 +33,12 @@ fn fit(input: &Value, model: Ppca) -> (f64, Array2<f64>, f64, PpcaModel) {
     let w = model.components();
     let mut covariance = w.t().dot(w);
     covariance.diag_mut().mapv_inplace(|v| v + noise);
-    let likelihood = *model.log_likelihood_history().last().unwrap();
+    let likelihood = *model
+        .log_likelihood_history()
+        .as_slice()
+        .unwrap()
+        .last()
+        .unwrap();
     (noise, covariance, likelihood, model)
 }
 

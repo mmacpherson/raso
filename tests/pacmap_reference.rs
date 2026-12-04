@@ -14,6 +14,17 @@ use reference_support::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// The rows of an `(m, 2)` pair array as `[i, j]` pairs, the layout the
+/// assertions below were written against.
+trait PairList {
+    fn list(&self) -> Vec<[usize; 2]>;
+}
+impl PairList for ndarray::Array2<usize> {
+    fn list(&self) -> Vec<[usize; 2]> {
+        self.rows().into_iter().map(|r| [r[0], r[1]]).collect()
+    }
+}
+
 const OBJECTIVE: &str = include_str!("fixtures/pacmap/objective.json");
 
 #[test]
@@ -89,7 +100,7 @@ fn rows(v: &Value) -> Vec<[usize; 2]> {
 fn neighbors(fixture: &str) {
     let fixture = load(fixture);
     let k = integers(&fixture["counts"])[0] as usize;
-    let ours = pairs_of(&matrix(&fixture["data"]), k).neighbors;
+    let ours = pairs_of(&matrix(&fixture["data"]), k).neighbors().list();
     assert_eq!(ours, rows(&fixture["exact_neighbors"]), "exact neighbours");
     assert_eq!(ours, rows(&fixture["default_fit_neighbors"]), "default fit");
 }
@@ -102,9 +113,9 @@ fn counts(fixture: &str) {
     let per_point = |p: &[[usize; 2]]| (p.len() / x.nrows()) as i64;
     assert_eq!(
         vec![
-            per_point(&pairs.neighbors),
-            per_point(&pairs.mid_near),
-            per_point(&pairs.further)
+            per_point(&pairs.neighbors().list()),
+            per_point(&pairs.mid_near().list()),
+            per_point(&pairs.further().list())
         ],
         integers(&fixture["counts"])
     );
@@ -143,9 +154,9 @@ fn sampled_pairs_respect_the_reference_exclusions() {
             p.iter().filter(|v| v[0] == i).map(|v| v[1]).collect()
         };
         let (near, mid, far) = (
-            of(&pairs.neighbors),
-            of(&pairs.mid_near),
-            of(&pairs.further),
+            of(&pairs.neighbors().list()),
+            of(&pairs.mid_near().list()),
+            of(&pairs.further().list()),
         );
         for list in [&near, &mid, &far] {
             assert!(!list.contains(&i));

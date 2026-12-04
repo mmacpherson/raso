@@ -72,16 +72,36 @@ const SVD_COMPONENTS: usize = 100;
 const SVD_THRESHOLD: usize = 100;
 
 /// Directed sample pairs; the same unordered pair may occur in both directions.
+///
+/// Each kind is an `(m, 2)` array whose rows are `[i, j]`, grouped by `i` in
+/// sample order, the layout of pacmap's `pair_neighbors`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairSet {
+    neighbors: Array2<usize>,
+    mid_near: Array2<usize>,
+    further: Array2<usize>,
+}
+
+impl PairSet {
     /// Neighbour pairs `[i, j]`: the candidates nearest to sample `i` by
     /// density-scaled distance.
-    pub neighbors: Vec<[usize; 2]>,
+    pub fn neighbors(&self) -> &Array2<usize> {
+        &self.neighbors
+    }
     /// Mid-near pairs `[i, j]`: the second closest of up to six samples drawn
     /// at random.
-    pub mid_near: Vec<[usize; 2]>,
+    pub fn mid_near(&self) -> &Array2<usize> {
+        &self.mid_near
+    }
     /// Further pairs `[i, j]`: random samples other than `i` and its neighbours.
-    pub further: Vec<[usize; 2]>,
+    pub fn further(&self) -> &Array2<usize> {
+        &self.further
+    }
+}
+
+/// `[i, j]` rows as an `(m, 2)` array.
+fn pair_array(pairs: &[[usize; 2]]) -> Array2<usize> {
+    Array2::from_shape_fn((pairs.len(), 2), |(row, side)| pairs[row][side])
 }
 
 /// Seeded exact-neighbor PaCMAP. Pair counts follow pacmap 0.9.1: ratios
@@ -333,7 +353,8 @@ impl Pacmap {
                 if weight == 0.0 {
                     continue;
                 }
-                for &[i, j] in edges {
+                for pair in edges.rows() {
+                    let (i, j) = (pair[0], pair[1]);
                     let sq = (0..self.n_components)
                         .map(|k| (y[[i, k]] - y[[j, k]]).powi(2))
                         .sum::<f64>();
@@ -632,11 +653,9 @@ fn sample_pairs(
                 .max(1e-10)
         })
         .collect();
-    let mut pairs = PairSet {
-        neighbors: Vec::new(),
-        mid_near: Vec::new(),
-        further: Vec::new(),
-    };
+    let mut neighbor_pairs = Vec::new();
+    let mut mid_near_pairs = Vec::new();
+    let mut further_pairs = Vec::new();
     for i in 0..n {
         let mut candidates = sorted[i][..candidate_count].to_vec();
         candidates.sort_by(|&a, &b| {
@@ -644,7 +663,7 @@ fn sample_pairs(
             nearest_first((score(a), a), (score(b), b))
         });
         let neighbors = &candidates[..k];
-        pairs.neighbors.extend(neighbors.iter().map(|&j| [i, j]));
+        neighbor_pairs.extend(neighbors.iter().map(|&j| [i, j]));
         let mut remaining: Vec<_> = (0..n).filter(|&j| j != i).collect();
         for _ in 0..mn_count {
             remaining.shuffle(rng);
@@ -652,23 +671,35 @@ fn sample_pairs(
             let mut drawn = remaining[..count].to_vec();
             drawn.sort_by(|&a, &b| nearest_first((distance[[i, a]], a), (distance[[i, b]], b)));
             let picked = drawn[1.min(count - 1)];
-            pairs.mid_near.push([i, picked]);
+            mid_near_pairs.push([i, picked]);
             remaining.retain(|&j| j != picked);
         }
         let mut further: Vec<_> = (0..n)
             .filter(|&j| j != i && !neighbors.contains(&j))
             .collect();
         further.shuffle(rng);
-        pairs
-            .further
-            .extend(further[..fp_count].iter().map(|&j| [i, j]));
+        further_pairs.extend(further[..fp_count].iter().map(|&j| [i, j]));
     }
-    Ok(pairs)
+    Ok(PairSet {
+        neighbors: pair_array(&neighbor_pairs),
+        mid_near: pair_array(&mid_near_pairs),
+        further: pair_array(&further_pairs),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The rows of an `(m, 2)` pair array as `[i, j]` pairs, the layout the
+    /// assertions below were written against.
+    trait PairList {
+        fn list(&self) -> Vec<[usize; 2]>;
+    }
+    impl PairList for ndarray::Array2<usize> {
+        fn list(&self) -> Vec<[usize; 2]> {
+            self.rows().into_iter().map(|r| [r[0], r[1]]).collect()
+        }
+    }
     use ndarray::array;
     use serde_json::Value;
 
@@ -761,7 +792,8 @@ mod tests {
             let model = model.fit(x.view()).unwrap();
             let ours: Vec<Vec<f64>> = model
                 .pairs()
-                .neighbors
+                .neighbors()
+                .list()
                 .chunks(10)
                 .map(|c| c.iter().map(|p| p[1] as f64).collect())
                 .collect();
@@ -809,6 +841,16 @@ mod tests {
 #[cfg(test)]
 mod step_tests {
     use super::*;
+    /// The rows of an `(m, 2)` pair array as `[i, j]` pairs, the layout the
+    /// assertions below were written against.
+    trait PairList {
+        fn list(&self) -> Vec<[usize; 2]>;
+    }
+    impl PairList for ndarray::Array2<usize> {
+        fn list(&self) -> Vec<[usize; 2]> {
+            self.rows().into_iter().map(|r| [r[0], r[1]]).collect()
+        }
+    }
     use ndarray::array;
 
     /// Counts worked by hand from pacmap 0.9.1's rules, as `(neighbours,
@@ -845,9 +887,9 @@ mod step_tests {
         for seed in 0..5 {
             let mut rng = ChaCha8Rng::seed_from_u64(seed);
             let pairs = sample_pairs(x.view(), 2, 1.0, 0.5, &mut rng).unwrap();
-            assert_eq!(pairs.neighbors.len(), 7 * 2);
-            assert_eq!(pairs.mid_near.len(), 7 * 2);
-            assert_eq!(pairs.further.len(), 7);
+            assert_eq!(pairs.neighbors().list().len(), 7 * 2);
+            assert_eq!(pairs.mid_near().list().len(), 7 * 2);
+            assert_eq!(pairs.further().list().len(), 7);
             for i in 0..7 {
                 let mut scaled = by_distance(i);
                 scaled.sort_by(|&a, &b| {
@@ -855,14 +897,18 @@ mod step_tests {
                     score(a).total_cmp(&score(b))
                 });
                 let near: Vec<[usize; 2]> = scaled[..2].iter().map(|&j| [i, j]).collect();
-                assert_eq!(pairs.neighbors[2 * i..2 * i + 2], near[..], "sample {i}");
+                assert_eq!(
+                    pairs.neighbors().list()[2 * i..2 * i + 2],
+                    near[..],
+                    "sample {i}"
+                );
                 let order = by_distance(i);
                 assert_eq!(
-                    pairs.mid_near[2 * i..2 * i + 2],
+                    pairs.mid_near().list()[2 * i..2 * i + 2],
                     [[i, order[1]], [i, order[2]]],
                     "sample {i}"
                 );
-                let [from, to] = pairs.further[i];
+                let [from, to] = pairs.further().list()[i];
                 assert_eq!(from, i);
                 assert!(to != i && !scaled[..2].contains(&to));
             }

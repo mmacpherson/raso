@@ -138,6 +138,8 @@ From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `K
 | `gmm.fit(x)?; gmm.predict(x)?` for training labels | also `GaussianMixture::new().fit_predict(x)?`, which is `fit` then `predict` on the same rows (as scikit-learn's `fit_predict`) |
 | `gmm.fit(x)?; gmm.predict(y)?; gmm.converged()` | `let m = GaussianMixture::new().fit(x)?; m.predict(y)?; m.converged()` |
 | `let r = Hdbscan::new().fit(x)?; r.labels` | `let m = Hdbscan::new().fit(x)?; m.labels()`, or `Hdbscan::new().fit_predict(x)?` (`HdbscanResult` is now `HdbscanModel`; `labels`, `probabilities` and `cluster_persistence` are `Array1`, not `Vec`) |
+| `ppca.log_likelihood_history()` returned `&[f64]` (0.4 development) | `m.log_likelihood_history()` returns `&Array1<f64>` |
+| `pacmap.pairs().unwrap().neighbors` (a public `Vec<[usize; 2]>` field; also `mid_near`, `further`) | `m.pairs().neighbors()`: a getter returning an `(m, 2)` `Array2<usize>` of `[i, j]` rows, as in the Python binding |
 | `match e { PcaError::NotFitted => .. }` | removed from every error enum |
 | `umap.n_neighbors(..)` after `fit` changed what `transform` used | `UmapModel::transform` uses the settings of its fit |
 | `raso::projection::umap::{graph, layout, nn, distance}`, `raso::projection::tsne::{affinity, distance}`, `raso::cluster::hdbscan::distance`, `pacmap::{phase_weights, pair_objective_gradient, PairKind}`, `tsne::joint_probabilities` | no longer public; the `DistanceMetric` enums stay public |
