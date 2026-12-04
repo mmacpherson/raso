@@ -15,7 +15,9 @@ use raso::projection::pca::{
 /// stateful wrappers raise it themselves, so Python sees the same error.
 pub(crate) const NOT_FITTED: &str = "model has not been fitted";
 use raso::projection::tsne::{DistanceMetric as TsneMetric, Tsne as RustTsne};
-use raso::projection::umap::{DistanceMetric as UmapMetric, Umap as RustUmap, UmapInit};
+use raso::projection::umap::{
+    DistanceMetric as UmapMetric, Umap as RustUmap, UmapInit, UmapModel as RustUmapModel,
+};
 
 fn parse_umap_metric(metric: &str) -> PyResult<UmapMetric> {
     match metric {
@@ -62,7 +64,16 @@ fn parse_selection_method(method: &str) -> PyResult<ClusterSelectionMethod> {
 
 #[pyclass(name = "_UmapModel")]
 struct PyUmapModel {
-    inner: RustUmap,
+    params: RustUmap,
+    model: Option<RustUmapModel>,
+}
+
+impl PyUmapModel {
+    fn fitted(&self) -> PyResult<&RustUmapModel> {
+        self.model
+            .as_ref()
+            .ok_or_else(|| PyValueError::new_err(NOT_FITTED))
+    }
 }
 
 #[pymethods]
@@ -96,7 +107,10 @@ impl PyUmapModel {
         if let Some(seed) = random_state {
             model = model.random_state(seed);
         }
-        Ok(Self { inner: model })
+        Ok(Self {
+            params: model,
+            model: None,
+        })
     }
 
     fn fit_transform<'py>(
@@ -105,16 +119,23 @@ impl PyUmapModel {
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let owned = data.as_array().to_owned();
-        let embedding = py
-            .allow_threads(|| self.inner.fit_transform(owned.view()))
+        let params = &self.params;
+        let model = py
+            .allow_threads(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let embedding = model.embedding().to_owned();
+        self.model = Some(model);
         Ok(embedding.into_pyarray(py))
     }
 
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let owned = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(owned.view()).map(|_| ()))
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+        let params = &self.params;
+        let model = py
+            .allow_threads(|| params.fit(owned.view()))
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        self.model = Some(model);
+        Ok(())
     }
 
     fn transform<'py>(
@@ -122,22 +143,23 @@ impl PyUmapModel {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let embedding = py
-            .allow_threads(|| self.inner.transform(owned.view()))
+            .allow_threads(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(embedding.into_pyarray(py))
     }
 
     fn embedding<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
-        self.inner
-            .embedding()
-            .map(|e| e.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.embedding().to_owned().into_pyarray(py))
     }
 
     /// "spectral" or "random": the initialisation the last fit actually used.
     fn init_used(&self) -> Option<&'static str> {
-        self.inner.init_used().map(|init| match init {
+        self.model.as_ref().map(|m| match m.init_used() {
             UmapInit::Random => "random",
             _ => "spectral",
         })

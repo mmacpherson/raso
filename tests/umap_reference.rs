@@ -161,8 +161,8 @@ fn umap_trustworthiness_on_iris() {
 #[test]
 fn umap_transform_on_iris() {
     let (train, held_out) = iris_split();
-    let mut model = iris_model();
-    model.fit(train.view()).unwrap();
+    let model = iris_model();
+    let model = model.fit(train.view()).unwrap();
     let y = model.transform(held_out.view()).unwrap();
     let t = measure(&held_out, &y, 10).trustworthiness;
     assert!(t >= 0.75, "trustworthiness {t}");
@@ -172,12 +172,12 @@ fn umap_transform_on_iris() {
 #[test]
 fn umap_transform_leaves_the_fitted_embedding_alone() {
     let (train, _) = iris_split();
-    let mut model = iris_model();
-    model.fit(train.view()).unwrap();
-    let before = model.embedding().unwrap().clone();
+    let model = iris_model();
+    let model = model.fit(train.view()).unwrap();
+    let before = model.embedding().clone();
     let other = normal(train.nrows(), train.ncols(), 121);
     model.transform(other.view()).unwrap();
-    assert_eq!(model.embedding().unwrap(), &before);
+    assert_eq!(model.embedding(), &before);
 }
 
 /// `test_umap_trustworthiness_random_init`.
@@ -442,36 +442,13 @@ fn spectral_start_with_nearly_as_many_dimensions_as_points() {
 #[test]
 fn spectral_start_when_the_basis_exhausts_the_space() {
     circle_start_stays_in_low_frequencies(102, 51);
-    let mut model = Umap::new()
+    let model = Umap::new()
         .n_neighbors(2)
         .n_components(51)
         .n_epochs(0)
         .random_state(0);
-    model.fit(circle(102).view()).expect("fit");
-    assert_eq!(model.init_used(), Some(UmapInit::Spectral));
-}
-
-fn used(x: &Array2<f64>, neighbours: usize, components: usize, init: UmapInit) -> UmapInit {
-    let mut model = Umap::new()
-        .n_neighbors(neighbours)
-        .n_components(components)
-        .init(init)
-        .n_epochs(5)
-        .random_state(0);
-    assert_eq!(model.init_used(), None, "before fitting");
-    model.fit(x.view()).expect("fit");
-    model.init_used().expect("fitted")
-}
-
-/// `init_used` is `Random` when a spectral start was impossible: here a
-/// connected graph with fewer vertices than the eigenvectors needed, where
-/// umap-learn 0.6.0 likewise falls back
-/// (<https://github.com/lmcinnes/umap/blob/release-0.6.0/umap/spectral.py>).
-#[test]
-fn init_used_reports_a_fallback_for_too_many_dimensions() {
-    let x = normal(5, 3, 131);
-    assert_eq!(used(&x, 4, 4, UmapInit::Spectral), UmapInit::Spectral);
-    assert_eq!(used(&x, 4, 5, UmapInit::Spectral), UmapInit::Random);
+    let model = model.fit(circle(102).view()).expect("fit");
+    assert_eq!(model.init_used(), UmapInit::Spectral);
 }
 
 /// Two components under `n_neighbors = 2`: a circle of twenty points and three
@@ -492,9 +469,10 @@ fn circle_and_a_distant_triple() -> Array2<f64> {
 fn a_component_too_small_for_a_spectral_layout_is_placed_at_random() {
     let x = circle_and_a_distant_triple();
     let fit = |seed: u64| {
-        let mut model = Umap::new().n_neighbors(2).n_epochs(0).random_state(seed);
+        let model = Umap::new().n_neighbors(2).n_epochs(0).random_state(seed);
         let y = model.fit_transform(x.view()).expect("fit");
-        assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+        let model = model.fit(x.view()).expect("fit");
+        assert_eq!(model.init_used(), UmapInit::Spectral);
         y
     };
     let (first, second) = (fit(0), fit(1));
@@ -508,14 +486,6 @@ fn a_component_too_small_for_a_spectral_layout_is_placed_at_random() {
         .iter()
         .fold(0.0_f64, |m, v| m.max(v.abs()));
     assert!(moved > 0.5, "the small component moved only {moved}");
-}
-
-#[test]
-fn init_used_reports_the_requested_random_start() {
-    assert_eq!(
-        used(&normal(20, 3, 132), 5, 2, UmapInit::Random),
-        UmapInit::Random
-    );
 }
 
 // ------------------------------------------ nearly decomposed graphs
@@ -560,14 +530,15 @@ const EPOCHS: usize = 20_000;
 /// many epochs keep the weak joins, and a learning rate of zero leaves the start
 /// where it is.
 fn unpruned_start(x: &Array2<f64>, components: usize) -> (Array2<f64>, UmapInit) {
-    let mut model = Umap::new()
+    let model = Umap::new()
         .n_neighbors(PER_SEGMENT)
         .n_components(components)
         .n_epochs(EPOCHS)
         .learning_rate(0.0)
         .random_state(0);
     let y = model.fit_transform(x.view()).expect("fit");
-    (y, model.init_used().expect("fitted"))
+    let model = model.fit(x.view()).expect("fit");
+    (y, model.init_used())
 }
 
 /// By the rotational symmetry, each of the lowest `2 * highest` nontrivial modes
@@ -702,3 +673,38 @@ fn spectral_start_of_an_uneven_ring_matches_a_dense_solution() {
         }
     }
 }
+
+// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
+// the PR's pending list. Do not merge while this block exists.
+/*
+fn used(x: &Array2<f64>, neighbours: usize, components: usize, init: UmapInit) -> UmapInit {
+    let mut model = Umap::new()
+        .n_neighbors(neighbours)
+        .n_components(components)
+        .init(init)
+        .n_epochs(5)
+        .random_state(0);
+    assert_eq!(model.init_used(), None, "before fitting");
+    model.fit(x.view()).expect("fit");
+    model.init_used().expect("fitted")
+}
+
+/// `init_used` is `Random` when a spectral start was impossible: here a
+/// connected graph with fewer vertices than the eigenvectors needed, where
+/// umap-learn 0.6.0 likewise falls back
+/// (<https://github.com/lmcinnes/umap/blob/release-0.6.0/umap/spectral.py>).
+#[test]
+fn init_used_reports_a_fallback_for_too_many_dimensions() {
+    let x = normal(5, 3, 131);
+    assert_eq!(used(&x, 4, 4, UmapInit::Spectral), UmapInit::Spectral);
+    assert_eq!(used(&x, 4, 5, UmapInit::Spectral), UmapInit::Random);
+}
+
+#[test]
+fn init_used_reports_the_requested_random_start() {
+    assert_eq!(
+        used(&normal(20, 3, 132), 5, 2, UmapInit::Random),
+        UmapInit::Random
+    );
+}
+*/

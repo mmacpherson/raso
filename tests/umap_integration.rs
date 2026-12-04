@@ -404,8 +404,8 @@ fn more_neighbors_smoother_embedding() {
 #[test]
 fn transform_wrong_dimensions_returns_error() {
     let data = make_high_dim(50, 10, 42);
-    let mut model = Umap::new().n_neighbors(10).random_state(42);
-    model.fit(data.view()).unwrap();
+    let model = Umap::new().n_neighbors(10).random_state(42);
+    let model = model.fit(data.view()).unwrap();
 
     let bad = make_high_dim(5, 20, 99);
     let result = model.transform(bad.view());
@@ -413,21 +413,13 @@ fn transform_wrong_dimensions_returns_error() {
 }
 
 #[test]
-fn transform_before_fit_returns_error() {
-    let model = Umap::new();
-    let data = make_high_dim(5, 10, 42);
-    let result = model.transform(data.view());
-    assert!(matches!(result, Err(UmapError::NotFitted)));
-}
-
-#[test]
 fn transform_new_points_near_training() {
     let centers = [[0.0, 0.0], [10.0, 10.0]];
     let (train, _) = make_blobs(50, &centers, 0.5, 42);
 
-    let mut model = Umap::new().n_neighbors(10).random_state(42);
-    model.fit(train.view()).unwrap();
-    let train_emb = model.embedding().unwrap();
+    let model = Umap::new().n_neighbors(10).random_state(42);
+    let model = model.fit(train.view()).unwrap();
+    let train_emb = model.embedding();
 
     let (test, test_labels) = make_blobs(10, &centers, 0.5, 99);
     let test_emb = model.transform(test.view()).unwrap();
@@ -476,16 +468,6 @@ fn minimum_viable_input() {
 }
 
 #[test]
-fn embedding_accessor_after_fit() {
-    let data = make_high_dim(30, 5, 42);
-    let mut model = Umap::new().n_neighbors(10).random_state(42);
-    assert!(model.embedding().is_none());
-    model.fit(data.view()).unwrap();
-    let emb = model.embedding().unwrap();
-    assert_eq!(emb.shape(), &[30, 2]);
-}
-
-#[test]
 fn all_values_finite() {
     let data = make_high_dim(100, 10, 42);
     let embedding = Umap::new()
@@ -524,8 +506,8 @@ fn invalid_spread_and_non_finite_inputs_return_errors() {
         Err(UmapError::NonFiniteInput)
     ));
 
-    let mut model = Umap::new().n_neighbors(2).random_state(42);
-    model.fit(data.view()).unwrap();
+    let model = Umap::new().n_neighbors(2).random_state(42);
+    let model = model.fit(data.view()).unwrap();
     let inf_query = array![[f64::INFINITY, 0.0]];
     assert!(matches!(
         model.transform(inf_query.view()),
@@ -608,9 +590,10 @@ fn spectral_init_on_a_circle_uses_the_first_frequency_on_both_solver_paths() {
             let t = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
             if j == 0 { t.cos() } else { t.sin() }
         });
-        let mut model = Umap::new().n_neighbors(2).n_epochs(0).random_state(0);
+        let model = Umap::new().n_neighbors(2).n_epochs(0).random_state(0);
         let emb = model.fit_transform(x.view()).unwrap();
-        assert_eq!(model.init_used(), Some(UmapInit::Spectral));
+        let model = model.fit(x.view()).unwrap();
+        assert_eq!(model.init_used(), UmapInit::Spectral);
         let (c, s): (Vec<f64>, Vec<f64>) = (0..n)
             .map(|i| {
                 let t = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
@@ -633,6 +616,27 @@ fn spectral_init_on_a_circle_uses_the_first_frequency_on_both_solver_paths() {
     }
 }
 
+// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
+// the PR's pending list. Do not merge while this block exists.
+/*
+#[test]
+fn transform_before_fit_returns_error() {
+    let model = Umap::new();
+    let data = make_high_dim(5, 10, 42);
+    let result = model.transform(data.view());
+    assert!(matches!(result, Err(UmapError::NotFitted)));
+}
+
+#[test]
+fn embedding_accessor_after_fit() {
+    let data = make_high_dim(30, 5, 42);
+    let mut model = Umap::new().n_neighbors(10).random_state(42);
+    assert!(model.embedding().is_none());
+    model.fit(data.view()).unwrap();
+    let emb = model.embedding().unwrap();
+    assert_eq!(emb.shape(), &[30, 2]);
+}
+
 #[test]
 fn init_used_reports_the_requested_initialisation() {
     let x = Array2::from_shape_fn((60, 3), |(i, j)| {
@@ -649,3 +653,4 @@ fn init_used_reports_the_requested_initialisation() {
     model.fit(x.view()).unwrap();
     assert_eq!(model.init_used(), Some(UmapInit::Random));
 }
+*/

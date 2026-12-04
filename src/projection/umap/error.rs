@@ -54,12 +54,7 @@ pub enum UmapError {
     #[error("input contains non-finite values (NaN or Inf)")]
     NonFiniteInput,
 
-    /// [`transform`](super::Umap::transform) was called before a successful
-    /// fit.
-    #[error("model has not been fitted")]
-    NotFitted,
-
-    /// Input to [`transform`](super::Umap::transform) has a different number
+    /// Input to [`transform`](super::UmapModel::transform) has a different number
     /// of features from the training data.
     #[error("input has {got} features, expected {expected}")]
     FeatureMismatch {

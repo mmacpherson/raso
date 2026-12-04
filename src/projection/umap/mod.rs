@@ -21,4 +21,4 @@ pub mod umap;
 pub use distance::DistanceMetric;
 pub use error::UmapError;
 pub use init::UmapInit;
-pub use umap::Umap;
+pub use umap::{Umap, UmapModel};
