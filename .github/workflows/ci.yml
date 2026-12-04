@@ -161,7 +161,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       with:
         persist-credentials: false
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e   # v10.4.1
       with:
         python-version: '3.11'
     - name: Lint, format check and type check
@@ -279,7 +279,7 @@ jobs:
       with:
         persist-credentials: false
     - uses: dtolnay/rust-toolchain@stable
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e   # v10.4.1
       with:
         python-version: ${{ matrix.python }}
     - name: Build abi3 wheel and run pytest
@@ -303,7 +303,7 @@ jobs:
       with:
         persist-credentials: false
     - uses: dtolnay/rust-toolchain@stable
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e   # v10.4.1
       with:
         python-version: '3.14'
     - name: Run Rust workspace tests
@@ -329,7 +329,7 @@ jobs:
       with:
         persist-credentials: false
     - uses: dtolnay/rust-toolchain@stable
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e   # v10.4.1
       with:
         enable-cache: false
     - name: Build and verify sdist
@@ -361,7 +361,7 @@ jobs:
         target: ${{ matrix.target }}
         manylinux: auto
         args: --release --locked --out dist
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e   # v10.4.1
       with:
         enable-cache: false
     - name: Verify cp311-abi3 wheel on Python 3.11 and 3.15
