@@ -109,7 +109,6 @@ fn matrices_close(a: &Array2<f64>, e: &Array2<f64>, atol: f64) {
 
 /// Ported from `test_classical_mds_equivalent_to_pca` (scikit-learn,
 /// BSD-3-Clause), on seeded data of iris's shape. Upstream rtol is 1e-7.
-#[cfg(feature = "pca")]
 #[test]
 fn sklearn_equivalent_to_pca() {
     use raso::projection::Pca;

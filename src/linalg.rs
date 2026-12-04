@@ -71,7 +71,6 @@ pub(crate) fn symmetric_eigen(
 
 /// [`symmetric_eigen`] with eigenpairs sorted by descending eigenvalue
 /// (stable, so equal eigenvalues keep diagonal order).
-#[cfg(any(feature = "pca", feature = "mds", feature = "spectral"))]
 pub(crate) fn symmetric_eigen_descending(
     matrix: Array2<f64>,
 ) -> Result<(Array1<f64>, Array2<f64>), NoConvergence> {
@@ -110,7 +109,6 @@ mod tests {
         assert_eq!(vectors, Array2::<f64>::eye(3));
     }
 
-    #[cfg(any(feature = "pca", feature = "mds", feature = "spectral"))]
     #[test]
     fn descending_orders_eigenpairs() {
         let a = array![[1.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 2.0]];

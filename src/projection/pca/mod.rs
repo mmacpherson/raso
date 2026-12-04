@@ -13,12 +13,8 @@ pub use pca::{Pca, PcaError};
 mod ppca;
 pub use ppca::{Ppca, PpcaError, PpcaSolver, PpcaStop};
 
-#[cfg(feature = "svd")]
 mod truncated_svd;
-#[cfg(feature = "svd")]
 pub use truncated_svd::{SvdError, TruncatedSvd};
 
-#[cfg(feature = "kernel-pca")]
 mod kernel_pca;
-#[cfg(feature = "kernel-pca")]
 pub use kernel_pca::{Kernel, KernelPca, KernelPcaError};

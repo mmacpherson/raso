@@ -1,52 +1,19 @@
 //! Unsupervised clustering algorithms.
 
-#[cfg(any(
-    feature = "kmeans",
-    feature = "dbscan",
-    feature = "agglomerative",
-    feature = "gmm"
-))]
+pub mod agglomerative;
 mod common;
-
-#[cfg(feature = "hdbscan")]
+pub mod dbscan;
+pub mod gmm;
 pub mod hdbscan;
-
-#[cfg(feature = "kmeans")]
 pub mod kmeans;
 
-#[cfg(feature = "dbscan")]
-pub mod dbscan;
-
-#[cfg(feature = "agglomerative")]
-pub mod agglomerative;
-
-#[cfg(feature = "gmm")]
-pub mod gmm;
-
-#[cfg(any(feature = "dbscan", feature = "agglomerative"))]
 pub use crate::metric::DistanceMetric;
-
-#[cfg(feature = "hdbscan")]
+pub use agglomerative::{Agglomerative, Linkage};
+pub use dbscan::Dbscan;
+pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
 pub use hdbscan::Hdbscan;
-
-#[cfg(feature = "kmeans")]
 pub use kmeans::KMeans;
 
-#[cfg(feature = "dbscan")]
-pub use dbscan::Dbscan;
-
-#[cfg(feature = "agglomerative")]
-pub use agglomerative::{Agglomerative, Linkage};
-
-#[cfg(feature = "gmm")]
-pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
-
-#[cfg(any(
-    feature = "kmeans",
-    feature = "dbscan",
-    feature = "agglomerative",
-    feature = "gmm"
-))]
 /// Invalid parameters or input, or a numerical failure, for k-means, DBSCAN,
 /// agglomerative clustering and Gaussian mixtures.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -83,7 +50,6 @@ pub enum ClusterError {
     NumericalError(&'static str),
 }
 
-#[cfg(any(feature = "dbscan", feature = "agglomerative"))]
 impl From<crate::metric::DistanceError> for ClusterError {
     fn from(error: crate::metric::DistanceError) -> Self {
         use crate::metric::DistanceError;
