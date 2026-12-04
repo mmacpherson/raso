@@ -7,6 +7,12 @@
 //! - [`cluster`]: HDBSCAN, k-means, DBSCAN, agglomerative clustering and
 //!   Gaussian mixtures
 //!
+//! Each estimator is a parameters type with builder setters, such as
+//! [`projection::Pca`]; its `fit` returns a model, such as
+//! [`projection::PcaModel`], that holds the fitted results and any
+//! out-of-sample methods (`transform`, `predict`). Parameters types also keep
+//! `fit_transform` or `fit_predict`, which return the result array directly.
+//!
 //! Every algorithm is always compiled. The one Cargo feature, `parallel`
 //! (Rayon, on by default), can be disabled for single-threaded or
 //! `wasm32-unknown-unknown` builds.
