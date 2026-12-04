@@ -212,7 +212,6 @@ fn adjusted_rand(a: &[usize], b: &[usize]) -> f64 {
 
 /// `test_blobs_cluster`. Upstream draws unseeded blobs; these are seeded. The
 /// embedding is clustered with raso's KMeans.
-#[cfg(feature = "kmeans")]
 #[test]
 fn umap_blobs_stay_clustered() {
     use raso::cluster::KMeans;

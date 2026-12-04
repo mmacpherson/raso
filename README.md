@@ -89,21 +89,23 @@ let km = KMeans::new().n_clusters(2).random_state(42).fit_predict(data.view())?;
 
 #### Single-threaded & `wasm32-unknown-unknown`
 
-`rayon` parallelism is enabled by default via the `parallel` feature. Disable it for single-threaded or WebAssembly builds:
+`rayon` parallelism is enabled by default via the `parallel` feature, the crate's only Cargo feature. Disable it for single-threaded or WebAssembly builds:
 
 ```toml
 [dependencies]
-raso = { version = "0.3", default-features = false, features = ["projection", "cluster"] }
+raso = { version = "0.4", default-features = false }
 ```
 
 ## Modules & features
 
-All algorithms live in one `raso` crate organized into two feature-gated namespaces (individual algorithm features are additive, and `parallel` enables Rayon):
+All algorithms live in one `raso` crate, organized into two namespaces, and are always compiled. The only feature, `parallel` (on by default), enables Rayon:
 
-| Module | Features | Algorithms |
-| --- | --- | --- |
-| `raso::projection` | `projection` (`pca`, `svd`, `kernel-pca`, `mds`, `spectral`, `isomap`, `pacmap`, `tsne`, `umap`) | PCA, PPCA, Truncated SVD, Kernel PCA, Classical MDS, Spectral Embedding, Isomap, PaCMAP, t-SNE, UMAP |
-| `raso::cluster` | `cluster` (`hdbscan`, `kmeans`, `dbscan`, `agglomerative`, `gmm`) | HDBSCAN, k-Means (k-Means++), DBSCAN, Agglomerative (Ward/Complete/Average/Single), Gaussian Mixture Models |
+| Module | Algorithms |
+| --- | --- |
+| `raso::projection` | PCA, PPCA, Truncated SVD, Kernel PCA, Classical MDS, Spectral Embedding, Isomap, PaCMAP, t-SNE, UMAP |
+| `raso::cluster` | HDBSCAN, k-Means (k-Means++), DBSCAN, Agglomerative (Ward/Complete/Average/Single), Gaussian Mixture Models |
+
+Up to 0.3 each algorithm had its own feature (`pca`, `umap`, `kmeans` and so on, grouped as `projection` and `cluster`). From 0.4 they are gone: drop them from `features = [...]`.
 
 ## Browser playground
 
@@ -187,8 +189,8 @@ Reference provenance and numerical fixtures live in [docs/](docs/) (`tests-pca.m
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo test --no-default-features --features projection,cluster
-cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
+cargo test --no-default-features
+cargo check --no-default-features --target wasm32-unknown-unknown
 ```
 
 Rust 1.85 is the minimum for building the library, and CI checks the library at
@@ -212,8 +214,7 @@ mixture = GaussianMixture(n_components=4, covariance_type="diag", random_state=4
 probabilities = mixture.predict_proba(X)
 ```
 
-Rust exposes these methods under `raso::cluster` (feature `cluster`, enabled by
- default). These methods are serial and require no Rayon or
+Rust exposes these methods under `raso::cluster`. These methods are serial and require no Rayon or
  native numerical libraries. K-means uses multiple k-means++ restarts and exposes
  Euclidean distances via `transform`. DBSCAN's radius includes boundary points
  and the point itself; cosine distance between two zero vectors is zero, and

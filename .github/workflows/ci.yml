@@ -133,17 +133,12 @@ jobs:
       run: cargo doc --no-deps
     - name: Check advisories, licences, bans and sources
       uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa   # v2.1.5
-    - name: Run tests (default features)
+    - name: Run tests (parallel, the default)
       run: cargo test
-    - name: Run tests (single-threaded / no rayon)
-      run: |
-        cargo test --no-default-features --no-run
-        cargo test --no-default-features --features kmeans --no-run
-        cargo test --no-default-features --features projection,cluster
+    - name: Run tests (single-threaded, without rayon)
+      run: cargo test --no-default-features
     - name: Check wasm32-unknown-unknown build
-      run: |
-        cargo check --no-default-features --target wasm32-unknown-unknown
-        cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
+      run: cargo check --no-default-features --target wasm32-unknown-unknown
 
   python-lint:
     name: Python lint, format and types (ruff, ty)

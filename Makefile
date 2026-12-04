@@ -54,7 +54,7 @@ lint-python:
 
 test:
 	cargo test
-	cargo test --no-default-features --features projection,cluster
+	cargo test --no-default-features
 
 # Golden fixtures for the reference tests. These need uv, R 4.6.2 and Julia
 # 1.13.4, so they are not part of `make test`.
@@ -75,7 +75,6 @@ test-deep: test fixtures-check
 
 test-wasm:
 	cargo check --no-default-features --target wasm32-unknown-unknown
-	cargo check --no-default-features --features projection,cluster --target wasm32-unknown-unknown
 
 # The web demo. CI and the Pages deploy pin this wasm-pack.
 WASM_PACK_VERSION = 0.15.1

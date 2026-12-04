@@ -100,7 +100,6 @@ pub(crate) fn zero_vector_cosine(a_zero: bool, b_zero: bool) -> f64 {
 }
 
 /// True when every coordinate is exactly zero (either sign).
-#[cfg(any(feature = "umap", feature = "hdbscan"))]
 pub(crate) fn is_zero_vector(v: ArrayView1<'_, f64>) -> bool {
     v.iter().all(|&x| x == 0.0)
 }

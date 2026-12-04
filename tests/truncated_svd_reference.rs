@@ -269,7 +269,6 @@ fn sklearn_singular_values_are_recovered() {
     );
 }
 
-#[cfg(feature = "pca")]
 #[test]
 fn sklearn_truncated_svd_of_centered_data_is_pca() {
     let x = tfidf_like();

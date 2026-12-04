@@ -6,15 +6,11 @@
 //! Disconnected neighborhood graphs are rejected, never silently repaired.
 
 mod graph;
-#[cfg(feature = "isomap")]
 mod isomap;
-#[cfg(feature = "spectral")]
 mod spectral;
 
 pub use graph::KnnGraph;
-#[cfg(feature = "isomap")]
 pub use isomap::Isomap;
-#[cfg(feature = "spectral")]
 pub use spectral::SpectralEmbedding;
 
 use ndarray::ArrayView2;
@@ -64,7 +60,6 @@ pub enum ManifoldError {
         got: usize,
     },
     /// The classical MDS step of [`Isomap`] failed.
-    #[cfg(feature = "isomap")]
     #[error("classical MDS failed: {0}")]
     Mds(#[from] crate::projection::mds::MdsError),
 }

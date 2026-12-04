@@ -149,7 +149,6 @@ fn sklearn_repeated_fits_give_identical_output() {
 }
 
 /// `test_kernel_pca_linear_kernel`.
-#[cfg(feature = "pca")]
 #[test]
 fn sklearn_linear_kernel_is_pca() {
     for features in [4, 10] {
