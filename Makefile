@@ -24,8 +24,9 @@ lint-deny:
 lint-python-binding:
 	cargo clippy --manifest-path bindings/python/Cargo.toml --all-targets -- -D warnings
 
-# API compatibility with the latest crates.io release. A report, not a gate:
-# CI runs it as a non-blocking job.
+# API compatibility with the latest crates.io release, with the tool's real
+# exit code. CI's semver job runs scripts/semver_report.sh instead, which
+# writes the report to the job summary and passes whatever it finds.
 semver:
 	cargo semver-checks --package raso
 

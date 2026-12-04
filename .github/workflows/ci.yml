@@ -159,21 +159,24 @@ jobs:
     - name: Lint, format check and type check
       run: make lint-python
 
-  # Non-blocking report against the latest crates.io release: deliberately
-  # breaking batches are in progress, so this job is not part of ci-passed.
+  # A report, not a gate: API compatibility with the latest crates.io release
+  # goes to the job summary, and the job passes whatever it finds. It fails
+  # only if cargo-semver-checks cannot run. Not part of ci-passed.
   semver:
-    name: Semver report (non-blocking)
+    name: Semver report
     needs: scope
     if: needs.scope.outputs.tier != 'docs'
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       with:
         persist-credentials: false
-    - uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d   # v2.10
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960   # v2.90.13
       with:
-        package: raso
+        tool: cargo-semver-checks
+    - name: Report API changes since the latest release
+      run: scripts/semver_report.sh
 
   msrv:
     name: Rust MSRV (1.85)
