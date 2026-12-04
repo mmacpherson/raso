@@ -313,13 +313,10 @@ fn init_centers_survive_offset_and_scale_normalization() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
-fn validation_and_failed_fit_preserves_previous_state() {
+fn validation_and_refit_after_failure() {
     let x = array![[0., 0.], [1., 1.], [2., 2.]];
-    for mut m in [
+    for m in [
         KMeans::new().n_clusters(0),
         KMeans::new().n_clusters(4),
         KMeans::new().n_clusters(2).n_init(0),
@@ -330,23 +327,22 @@ fn validation_and_failed_fit_preserves_previous_state() {
     ] {
         assert!(m.fit(x.view()).is_err());
     }
-    let mut m = KMeans::new().n_clusters(2);
-    assert!(m.predict(x.view()).is_err());
-    assert!(m.transform(x.view()).is_err());
+    let params = KMeans::new().n_clusters(2);
     for bad in [
         Array2::zeros((0, 2)),
         Array2::zeros((3, 0)),
         array![[f64::NAN], [0.]],
         array![[0.], [f64::INFINITY]],
     ] {
-        assert!(m.fit(bad.view()).is_err());
+        assert!(params.fit(bad.view()).is_err());
     }
-    m.fit(x.view()).unwrap();
-    let centers = m.cluster_centers().unwrap().clone();
-    assert!(m.fit(array![[f64::NAN, 0.], [1., 0.]].view()).is_err());
-    assert_eq!(m.cluster_centers().unwrap(), &centers);
+    let m = params.fit(x.view()).unwrap();
+    let centers = m.cluster_centers().clone();
+    assert!(params.fit(array![[f64::NAN, 0.], [1., 0.]].view()).is_err());
+    // The earlier model is untouched and the parameters still fit as before.
+    assert_eq!(m.cluster_centers(), &centers);
+    assert_eq!(params.fit(x.view()).unwrap().cluster_centers(), &centers);
     assert!(m.predict(array![[0.]].view()).is_err());
     assert!(m.transform(array![[f64::NAN, 0.]].view()).is_err());
     assert_eq!(m.predict(Array2::zeros((0, 2)).view()).unwrap().len(), 0);
 }
-*/

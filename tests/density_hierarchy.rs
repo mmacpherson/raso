@@ -329,9 +329,6 @@ fn euclidean_rotation_and_permutation_preserve_partitions() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
 fn density_and_hierarchy_reject_invalid_inputs() {
     let good = array![[0., 1.], [1., 2.]];
@@ -360,7 +357,4 @@ fn density_and_hierarchy_reject_invalid_inputs() {
         assert!(Dbscan::new().fit(x.view()).is_err());
         assert!(Agglomerative::new().n_clusters(1).fit(x.view()).is_err());
     }
-    assert!(Dbscan::new().labels().is_none());
-    assert!(Agglomerative::new().children().is_none());
 }
-*/

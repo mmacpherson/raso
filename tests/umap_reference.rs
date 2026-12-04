@@ -673,19 +673,14 @@ fn spectral_start_of_an_uneven_ring_matches_a_dense_solution() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 fn used(x: &Array2<f64>, neighbours: usize, components: usize, init: UmapInit) -> UmapInit {
-    let mut model = Umap::new()
+    let model = Umap::new()
         .n_neighbors(neighbours)
         .n_components(components)
         .init(init)
         .n_epochs(5)
         .random_state(0);
-    assert_eq!(model.init_used(), None, "before fitting");
-    model.fit(x.view()).expect("fit");
-    model.init_used().expect("fitted")
+    model.fit(x.view()).expect("fit").init_used()
 }
 
 /// `init_used` is `Random` when a spectral start was impossible: here a
@@ -706,4 +701,3 @@ fn init_used_reports_the_requested_random_start() {
         UmapInit::Random
     );
 }
-*/

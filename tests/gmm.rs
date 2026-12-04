@@ -484,15 +484,11 @@ fn fixed_init_validation() {
     invalid(spherical(array![1., f64::INFINITY]));
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
 fn singular_data_regularization_and_validation() {
     let x = Array2::from_elem((8, 3), 7.);
     for t in TYPES {
-        let mut g = model(t, 2);
-        g.fit(x.view()).unwrap();
+        let g = model(t, 2).fit(x.view()).unwrap();
         assert!(
             g.score_samples(x.view())
                 .unwrap()
@@ -501,7 +497,7 @@ fn singular_data_regularization_and_validation() {
         );
         assert!(model(t, 1).reg_covar(0.).fit(x.view()).is_err());
     }
-    for mut g in [
+    for g in [
         GaussianMixture::new().n_components(0),
         GaussianMixture::new().n_components(9),
         GaussianMixture::new().n_init(0),
@@ -513,60 +509,60 @@ fn singular_data_regularization_and_validation() {
     ] {
         assert!(g.fit(x.view()).is_err());
     }
-    let mut g = GaussianMixture::new();
-    assert!(g.predict(x.view()).is_err());
-    assert!(g.predict_proba(x.view()).is_err());
-    assert!(g.score_samples(x.view()).is_err());
-    assert!(g.aic(x.view()).is_err());
-    assert!(g.bic(x.view()).is_err());
+    let params = GaussianMixture::new();
     for bad in [
         Array2::zeros((0, 2)),
         Array2::zeros((2, 0)),
         array![[f64::NAN]],
         array![[f64::INFINITY]],
     ] {
-        assert!(g.fit(bad.view()).is_err());
+        assert!(params.fit(bad.view()).is_err());
     }
-    g.fit(x.view()).unwrap();
+    let g = params.fit(x.view()).unwrap();
     assert!(g.predict(Array2::zeros((2, 2)).view()).is_err());
     assert!(g.predict(array![[7., 7., f64::NAN]].view()).is_err());
 }
 
 #[test]
-fn seeds_restarts_iteration_limit_and_failed_refit_state() {
+fn seeds_restarts_iteration_limit_and_refit_after_failure() {
     let x = blobs();
     for t in TYPES {
-        let mut a = model(t, 2);
-        let mut b = model(t, 2);
-        a.fit(x.view()).unwrap();
-        b.fit(x.view()).unwrap();
+        let params = model(t, 2);
+        let a = params.fit(x.view()).unwrap();
+        let b = model(t, 2).fit(x.view()).unwrap();
         assert_eq!(a.means(), b.means());
         assert_eq!(
             a.predict_proba(x.view()).unwrap(),
             b.predict_proba(x.view()).unwrap()
         );
-        let mut one = model(t, 2).n_init(1);
-        one.fit(x.view()).unwrap();
-        assert!(a.lower_bound().unwrap() + 1e-10 >= one.lower_bound().unwrap());
-        let old = a.means().unwrap().clone();
-        assert!(a.fit(array![[f64::NAN, 0.]].view()).is_err());
-        assert_eq!(a.means().unwrap(), old);
-        let mut short = model(t, 2).max_iter(1);
-        short.fit(x.view()).unwrap();
-        assert_eq!(short.n_iter(), Some(1));
-        assert!(short.lower_bound().unwrap().is_finite());
+        let one = model(t, 2).n_init(1).fit(x.view()).unwrap();
+        assert!(a.lower_bound() + 1e-10 >= one.lower_bound());
+        let old = a.means().clone();
+        assert!(params.fit(array![[f64::NAN, 0.]].view()).is_err());
+        // The earlier model is untouched and the parameters still fit as before.
+        assert_eq!(a.means(), &old);
+        assert_eq!(params.fit(x.view()).unwrap().means(), &old);
+        let short = model(t, 2).max_iter(1).fit(x.view()).unwrap();
+        assert_eq!(short.n_iter(), 1);
+        assert!(short.lower_bound().is_finite());
     }
 }
 
 #[test]
 fn fitted_covariance_contract_survives_builder_changes() {
     let x = blobs();
-    let mut g = model(CovarianceType::Full, 2);
-    g.fit(x.view()).unwrap();
+    let params = model(CovarianceType::Full, 2);
+    let g = params.fit(x.view()).unwrap();
     let p = g.predict_proba(x.view()).unwrap();
     let aic = g.aic(x.view()).unwrap();
-    let g = g.covariance_type(CovarianceType::Spherical).n_components(4);
+    let changed = params
+        .covariance_type(CovarianceType::Spherical)
+        .n_components(4);
+    let other = changed.fit(x.view()).unwrap();
+    assert!(matches!(other.covariances(), Covariances::Spherical(_)));
+    assert_eq!(other.weights().len(), 4);
+    assert!(matches!(g.covariances(), Covariances::Full(_)));
+    assert_eq!(g.weights().len(), 2);
     assert_eq!(g.predict_proba(x.view()).unwrap(), p);
     close(g.aic(x.view()).unwrap(), aic, 1e-12);
 }
-*/

@@ -507,19 +507,10 @@ proptest! {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
-fn transform_requires_fit_and_correct_finite_dimensions() {
+fn transform_requires_correct_finite_dimensions() {
     let x = diagonal_fixture();
-    let mut ppca = model(2);
-    assert!(ppca.transform(x.view()).is_err());
-    assert!(
-        ppca.inverse_transform(Array2::zeros((3, 2)).view())
-            .is_err()
-    );
-    ppca.fit(x.view()).unwrap();
+    let ppca = model(2).fit(x.view()).unwrap();
     assert!(ppca.transform(Array2::zeros((3, 5)).view()).is_err());
     assert!(
         ppca.inverse_transform(Array2::zeros((3, 1)).view())
@@ -539,27 +530,20 @@ fn transform_requires_fit_and_correct_finite_dimensions() {
 fn observation_mean_is_the_generative_mapping() {
     let x = structured(60, 6);
     for solver in [PpcaSolver::ClosedForm, PpcaSolver::Em] {
-        let mut ppca = model(2).solver(solver);
-        let z = ppca.fit_transform(x.view()).unwrap();
-        let w = ppca.components().unwrap();
+        let params = model(2).solver(solver);
+        let z = params.fit_transform(x.view()).unwrap();
+        let ppca = params.fit(x.view()).unwrap();
+        let w = ppca.components();
         let mut want = z.dot(w);
         for mut row in want.rows_mut() {
-            row += ppca.mean().unwrap();
+            row += ppca.mean();
         }
         close(&ppca.observation_mean(z.view()).unwrap(), &want, 0.0);
     }
-    let fresh = model(2);
-    assert!(
-        fresh
-            .observation_mean(Array2::zeros((1, 2)).view())
-            .is_err()
-    );
-    let mut ppca = model(2);
-    ppca.fit(x.view()).unwrap();
+    let ppca = model(2).fit(x.view()).unwrap();
     assert!(ppca.observation_mean(Array2::zeros((1, 3)).view()).is_err());
     assert!(
         ppca.observation_mean(Array2::from_elem((1, 2), f64::NAN).view())
             .is_err()
     );
 }
-*/

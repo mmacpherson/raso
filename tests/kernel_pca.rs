@@ -215,9 +215,6 @@ fn near_constant_cosine_preserves_small_genuine_embedding_mode() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
 fn rejects_invalid_data_parameters_and_transform_dimensions() {
     let x = array![[1., 2.], [3., 4.]];
@@ -247,10 +244,7 @@ fn rejects_invalid_data_parameters_and_transform_dimensions() {
             .fit(array![[1., f64::NAN], [2., 3.]].view())
             .is_err()
     );
-    let mut m = KernelPca::new();
-    assert!(m.transform(x.view()).is_err());
-    m.fit(x.view()).unwrap();
+    let m = KernelPca::new().fit(x.view()).unwrap();
     assert!(m.transform(Array2::zeros((2, 3)).view()).is_err());
     assert!(m.transform(array![[f64::INFINITY, 0.]].view()).is_err());
 }
-*/

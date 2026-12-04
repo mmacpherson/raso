@@ -335,16 +335,13 @@ fn tiny_and_large_distance_scales_preserve_relative_geometry() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
 fn rectangle_has_analytic_spectrum_and_recovers_distances() {
     let data = array![[-2., -1.], [-2., 1.], [2., -1.], [2., 1.]];
-    let mut model = Mds::new().n_components(2);
-    assert!(model.eigenvalues().is_none());
-    let embedding = model.fit_transform(data.view()).unwrap();
-    let eig = model.eigenvalues().unwrap();
+    let params = Mds::new().n_components(2);
+    let embedding = params.fit_transform(data.view()).unwrap();
+    let model = params.fit(data.view()).unwrap();
+    let eig = model.eigenvalues();
     assert_eq!(eig.len(), 4);
     for (actual, expected) in eig.iter().zip([16., 4., 0., 0.]) {
         assert!((actual - expected).abs() < 1e-9);
@@ -356,4 +353,3 @@ fn rectangle_has_analytic_spectrum_and_recovers_distances() {
         1e-9,
     );
 }
-*/

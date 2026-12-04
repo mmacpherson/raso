@@ -394,20 +394,18 @@ fn initial_embedding_with_overflowing_distances_is_rejected() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
-fn diverging_optimizer_returns_numerical_overflow_without_storing_state() {
+fn diverging_optimizer_returns_numerical_overflow() {
     let x = array![[0.0], [1.0], [3.0], [7.0], [12.0]];
-    let mut model = Tsne::new()
+    let params = Tsne::new()
         .perplexity(2.0)
         .n_iter(10)
         .learning_rate(f64::MAX)
         .random_state(42);
-    let res = model.fit_transform(x.view());
+    let res = params.fit_transform(x.view());
     assert!(matches!(res, Err(TsneError::NumericalOverflow)));
-    assert!(model.embedding().is_none());
-    assert!(model.kl_divergence().is_none());
+    assert!(matches!(
+        params.fit(x.view()),
+        Err(TsneError::NumericalOverflow)
+    ));
 }
-*/

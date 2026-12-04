@@ -512,17 +512,13 @@ fn lower_bound_belongs_to_the_returned_parameters() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 /// `test_gaussian_mixture_predict_predict_proba` and `..._fit_predict`.
 #[test]
 fn sklearn_predict_is_the_argmax_of_predict_proba() {
     let (x, truth) = two_groups(50.0);
     for kind in TYPES {
-        let mut gmm = model(kind);
-        assert!(gmm.predict(x.view()).is_err());
-        let labels = wide(gmm.fit(x.view()).unwrap().predict(x.view()).unwrap());
+        let gmm = model(kind).fit(x.view()).unwrap();
+        let labels = wide(gmm.predict(x.view()).unwrap());
         let proba = gmm.predict_proba(x.view()).unwrap();
         for (i, &l) in labels.iter().enumerate() {
             assert!(proba.row(i).iter().all(|&p| p <= proba[[i, l as usize]]));
@@ -543,14 +539,13 @@ fn sklearn_predict_agrees_with_predict_proba_from_the_true_parameters() {
         let kind = covariance_type(name);
         let data = &input["types"][name];
         let x = matrix(&data["data"]);
-        let mut model = GaussianMixture::new()
+        let model = GaussianMixture::new()
             .n_components(2)
             .covariance_type(kind)
             .weights_init(vector(&input["weights"]))
             .means_init(matrix(&input["means"]))
             .precisions_init(precisions(kind, &data["precisions"]));
-        assert!(model.predict(x.view()).is_err());
-        model.fit(x.view()).unwrap();
+        let model = model.fit(x.view()).unwrap();
         let labels = wide(model.predict(x.view()).unwrap().to_vec());
         let probabilities = model.predict_proba(x.view()).unwrap();
         for (row, &label) in probabilities.rows().into_iter().zip(&labels) {
@@ -560,4 +555,3 @@ fn sklearn_predict_agrees_with_predict_proba_from_the_true_parameters() {
         assert!(score > 0.95, "{name}: adjusted Rand index {score}");
     }
 }
-*/

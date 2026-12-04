@@ -148,9 +148,6 @@ fn centered_variance_preserves_representable_variation_on_large_offset() {
     close(m.explained_variance_ratio()[0], 1., 1e-12);
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
 fn rejects_invalid_shapes_dimensions_and_nonfinite_values() {
     assert!(
@@ -174,11 +171,7 @@ fn rejects_invalid_shapes_dimensions_and_nonfinite_values() {
                 .is_err()
         );
     }
-    let mut m = TruncatedSvd::new().n_components(1);
-    assert!(m.transform(x.view()).is_err());
-    assert!(m.inverse_transform(x.view()).is_err());
-    m.fit(x.view()).unwrap();
+    let m = TruncatedSvd::new().n_components(1).fit(x.view()).unwrap();
     assert!(m.transform(Array2::zeros((1, 3)).view()).is_err());
     assert!(m.inverse_transform(Array2::zeros((1, 2)).view()).is_err());
 }
-*/

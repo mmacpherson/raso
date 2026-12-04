@@ -616,24 +616,12 @@ fn spectral_init_on_a_circle_uses_the_first_frequency_on_both_solver_paths() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
-#[test]
-fn transform_before_fit_returns_error() {
-    let model = Umap::new();
-    let data = make_high_dim(5, 10, 42);
-    let result = model.transform(data.view());
-    assert!(matches!(result, Err(UmapError::NotFitted)));
-}
-
 #[test]
 fn embedding_accessor_after_fit() {
     let data = make_high_dim(30, 5, 42);
-    let mut model = Umap::new().n_neighbors(10).random_state(42);
-    assert!(model.embedding().is_none());
-    model.fit(data.view()).unwrap();
-    let emb = model.embedding().unwrap();
+    let model = Umap::new().n_neighbors(10).random_state(42);
+    let model = model.fit(data.view()).unwrap();
+    let emb = model.embedding();
     assert_eq!(emb.shape(), &[30, 2]);
 }
 
@@ -642,15 +630,13 @@ fn init_used_reports_the_requested_initialisation() {
     let x = Array2::from_shape_fn((60, 3), |(i, j)| {
         ((i * 7 + j * 3) % 11) as f64 + 0.1 * i as f64
     });
-    let mut model = Umap::new().n_epochs(5).random_state(1);
-    assert_eq!(model.init_used(), None);
-    model.fit(x.view()).unwrap();
-    assert_eq!(model.init_used(), Some(UmapInit::Spectral));
-    let mut model = Umap::new()
+    let model = Umap::new().n_epochs(5).random_state(1);
+    let model = model.fit(x.view()).unwrap();
+    assert_eq!(model.init_used(), UmapInit::Spectral);
+    let model = Umap::new()
         .n_epochs(5)
         .random_state(1)
         .init(UmapInit::Random);
-    model.fit(x.view()).unwrap();
-    assert_eq!(model.init_used(), Some(UmapInit::Random));
+    let model = model.fit(x.view()).unwrap();
+    assert_eq!(model.init_used(), UmapInit::Random);
 }
-*/

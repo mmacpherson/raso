@@ -376,11 +376,8 @@ fn spectral_affinity_symmetrised_within_relative_tolerance() {
     }
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
-fn validation_and_failed_fit_preserve_previous_result() {
+fn validation_and_refit_after_failure() {
     let x = array![[0.], [1.], [3.]];
     for k in [0, 3] {
         assert!(KnnGraph::from_data(x.view(), k).is_err());
@@ -407,21 +404,28 @@ fn validation_and_failed_fit_preserve_previous_result() {
     assert!(KnnGraph::from_data(bad.view(), 1).is_err());
     let huge = array![[-f64::MAX], [f64::MAX]];
     assert!(KnnGraph::from_data(huge.view(), 1).is_err());
-    let mut s = SpectralEmbedding::new().n_neighbors(2).n_components(1);
-    let prev = s.fit_transform(x.view()).unwrap();
-    assert!(s.fit_transform(bad.view()).is_err());
-    close(s.embedding().unwrap(), &prev, 1e-14);
-    let mut iso = Isomap::new().n_neighbors(2).n_components(1);
-    let prev = iso.fit_transform(x.view()).unwrap();
-    assert!(iso.fit_transform(bad.view()).is_err());
-    close(iso.embedding().unwrap(), &prev, 1e-14);
+    // After a failed fit the earlier model is untouched and the parameters
+    // still fit as before.
+    let s = SpectralEmbedding::new().n_neighbors(2).n_components(1);
+    let first = s.fit(x.view()).unwrap();
+    let prev = first.embedding().clone();
+    assert!(s.fit(bad.view()).is_err());
+    close(first.embedding(), &prev, 1e-14);
+    close(s.fit(x.view()).unwrap().embedding(), &prev, 1e-14);
+    let iso = Isomap::new().n_neighbors(2).n_components(1);
+    let first = iso.fit(x.view()).unwrap();
+    let prev = first.embedding().clone();
+    assert!(iso.fit(bad.view()).is_err());
+    close(first.embedding(), &prev, 1e-14);
+    close(iso.fit(x.view()).unwrap().embedding(), &prev, 1e-14);
 }
 
 #[test]
 fn isomap_heldout_transform_matches_line_geometry_and_training_projection() {
     let x = array![[0.], [1.], [3.], [6.]];
-    let mut model = Isomap::new().n_neighbors(2).n_components(1);
-    let y = model.fit_transform(x.view()).unwrap();
+    let params = Isomap::new().n_neighbors(2).n_components(1);
+    let y = params.fit_transform(x.view()).unwrap();
+    let model = params.fit(x.view()).unwrap();
     close(&model.transform(x.view()).unwrap(), &y, 1e-9);
     let held = array![[2.], [4.]];
     let projected = model.transform(held.view()).unwrap();
@@ -431,7 +435,6 @@ fn isomap_heldout_transform_matches_line_geometry_and_training_projection() {
     assert!((projected[[1, 0]].abs() - 1.5).abs() < 1e-9);
     assert!(model.transform(array![[1., 2.]].view()).is_err());
     assert!(model.transform(array![[f64::NAN]].view()).is_err());
-    assert!(Isomap::new().transform(held.view()).is_err());
     assert_eq!(
         model
             .transform(Array2::<f64>::zeros((0, 1)).view())
@@ -444,11 +447,13 @@ fn isomap_heldout_transform_matches_line_geometry_and_training_projection() {
 #[test]
 fn isomap_transform_uses_fitted_shape_and_neighbors_after_builder_changes() {
     let x = array![[0.], [1.], [3.], [6.]];
-    let mut model = Isomap::new().n_neighbors(1).n_components(1);
-    let y = model.fit_transform(x.view()).unwrap();
-    let changed = model.n_components(20);
-    close(&changed.transform(x.view()).unwrap(), &y, 1e-12);
+    let params = Isomap::new().n_neighbors(1).n_components(1);
+    let y = params.fit_transform(x.view()).unwrap();
+    let model = params.fit(x.view()).unwrap();
+    let changed = params.n_components(20);
+    assert!(changed.fit(x.view()).is_err());
+    close(&model.transform(x.view()).unwrap(), &y, 1e-12);
     let changed = changed.n_neighbors(0);
-    close(&changed.transform(x.view()).unwrap(), &y, 1e-12);
+    assert!(changed.fit(x.view()).is_err());
+    close(&model.transform(x.view()).unwrap(), &y, 1e-12);
 }
-*/

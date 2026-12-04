@@ -292,24 +292,19 @@ fn unrepresentable_distance_dynamic_range_returns_error_instead_of_false_ties() 
     assert!(fast().fit_transform(x.view()).is_err());
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
 fn embedding_shape_state_and_centering() {
     let x = cloud(15);
     let original = x.clone();
     for d in [1, 2, 4] {
-        let mut model = fast().n_components(d);
-        assert!(model.embedding().is_none());
-        assert!(model.pairs().is_none());
-        let y = model.fit_transform(x.view()).unwrap();
+        let params = fast().n_components(d);
+        let y = params.fit_transform(x.view()).unwrap();
+        let model = params.fit(x.view()).unwrap();
         assert_eq!(y.dim(), (15, d));
-        assert_eq!(model.embedding().unwrap(), &y);
+        assert_eq!(model.embedding(), &y);
         for c in y.columns() {
             assert!(c.sum().abs() < 1e-8);
         }
     }
     assert_eq!(x, original);
 }
-*/

@@ -354,9 +354,6 @@ fn large_representable_translation_preserves_mean_and_covariance() {
     );
 }
 
-// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
-// the PR's pending list. Do not merge while this block exists.
-/*
 #[test]
 fn invalid_training_and_transform_inputs_return_errors() {
     for x in [
@@ -375,10 +372,7 @@ fn invalid_training_and_transform_inputs_return_errors() {
         bad[[0, 0]] = value;
         assert!(Pca::new().n_components(2).fit(bad.view()).is_err());
     }
-    let mut model = Pca::new().n_components(2);
-    assert!(model.transform(x.view()).is_err());
-    assert!(model.inverse_transform(array![[0., 1.]].view()).is_err());
-    model.fit(x.view()).unwrap();
+    let model = Pca::new().n_components(2).fit(x.view()).unwrap();
     assert!(model.transform(Array2::zeros((2, 4)).view()).is_err());
     assert!(
         model
@@ -392,4 +386,3 @@ fn invalid_training_and_transform_inputs_return_errors() {
             .is_err()
     );
 }
-*/
