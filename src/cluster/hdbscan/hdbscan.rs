@@ -8,13 +8,26 @@ use super::extraction::{ClusterSelectionMethod, extract_clusters};
 use super::membership::membership_probabilities;
 use super::mst::minimum_spanning_tree;
 
-/// Result of HDBSCAN clustering.
+/// A fitted HDBSCAN clustering, returned by [`Hdbscan::fit`]: the labels,
+/// membership probabilities and cluster persistence.
 #[derive(Debug, Clone)]
-pub struct HdbscanResult {
+pub struct HdbscanModel {
+    labels: Vec<i32>,
+    probabilities: Vec<f64>,
+    cluster_persistence: Vec<f64>,
+}
+
+impl HdbscanModel {
     /// Cluster label per sample. -1 = noise.
-    pub labels: Vec<i32>,
+    pub fn labels(&self) -> &[i32] {
+        &self.labels
+    }
+
     /// Membership strength per sample. 0.0 for noise.
-    pub probabilities: Vec<f64>,
+    pub fn probabilities(&self) -> &[f64] {
+        &self.probabilities
+    }
+
     /// Stability score per cluster (indexed by cluster label), normalised
     /// as in hdbscan 0.8.44: `stability / (cluster size * max lambda)`.
     ///
@@ -22,7 +35,14 @@ pub struct HdbscanResult {
     /// that cluster's own stability. Under EOM, hdbscan 0.8.44 instead
     /// reports the propagated sum of its children's stabilities, so the two
     /// differ for such clusters; labels and probabilities are unaffected.
-    pub cluster_persistence: Vec<f64>,
+    pub fn cluster_persistence(&self) -> &[f64] {
+        &self.cluster_persistence
+    }
+
+    /// The cluster labels, consuming the model.
+    pub fn into_labels(self) -> Vec<i32> {
+        self.labels
+    }
 }
 
 /// HDBSCAN clusterer. Builder pattern — set parameters, then call `fit`.
@@ -163,7 +183,7 @@ impl Hdbscan {
 
     /// Cluster `data` and return the labels, membership probabilities and
     /// cluster persistence.
-    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<HdbscanResult, HdbscanError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<HdbscanModel, HdbscanError> {
         let n = data.nrows();
         if n == 0 {
             return Err(HdbscanError::EmptyInput);
@@ -190,7 +210,7 @@ impl Hdbscan {
 
         // Fewer points than min_cluster_size cannot form any valid cluster.
         if n < self.min_cluster_size {
-            return Ok(HdbscanResult {
+            return Ok(HdbscanModel {
                 labels: vec![-1; n],
                 probabilities: vec![0.0; n],
                 cluster_persistence: vec![],
@@ -219,7 +239,7 @@ impl Hdbscan {
         // Stage 5: membership probabilities
         let probabilities = membership_probabilities(&condensed, &labels, n, &cluster_deaths);
 
-        Ok(HdbscanResult {
+        Ok(HdbscanModel {
             labels,
             probabilities,
             cluster_persistence: persistence,

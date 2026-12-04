@@ -16,4 +16,4 @@ mod mst;
 pub use distance::DistanceMetric;
 pub use error::HdbscanError;
 pub use extraction::ClusterSelectionMethod;
-pub use hdbscan::{Hdbscan, HdbscanResult};
+pub use hdbscan::{Hdbscan, HdbscanModel};

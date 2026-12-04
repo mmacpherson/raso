@@ -11,7 +11,7 @@ pub use crate::metric::DistanceMetric;
 pub use agglomerative::{Agglomerative, Linkage};
 pub use dbscan::Dbscan;
 pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
-pub use hdbscan::Hdbscan;
+pub use hdbscan::{Hdbscan, HdbscanModel};
 pub use kmeans::KMeans;
 
 /// Invalid parameters or input, or a numerical failure, for k-means, DBSCAN,

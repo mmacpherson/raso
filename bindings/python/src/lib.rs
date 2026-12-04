@@ -342,10 +342,12 @@ fn _hdbscan_fit<'py>(
         .allow_threads(|| model.fit(owned.view()))
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
 
+    let probabilities = result.probabilities().to_vec().into_pyarray(py);
+    let cluster_persistence = result.cluster_persistence().to_vec().into_pyarray(py);
     Ok((
-        result.labels.into_pyarray(py),
-        result.probabilities.into_pyarray(py),
-        result.cluster_persistence.into_pyarray(py),
+        result.into_labels().into_pyarray(py),
+        probabilities,
+        cluster_persistence,
     ))
 }
 
