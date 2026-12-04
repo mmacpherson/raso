@@ -17,7 +17,7 @@ export type ProjectionMethod =
   | "pacmap";
 export const METHODS: { id: ProjectionMethod; label: string }[] = [
   { id: "pca", label: "PCA" },
-  { id: "ppca", label: "PPCA (EM)" },
+  { id: "ppca", label: "PPCA" },
   { id: "mds", label: "Classical MDS" },
   { id: "umap", label: "UMAP" },
   { id: "tsne", label: "t-SNE" },
@@ -33,8 +33,6 @@ export interface ProjectionOptions {
   nEpochs: number;
   metric: string;
   seed: number;
-  ppcaMaxIter: number;
-  ppcaTol: number;
   tsnePerplexity?: number;
   tsneIter?: number;
   kernel?: "rbf" | "poly" | "cosine";
@@ -125,6 +123,8 @@ export interface ProjectionBackend {
     nIter: number,
     metric: string,
     seed: bigint,
+    earlyExaggeration?: number,
+    earlyExaggerationIter?: number,
   ): Float64Array;
 }
 export interface ProjectionResult {
@@ -133,6 +133,18 @@ export interface ProjectionResult {
   dimensions: number;
   method: ProjectionMethod;
 }
+
+/**
+ * Length of t-SNE's early-exaggeration phase for a run of `iterations`: a
+ * quarter of the run, at most the library's 250. The library's fixed 250 would
+ * cover a whole short run and leave the layout unrefined.
+ */
+export const tsneExaggerationIterations = (iterations: number) =>
+  Math.min(250, Math.floor(iterations / 4));
+
+// The WASM export still takes the settings of the EM solver. It selects the
+// closed form, which only validates the first two and ignores the seed.
+const PPCA_UNUSED = { maxIter: 500, tol: 1e-6, seed: 0n };
 
 export function project(
   method: ProjectionMethod,
@@ -166,10 +178,11 @@ export function project(
     options.seed > 0xffffffff
   )
     throw new Error("Seed must be an integer from 0 to 4,294,967,295.");
-  if (method === "ppca") integer(options.ppcaMaxIter, "PPCA iterations");
   if (method === "umap") {
     integer(options.nNeighbors, "Neighbors");
     integer(options.nEpochs, "Iterations");
+    if (!(options.minDist >= 0 && options.minDist <= 1))
+      throw new Error("Minimum spacing must be between 0 and 1.");
   }
   if (["isomap", "spectral", "pacmap"].includes(method))
     integer(options.graphNeighbors ?? options.nNeighbors, "Neighbors");
@@ -196,23 +209,25 @@ export function project(
       );
       break;
     case "spectral":
-      raw = backend.spectral_fit_transform(
-        data,
-        n,
-        d,
-        k,
-        Math.min(options.graphNeighbors ?? options.nNeighbors, n - 1),
+    case "isomap": {
+      const neighbors = Math.min(
+        options.graphNeighbors ?? options.nNeighbors,
+        n - 1,
       );
+      try {
+        raw =
+          method === "spectral"
+            ? backend.spectral_fit_transform(data, n, d, k, neighbors)
+            : backend.isomap_fit_transform(data, n, d, k, neighbors);
+      } catch (e) {
+        if (!String(e).includes("disconnected")) throw e;
+        const name = method === "spectral" ? "Spectral embedding" : "Isomap";
+        throw new Error(
+          `${name} needs one connected neighbor graph, but with Neighbors at ${neighbors} these rows split into groups with no links between them. Raise Neighbors (well-separated groups connect only once it reaches the size of a group; the most available here is ${n - 1}), or choose another method.`,
+        );
+      }
       break;
-    case "isomap":
-      raw = backend.isomap_fit_transform(
-        data,
-        n,
-        d,
-        k,
-        Math.min(options.graphNeighbors ?? options.nNeighbors, n - 1),
-      );
-      break;
+    }
     case "pacmap":
       raw = backend.pacmap_fit_transform(
         data,
@@ -233,9 +248,9 @@ export function project(
         n,
         d,
         k,
-        options.ppcaMaxIter,
-        options.ppcaTol,
-        BigInt(options.seed),
+        PPCA_UNUSED.maxIter,
+        PPCA_UNUSED.tol,
+        PPCA_UNUSED.seed,
       );
       break;
     case "mds":
@@ -269,6 +284,8 @@ export function project(
         options.tsneIter ?? 250,
         options.metric,
         BigInt(options.seed),
+        undefined,
+        tsneExaggerationIterations(options.tsneIter ?? 250),
       );
       break;
     }

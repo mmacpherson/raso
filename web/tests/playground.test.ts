@@ -40,8 +40,8 @@ const config: RunConfig = {
 test("single mode fits just A, without clustering or hidden B", () => {
   const b = {
     ...config.b,
-    method: "ppca" as const,
-    options: { ...defaultProjection(), ppcaMaxIter: 0 },
+    method: "tsne" as const,
+    options: { ...defaultProjection(), tsneIter: 0 },
   };
   const r = runPlayground(input, { ...config, b }, wasm);
   expect(r.b).toBeUndefined();

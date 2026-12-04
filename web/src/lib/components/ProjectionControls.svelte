@@ -30,25 +30,10 @@
           ? "Find strong directions without subtracting the mean."
           : "Lay out points to preserve their distances."} No additional settings.
     </p>{/if}
-  {#if method === "ppca"}
-    <label
-      >Iteration limit<input
-        aria-label={`${heading} iterations`}
-        type="number"
-        min="1"
-        step="1"
-        bind:value={options.ppcaMaxIter}
-      /></label
-    >
-    <label
-      >Convergence tolerance<input
-        type="number"
-        min="0"
-        step="0.000001"
-        bind:value={options.ppcaTol}
-      /></label
-    >
-  {/if}
+  {#if method === "ppca"}<p class="hint">
+      Probabilistic PCA: principal directions plus a noise level, fitted in
+      closed form. No additional settings.
+    </p>{/if}
   {#if method === "umap"}
     <label
       >Neighbors<input
@@ -61,8 +46,10 @@
     >
     <label
       >Minimum spacing<input
+        aria-label={`${heading} minimum spacing`}
         type="number"
         min="0"
+        max="1"
         step="0.05"
         bind:value={options.minDist}
       /></label
@@ -120,6 +107,9 @@
         bind:value={options.tsneIter}
       /></label
     >
+    <p class="hint">
+      The first quarter of the iterations, at most 250, uses early exaggeration.
+    </p>
   {/if}
   {#if ["umap", "tsne"].includes(method)}<label
       >Distance<select bind:value={options.metric}
@@ -154,7 +144,7 @@
         /></label
       >{/if}
   {/if}
-  {#if ["ppca", "umap", "tsne", "pacmap"].includes(method)}<label
+  {#if ["umap", "tsne", "pacmap"].includes(method)}<label
       >Random seed<input
         aria-label={`${heading} seed`}
         type="number"

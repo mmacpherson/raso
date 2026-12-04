@@ -79,6 +79,9 @@
         bind:value={options.minSamples}
       /></label
     >{/if}
+  {#if method === "hdbscan"}<p class="hint">
+      Minimum samples is limited to one fewer than the number of rows.
+    </p>{/if}
   {#if method === "agglomerative"}<label
       >Linkage<select aria-label="Linkage" bind:value={options.linkage}
         ><option value="ward">Ward</option><option value="complete"
