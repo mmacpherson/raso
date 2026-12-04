@@ -35,9 +35,38 @@ pub struct Agglomerative {
     n_clusters: usize,
     linkage: Linkage,
     metric: DistanceMetric,
-    labels: Option<Array1<i32>>,
-    children: Option<Array2<usize>>,
-    distances: Option<Array1<f64>>,
+}
+
+/// A fitted agglomerative clustering, returned by [`Agglomerative::fit`]:
+/// the cut labels and the full merge tree. Agglomerative clustering defines
+/// no prediction for new samples.
+#[derive(Debug, Clone)]
+pub struct AgglomerativeModel {
+    labels: Array1<i32>,
+    children: Array2<usize>,
+    distances: Array1<f64>,
+}
+
+impl AgglomerativeModel {
+    /// Cluster index of each training sample, in `0..n_clusters`, numbered in
+    /// order of first appearance.
+    pub fn labels(&self) -> &Array1<i32> {
+        &self.labels
+    }
+    /// The merges, shape `(n_samples - 1, 2)`: row `i` holds the two nodes
+    /// joined to create node `n_samples + i`, lower ID first.
+    pub fn children(&self) -> &Array2<usize> {
+        &self.children
+    }
+    /// Height of each merge in [`children`](Self::children), in
+    /// non-decreasing order.
+    pub fn distances(&self) -> &Array1<f64> {
+        &self.distances
+    }
+    /// The cluster labels, consuming the model.
+    pub fn into_labels(self) -> Array1<i32> {
+        self.labels
+    }
 }
 impl Default for Agglomerative {
     fn default() -> Self {
@@ -45,9 +74,6 @@ impl Default for Agglomerative {
             n_clusters: 2,
             linkage: Linkage::Ward,
             metric: DistanceMetric::Euclidean,
-            labels: None,
-            children: None,
-            distances: None,
         }
     }
 }
@@ -77,23 +103,6 @@ impl Agglomerative {
         self.metric = metric;
         self
     }
-    /// Cluster index of each training sample, in `0..n_clusters`, numbered in
-    /// order of first appearance. `None` before fitting.
-    pub fn labels(&self) -> Option<&Array1<i32>> {
-        self.labels.as_ref()
-    }
-    /// The merges, shape `(n_samples - 1, 2)`: row `i` holds the two nodes
-    /// joined to create node `n_samples + i`, lower ID first. `None` before
-    /// fitting.
-    pub fn children(&self) -> Option<&Array2<usize>> {
-        self.children.as_ref()
-    }
-    /// Height of each merge in [`children`](Self::children), in
-    /// non-decreasing order. `None` before fitting.
-    pub fn distances(&self) -> Option<&Array1<f64>> {
-        self.distances.as_ref()
-    }
-
     /// Build all n-1 merges, then cut at the requested cluster count.
     ///
     /// Single linkage runs Prim's minimum spanning tree algorithm with O(n)
@@ -101,7 +110,7 @@ impl Agglomerative {
     /// average and Ward linkage run the nearest-neighbour chain algorithm over
     /// a condensed n(n-1)/2 distance matrix. Both take O(n²) distance
     /// evaluations and O(n²) further work.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ClusterError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<AgglomerativeModel, ClusterError> {
         validate_data(data)?;
         let n = data.nrows();
         if self.n_clusters == 0 || self.n_clusters > n {
@@ -149,10 +158,11 @@ impl Agglomerative {
                 label
             });
         }
-        self.labels = Some(labels);
-        self.children = Some(children);
-        self.distances = Some(heights);
-        Ok(self)
+        Ok(AgglomerativeModel {
+            labels,
+            children,
+            distances: heights,
+        })
     }
 
     /// Prim's algorithm from point 0, as SciPy's `mst_single_linkage`: after
@@ -314,10 +324,10 @@ impl Agglomerative {
             }
         }
     }
-    /// Fit to `data` and return the cluster index of each sample.
-    pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
-        self.fit(data)?;
-        Ok(self.labels.as_ref().expect("fit populated labels").clone())
+    /// Fit to `data` and return the cluster index of each sample:
+    /// [`fit`](Self::fit) followed by [`AgglomerativeModel::into_labels`].
+    pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
+        Ok(self.fit(data)?.into_labels())
     }
 }
 fn root(parents: &mut [usize], mut node: usize) -> usize {

@@ -9,7 +9,7 @@ use ndarray::{Array1, Array2, array};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal};
-use raso::cluster::{Agglomerative, DistanceMetric, Linkage};
+use raso::cluster::{Agglomerative, AgglomerativeModel, DistanceMetric, Linkage};
 use reference_support::{matrix, numbers};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -66,11 +66,10 @@ impl Tree {
         }
     }
 
-    fn of(model: &Agglomerative) -> Self {
+    fn of(model: &AgglomerativeModel) -> Self {
         Self {
             children: model
                 .children()
-                .unwrap()
                 .rows()
                 .into_iter()
                 .map(|row| {
@@ -79,7 +78,7 @@ impl Tree {
                     pair
                 })
                 .collect(),
-            distances: model.distances().unwrap().to_vec(),
+            distances: model.distances().to_vec(),
         }
     }
 
@@ -110,13 +109,18 @@ fn is_close(actual: f64, expected: f64) -> bool {
     (actual - expected).abs() <= TOL * expected.abs().max(1e-3)
 }
 
-fn fitted(x: &Array2<f64>, linkage: Linkage, metric: DistanceMetric, k: usize) -> Agglomerative {
-    let mut model = Agglomerative::new()
+fn fitted(
+    x: &Array2<f64>,
+    linkage: Linkage,
+    metric: DistanceMetric,
+    k: usize,
+) -> AgglomerativeModel {
+    Agglomerative::new()
         .linkage(linkage)
         .metric(metric)
-        .n_clusters(k);
-    model.fit(x.view()).expect("fit");
-    model
+        .n_clusters(k)
+        .fit(x.view())
+        .expect("fit")
 }
 
 /// `exact_order`: require the same merge sequence, which is only defined when
@@ -164,7 +168,7 @@ fn mismatches(python: &str, r: &str, exact_order: bool) -> Vec<String> {
                 .zip(reference["labels"].as_array().expect("labels"))
             {
                 let model = fitted(&x, linkage(&l), metric(&m), *k as usize);
-                let actual = partition(model.labels().unwrap().iter().map(|&v| i64::from(v)));
+                let actual = partition(model.labels().iter().map(|&v| i64::from(v)));
                 if actual != partition(numbers(labels).into_iter().map(|v| v as i64)) {
                     failures.push(format!("{id}: {k}-cluster cut"));
                 }
@@ -293,7 +297,7 @@ fn scipy_invalid_inputs_are_rejected() {
             .is_err()
     );
     let x = array![[1.0, 1.0], [1.0, 1.0]];
-    let mut ward = Agglomerative::new()
+    let ward = Agglomerative::new()
         .linkage(Linkage::Ward)
         .metric(DistanceMetric::Manhattan);
     assert!(ward.fit(x.view()).is_err());
@@ -308,7 +312,6 @@ fn scipy_cuts_run_from_singletons_to_one_cluster_and_nest() {
     for k in (1..=50).rev() {
         let labels = fitted(&x, Linkage::Ward, DistanceMetric::Euclidean, k)
             .labels()
-            .unwrap()
             .clone();
         assert_eq!(partition(labels.iter().map(|&v| i64::from(v))).len(), k);
         if let Some(finer) = previous {
@@ -339,8 +342,8 @@ fn sklearn_full_tree_and_distances_have_one_entry_per_merge() {
     for x in [normal(100, 50, 20), normal(100, 1, 21)] {
         for method in LINKAGES {
             let model = fitted(&x, method, DistanceMetric::Euclidean, 10);
-            assert_eq!(model.children().unwrap().dim(), (99, 2));
-            assert_eq!(model.distances().unwrap().len(), 99);
+            assert_eq!(model.children().dim(), (99, 2));
+            assert_eq!(model.distances().len(), 99);
         }
     }
 }
@@ -359,7 +362,7 @@ fn sklearn_identical_points_cluster_together() {
     ];
     for method in LINKAGES {
         let model = fitted(&x, method, DistanceMetric::Euclidean, 3);
-        let actual = partition(model.labels().unwrap().iter().map(|&v| i64::from(v)));
+        let actual = partition(model.labels().iter().map(|&v| i64::from(v)));
         assert_eq!(actual, partition([0, 0, 1, 1, 2, 2]), "{method:?}");
     }
 }
@@ -388,7 +391,7 @@ fn sklearn_single_linkage_separates_moons_and_circles() {
     });
     for x in [moons, circles] {
         let model = fitted(&x, Linkage::Single, DistanceMetric::Euclidean, 2);
-        let actual = partition(model.labels().unwrap().iter().map(|&v| i64::from(v)));
+        let actual = partition(model.labels().iter().map(|&v| i64::from(v)));
         assert_eq!(
             actual,
             partition((0..2 * half).map(|i| i64::from(i >= half)))

@@ -110,22 +110,21 @@ pub fn agglomerative_fit(
         "complete" => Linkage::Complete,
         _ => return Err(err("unknown linkage")),
     };
-    let mut m = Agglomerative::new()
+    let m = Agglomerative::new()
         .n_clusters(n_clusters)
         .linkage(l)
-        .metric(metric(metric_name)?);
-    m.fit(data_view(data, n_samples, n_features)?)
+        .metric(metric(metric_name)?)
+        .fit(data_view(data, n_samples, n_features)?)
         .map_err(err)?;
     serde_wasm_bindgen::to_value(&AggOutput {
-        labels: m.labels().unwrap().to_vec(),
+        labels: m.labels().to_vec(),
         children: m
             .children()
-            .unwrap()
             .rows()
             .into_iter()
             .map(|r| r.to_vec())
             .collect(),
-        distances: m.distances().unwrap().to_vec(),
+        distances: m.distances().to_vec(),
     })
     .map_err(err)
 }

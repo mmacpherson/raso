@@ -8,7 +8,7 @@ pub mod hdbscan;
 pub mod kmeans;
 
 pub use crate::metric::DistanceMetric;
-pub use agglomerative::{Agglomerative, Linkage};
+pub use agglomerative::{Agglomerative, AgglomerativeModel, Linkage};
 pub use dbscan::{Dbscan, DbscanModel};
 pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
 pub use hdbscan::{Hdbscan, HdbscanModel};
