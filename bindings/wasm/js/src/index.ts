@@ -23,7 +23,7 @@ import { call } from "./lifecycle.js";
 
 export { init, isReady, isPoisoned, type InitSource } from "./lifecycle.js";
 export { RasoError, type RasoErrorCode } from "./errors.js";
-export type { Matrix, IndexMatrix, MatrixInput, Seed } from "./input.js";
+export type { Matrix, IndexMatrix, MatrixInput, PrecisionsInput, Seed, VectorInput } from "./input.js";
 export type { Model } from "./model.js";
 export {
   Pca,

@@ -2,14 +2,14 @@
 // one-shot convenience that returns the result array directly.
 import * as raw from "./wasm/raso.js";
 import { call } from "./lifecycle.js";
-import { type IndexMatrix, type Matrix, type MatrixInput, type Seed, matrix, normalize } from "./input.js";
+import { type IndexMatrix, type Matrix, type MatrixInput, type Seed, type SpecFor, matrix, normalize } from "./input.js";
 import { INTERNAL, Model, oneShot } from "./model.js";
 
 /** Distance metric for UMAP, t-SNE and the clusterers. Under cosine distance a
  * zero vector is at distance 1 from any nonzero vector and 0 from another zero vector. */
 export type Metric = "euclidean" | "cosine" | "manhattan";
 
-const METRIC = ["euclidean", "cosine", "manhattan"] as const;
+const METRIC: { readonly [K in Metric]: true } = { euclidean: true, cosine: true, manhattan: true };
 
 function fitWith<R>(
   estimator: string,
@@ -29,35 +29,37 @@ export interface PcaOptions {
   nComponents?: number;
 }
 
-const COMPONENTS_ONLY = { nComponents: "count" } as const;
+const COMPONENTS_ONLY: SpecFor<PcaOptions> = { nComponents: "count" };
 
 /** A fitted PCA. Free it with `free()`. */
-export class PcaModel extends Model<raw.RawPca> {
+export class PcaModel extends Model {
   /** Component axes, `(nComponents, nFeatures)` rows, orthonormal. */
   get components(): Matrix {
-    return this.read((r) => r.components());
+    return this.read((r: raw.RawPca) => r.components());
   }
   /** Training feature means. */
   get mean(): Float64Array {
-    return this.read((r) => r.mean());
+    return this.read((r: raw.RawPca) => r.mean());
   }
   /** Sample variance (divisor n - 1) along each component, descending. */
   get explainedVariance(): Float64Array {
-    return this.read((r) => r.explained_variance());
+    return this.read((r: raw.RawPca) => r.explained_variance());
   }
   /** Explained variances divided by the total variance of all features. */
   get explainedVarianceRatio(): Float64Array {
-    return this.read((r) => r.explained_variance_ratio());
+    return this.read((r: raw.RawPca) => r.explained_variance_ratio());
   }
   /** Project rows onto the components (centred with the training mean). */
   transform(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("Pca", x);
-    return this.read((r) => r.transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawPca) => r.transform(m.data, m.rows, m.cols));
   }
   /** Map component scores back to feature space. */
   inverseTransform(scores: MatrixInput): Matrix {
+    this.live();
     const m = matrix("Pca", scores);
-    return this.read((r) => r.inverse_transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawPca) => r.inverse_transform(m.data, m.rows, m.cols));
   }
 }
 
@@ -84,32 +86,34 @@ export interface TruncatedSvdOptions {
 }
 
 /** A fitted truncated SVD. Free it with `free()`. */
-export class TruncatedSvdModel extends Model<raw.RawTruncatedSvd> {
+export class TruncatedSvdModel extends Model {
   /** Right singular vectors, `(nComponents, nFeatures)` rows. */
   get components(): Matrix {
-    return this.read((r) => r.components());
+    return this.read((r: raw.RawTruncatedSvd) => r.components());
   }
   /** Singular values of the uncentred input, descending. */
   get singularValues(): Float64Array {
-    return this.read((r) => r.singular_values());
+    return this.read((r: raw.RawTruncatedSvd) => r.singular_values());
   }
   /** Variance of the training scores along each axis (divisor n). */
   get explainedVariance(): Float64Array {
-    return this.read((r) => r.explained_variance());
+    return this.read((r: raw.RawTruncatedSvd) => r.explained_variance());
   }
   /** Explained variances divided by the total variance of all features. */
   get explainedVarianceRatio(): Float64Array {
-    return this.read((r) => r.explained_variance_ratio());
+    return this.read((r: raw.RawTruncatedSvd) => r.explained_variance_ratio());
   }
   /** Project rows onto the axes, without centring. */
   transform(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("TruncatedSvd", x);
-    return this.read((r) => r.transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawTruncatedSvd) => r.transform(m.data, m.rows, m.cols));
   }
   /** Map scores back as `scores · components`. */
   inverseTransform(scores: MatrixInput): Matrix {
+    this.live();
     const m = matrix("TruncatedSvd", scores);
-    return this.read((r) => r.inverse_transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawTruncatedSvd) => r.inverse_transform(m.data, m.rows, m.cols));
   }
 }
 
@@ -146,19 +150,20 @@ export interface KernelPcaOptions {
 }
 
 /** A fitted kernel PCA. Free it with `free()`. */
-export class KernelPcaModel extends Model<raw.RawKernelPca> {
+export class KernelPcaModel extends Model {
   /** Training embedding, `(nSamples, nComponents)`. */
   get embedding(): Matrix {
-    return this.read((r) => r.embedding());
+    return this.read((r: raw.RawKernelPca) => r.embedding());
   }
   /** Retained eigenvalues of the centred Gram matrix, descending. */
   get eigenvalues(): Float64Array {
-    return this.read((r) => r.eigenvalues());
+    return this.read((r: raw.RawKernelPca) => r.eigenvalues());
   }
   /** Project new rows using the training kernel means. */
   transform(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("KernelPca", x);
-    return this.read((r) => r.transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawKernelPca) => r.transform(m.data, m.rows, m.cols));
   }
 }
 
@@ -167,7 +172,7 @@ export const KernelPca = Object.freeze({
   fit(x: MatrixInput, options?: KernelPcaOptions): KernelPcaModel {
     const o = normalize("KernelPca", options, {
       nComponents: "count",
-      kernel: ["rbf", "poly", "cosine"],
+      kernel: { rbf: true, poly: true, cosine: true },
       gamma: "number",
       degree: "count",
       coef0: "number",
@@ -196,53 +201,56 @@ export interface PpcaOptions {
 }
 
 /** A fitted probabilistic PCA. Free it with `free()`. */
-export class PpcaModel extends Model<raw.RawPpca> {
+export class PpcaModel extends Model {
   /** Loadings, `(nComponents, nFeatures)` rows. */
   get components(): Matrix {
-    return this.read((r) => r.components());
+    return this.read((r: raw.RawPpca) => r.components());
   }
   /** Training feature means. */
   get mean(): Float64Array {
-    return this.read((r) => r.mean());
+    return this.read((r: raw.RawPpca) => r.mean());
   }
   /** Isotropic noise variance. */
   get noiseVariance(): number {
-    return this.read((r) => r.noise_variance());
+    return this.read((r: raw.RawPpca) => r.noise_variance());
   }
   /** Log likelihood: one entry for the closed form; initial then per update for EM. */
   get logLikelihoodHistory(): Float64Array {
-    return this.read((r) => r.log_likelihood_history());
+    return this.read((r: raw.RawPpca) => r.log_likelihood_history());
   }
   /** The solver that produced the model. */
   get solverUsed(): "closed_form" | "em" {
-    return this.read((r) => r.solver_used()) as "closed_form" | "em";
+    return this.read((r: raw.RawPpca) => r.solver_used()) as "closed_form" | "em";
   }
   /** Why the fit stopped. */
   get stopReason(): "converged" | "stalled" | "max_iter" {
-    return this.read((r) => r.stop_reason()) as "converged" | "stalled" | "max_iter";
+    return this.read((r: raw.RawPpca) => r.stop_reason()) as "converged" | "stalled" | "max_iter";
   }
   /** Whether the fit reached its tolerance (always for the closed form). */
   get converged(): boolean {
-    return this.read((r) => r.converged());
+    return this.read((r: raw.RawPpca) => r.converged());
   }
   /** Accepted EM updates; 0 for the closed form. */
   get nIter(): number {
-    return this.read((r) => r.n_iter());
+    return this.read((r: raw.RawPpca) => r.n_iter());
   }
   /** Posterior latent means of the rows. */
   transform(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("Ppca", x);
-    return this.read((r) => r.transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawPpca) => r.transform(m.data, m.rows, m.cols));
   }
   /** Optimal reconstruction of observations from latent means. */
   inverseTransform(latent: MatrixInput): Matrix {
+    this.live();
     const m = matrix("Ppca", latent);
-    return this.read((r) => r.inverse_transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawPpca) => r.inverse_transform(m.data, m.rows, m.cols));
   }
   /** The generative mapping `W z + mean` at latent points. */
   observationMean(latent: MatrixInput): Matrix {
+    this.live();
     const m = matrix("Ppca", latent);
-    return this.read((r) => r.observation_mean(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawPpca) => r.observation_mean(m.data, m.rows, m.cols));
   }
 }
 
@@ -251,7 +259,7 @@ export const Ppca = Object.freeze({
   fit(x: MatrixInput, options?: PpcaOptions): PpcaModel {
     const o = normalize("Ppca", options, {
       nComponents: "count",
-      solver: ["closed_form", "em"],
+      solver: { closed_form: true, em: true },
       maxIter: "count",
       tol: "number",
       randomState: "seed",
@@ -274,14 +282,14 @@ export interface MdsOptions {
 }
 
 /** A fitted classical MDS. Free it with `free()`. MDS has no out-of-sample transform. */
-export class MdsModel extends Model<raw.RawMds> {
+export class MdsModel extends Model {
   /** The embedding, `(nSamples, nComponents)`. */
   get embedding(): Matrix {
-    return this.read((r) => r.embedding());
+    return this.read((r: raw.RawMds) => r.embedding());
   }
   /** All centred-Gram eigenvalues, descending, including negative modes. */
   get eigenvalues(): Float64Array {
-    return this.read((r) => r.eigenvalues());
+    return this.read((r: raw.RawMds) => r.eigenvalues());
   }
 }
 
@@ -315,7 +323,7 @@ export interface GraphOptions {
   nNeighbors?: number;
 }
 
-const GRAPH = { nComponents: "count", nNeighbors: "count" } as const;
+const GRAPH: SpecFor<GraphOptions> = { nComponents: "count", nNeighbors: "count" };
 
 /** Options for {@link SpectralEmbedding.fitAffinity}: the graph is given, so no `nNeighbors`. */
 export interface AffinityOptions {
@@ -324,21 +332,21 @@ export interface AffinityOptions {
 }
 
 /** A fitted spectral embedding. Free it with `free()`. It has no out-of-sample transform. */
-export class SpectralEmbeddingModel extends Model<raw.RawSpectralEmbedding> {
+export class SpectralEmbeddingModel extends Model {
   get embedding(): Matrix {
-    return this.read((r) => r.embedding());
+    return this.read((r: raw.RawSpectralEmbedding) => r.embedding());
   }
   /** Selected nontrivial Laplacian eigenvalues, ascending. */
   get eigenvalues(): Float64Array {
-    return this.read((r) => r.eigenvalues());
+    return this.read((r: raw.RawSpectralEmbedding) => r.eigenvalues());
   }
   /** Symmetrised affinity matrix, `(nSamples, nSamples)`. */
   get affinity(): Matrix {
-    return this.read((r) => r.affinity());
+    return this.read((r: raw.RawSpectralEmbedding) => r.affinity());
   }
   /** Normalized Laplacian `I - D^-1/2 W D^-1/2`. */
   get normalizedLaplacian(): Matrix {
-    return this.read((r) => r.normalized_laplacian());
+    return this.read((r: raw.RawSpectralEmbedding) => r.normalized_laplacian());
   }
 }
 
@@ -375,22 +383,23 @@ export const SpectralEmbedding = Object.freeze({
 // ------------------------------------------------------------------- Isomap
 
 /** A fitted Isomap. Free it with `free()`. */
-export class IsomapModel extends Model<raw.RawIsomap> {
+export class IsomapModel extends Model {
   get embedding(): Matrix {
-    return this.read((r) => r.embedding());
+    return this.read((r: raw.RawIsomap) => r.embedding());
   }
   /** Full classical-MDS spectrum, descending. */
   get eigenvalues(): Float64Array {
-    return this.read((r) => r.eigenvalues());
+    return this.read((r: raw.RawIsomap) => r.eigenvalues());
   }
   /** Shortest-path distances between training samples. */
   get geodesicDistances(): Matrix {
-    return this.read((r) => r.geodesic_distances());
+    return this.read((r: raw.RawIsomap) => r.geodesic_distances());
   }
   /** Embed new rows by extending geodesics through their nearest training samples. */
   transform(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("Isomap", x);
-    return this.read((r) => r.transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawIsomap) => r.transform(m.data, m.rows, m.cols));
   }
 }
 
@@ -420,7 +429,7 @@ export interface PacmapOptions {
   /** Adam learning rate (default 1). */
   learningRate?: number;
   /** Iterations of the three weight phases (default `[100, 100, 250]`). */
-  numIters?: [number, number, number];
+  numIters?: readonly [number, number, number];
   /** Seed for pair sampling and the random start (default 0). */
   randomState?: Seed;
   /** Reduce inputs with more than 100 features by truncated SVD (default true). */
@@ -430,21 +439,21 @@ export interface PacmapOptions {
 }
 
 /** A fitted PaCMAP layout. Free it with `free()`. It has no out-of-sample transform. */
-export class PacmapModel extends Model<raw.RawPacmap> {
+export class PacmapModel extends Model {
   get embedding(): Matrix {
-    return this.read((r) => r.embedding());
+    return this.read((r: raw.RawPacmap) => r.embedding());
   }
   /** Neighbour pairs, `(m, 2)` rows `[i, j]`. */
   get pairNeighbors(): IndexMatrix {
-    return this.read((r) => r.pair_neighbors());
+    return this.read((r: raw.RawPacmap) => r.pair_neighbors());
   }
   /** Mid-near pairs, `(m, 2)` rows `[i, j]`. */
   get pairMidNear(): IndexMatrix {
-    return this.read((r) => r.pair_mid_near());
+    return this.read((r: raw.RawPacmap) => r.pair_mid_near());
   }
   /** Further pairs, `(m, 2)` rows `[i, j]`. */
   get pairFurther(): IndexMatrix {
-    return this.read((r) => r.pair_further());
+    return this.read((r: raw.RawPacmap) => r.pair_further());
   }
 }
 
@@ -460,7 +469,7 @@ export const Pacmap = Object.freeze({
       numIters: "phases",
       randomState: "seed",
       applyPca: "boolean",
-      init: ["pca", "random"],
+      init: { pca: true, random: true },
     });
     return new PacmapModel(INTERNAL, "Pacmap", fitWith("Pacmap", raw.pacmap_fit, x, o));
   },
@@ -494,13 +503,13 @@ export interface TsneOptions {
 }
 
 /** A fitted t-SNE embedding. Free it with `free()`. It has no out-of-sample transform. */
-export class TsneModel extends Model<raw.RawTsne> {
+export class TsneModel extends Model {
   get embedding(): Matrix {
-    return this.read((r) => r.embedding());
+    return this.read((r: raw.RawTsne) => r.embedding());
   }
   /** KL(P || Q) of the final embedding. */
   get klDivergence(): number {
-    return this.read((r) => r.kl_divergence());
+    return this.read((r: raw.RawTsne) => r.kl_divergence());
   }
 }
 
@@ -552,18 +561,19 @@ export interface UmapOptions {
 }
 
 /** A fitted UMAP. Free it with `free()`. */
-export class UmapModel extends Model<raw.RawUmap> {
+export class UmapModel extends Model {
   get embedding(): Matrix {
-    return this.read((r) => r.embedding());
+    return this.read((r: raw.RawUmap) => r.embedding());
   }
   /** The start actually used: `"random"` if the spectral layout fell back. */
   get initUsed(): "spectral" | "random" {
-    return this.read((r) => r.init_used()) as "spectral" | "random";
+    return this.read((r: raw.RawUmap) => r.init_used()) as "spectral" | "random";
   }
   /** Embed new rows with the fit's neighbour count, metric and seed. */
   transform(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("Umap", x);
-    return this.read((r) => r.transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawUmap) => r.transform(m.data, m.rows, m.cols));
   }
 }
 
@@ -580,7 +590,7 @@ export const Umap = Object.freeze({
       learningRate: "number",
       negativeSampleRate: "count",
       randomState: "seed",
-      init: ["spectral", "random"],
+      init: { spectral: true, random: true },
     });
     return new UmapModel(INTERNAL, "Umap", fitWith("Umap", raw.umap_fit, x, o));
   },

@@ -2,11 +2,11 @@
 // `fitPredict`, which returns the labels directly.
 import * as raw from "./wasm/raso.js";
 import { call } from "./lifecycle.js";
-import { type IndexMatrix, type Matrix, type MatrixInput, type Seed, matrix, normalize } from "./input.js";
+import { type IndexMatrix, type Matrix, type MatrixInput, type PrecisionsInput, type Seed, type SpecFor, type VectorInput, matrix, normalize } from "./input.js";
 import { INTERNAL, Model, oneShot } from "./model.js";
 import type { Metric } from "./projection.js";
 
-const METRIC = ["euclidean", "cosine", "manhattan"] as const;
+const METRIC: { readonly [K in Metric]: true } = { euclidean: true, cosine: true, manhattan: true };
 
 function fitWith<R>(
   estimator: string,
@@ -42,18 +42,18 @@ export interface HdbscanOptions {
 }
 
 /** A fitted HDBSCAN clustering. Free it with `free()`. It has no `predict`. */
-export class HdbscanModel extends Model<raw.RawHdbscan> {
+export class HdbscanModel extends Model {
   /** Cluster label per sample; -1 is noise. */
   get labels(): Int32Array {
-    return this.read((r) => r.labels());
+    return this.read((r: raw.RawHdbscan) => r.labels());
   }
   /** Membership strength per sample; 0 for noise. */
   get probabilities(): Float64Array {
-    return this.read((r) => r.probabilities());
+    return this.read((r: raw.RawHdbscan) => r.probabilities());
   }
   /** Normalised stability per cluster, in [0, 1]. */
   get clusterPersistence(): Float64Array {
-    return this.read((r) => r.cluster_persistence());
+    return this.read((r: raw.RawHdbscan) => r.cluster_persistence());
   }
 }
 
@@ -65,7 +65,7 @@ export const Hdbscan = Object.freeze({
       minSamples: "count",
       metric: METRIC,
       clusterSelectionEpsilon: "number",
-      clusterSelectionMethod: ["eom", "leaf"],
+      clusterSelectionMethod: { eom: true, leaf: true },
       allowSingleCluster: "boolean",
     });
     return new HdbscanModel(INTERNAL, "Hdbscan", fitWith("Hdbscan", raw.hdbscan_fit, x, o));
@@ -94,32 +94,34 @@ export interface KMeansOptions {
 }
 
 /** A fitted k-means clustering. Free it with `free()`. */
-export class KMeansModel extends Model<raw.RawKMeans> {
+export class KMeansModel extends Model {
   /** Training labels. */
   get labels(): Int32Array {
-    return this.read((r) => r.labels());
+    return this.read((r: raw.RawKMeans) => r.labels());
   }
   /** Centres, `(nClusters, nFeatures)`. */
   get clusterCenters(): Matrix {
-    return this.read((r) => r.cluster_centers());
+    return this.read((r: raw.RawKMeans) => r.cluster_centers());
   }
   /** Sum of squared distances of training samples to their centres. */
   get inertia(): number {
-    return this.read((r) => r.inertia());
+    return this.read((r: raw.RawKMeans) => r.inertia());
   }
   /** Lloyd iterations of the kept run. */
   get nIter(): number {
-    return this.read((r) => r.n_iter());
+    return this.read((r: raw.RawKMeans) => r.n_iter());
   }
   /** Nearest centre of each row. */
   predict(x: MatrixInput): Int32Array {
+    this.live();
     const m = matrix("KMeans", x);
-    return this.read((r) => r.predict(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawKMeans) => r.predict(m.data, m.rows, m.cols));
   }
   /** Euclidean distance of each row to each centre. */
   transform(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("KMeans", x);
-    return this.read((r) => r.transform(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawKMeans) => r.transform(m.data, m.rows, m.cols));
   }
 }
 
@@ -154,13 +156,13 @@ export interface DbscanOptions {
 }
 
 /** A fitted DBSCAN clustering. Free it with `free()`. It has no `predict`. */
-export class DbscanModel extends Model<raw.RawDbscan> {
+export class DbscanModel extends Model {
   get labels(): Int32Array {
-    return this.read((r) => r.labels());
+    return this.read((r: raw.RawDbscan) => r.labels());
   }
   /** Indices of the core samples, ascending. */
   get coreSampleIndices(): Uint32Array {
-    return this.read((r) => r.core_sample_indices());
+    return this.read((r: raw.RawDbscan) => r.core_sample_indices());
   }
 }
 
@@ -188,17 +190,17 @@ export interface AgglomerativeOptions {
 }
 
 /** A fitted agglomerative clustering. Free it with `free()`. It has no `predict`. */
-export class AgglomerativeModel extends Model<raw.RawAgglomerative> {
+export class AgglomerativeModel extends Model {
   get labels(): Int32Array {
-    return this.read((r) => r.labels());
+    return this.read((r: raw.RawAgglomerative) => r.labels());
   }
   /** Merges, `(nSamples - 1, 2)`: row i joins two nodes into node `nSamples + i`. */
   get children(): IndexMatrix {
-    return this.read((r) => r.children());
+    return this.read((r: raw.RawAgglomerative) => r.children());
   }
   /** Height of each merge, non-decreasing. */
   get distances(): Float64Array {
-    return this.read((r) => r.distances());
+    return this.read((r: raw.RawAgglomerative) => r.distances());
   }
 }
 
@@ -207,7 +209,7 @@ export const Agglomerative = Object.freeze({
   fit(x: MatrixInput, options?: AgglomerativeOptions): AgglomerativeModel {
     const o = normalize("Agglomerative", options, {
       nClusters: "count",
-      linkage: ["ward", "complete", "average", "single"],
+      linkage: { ward: true, complete: true, average: true, single: true },
       metric: METRIC,
     });
     return new AgglomerativeModel(
@@ -248,63 +250,68 @@ export interface GaussianMixtureOptions {
   /** Seed (default 0). */
   randomState?: Seed;
   /** Initial weights, `(nComponents,)`, summing to 1. */
-  weightsInit?: ArrayLike<number>;
+  weightsInit?: VectorInput;
   /** Initial means, `(nComponents, nFeatures)`. */
   meansInit?: MatrixInput;
   /** Initial precisions (inverse covariances), matching `covarianceType`. */
-  precisionsInit?: { type: Tagged["type"]; data: ArrayLike<number>; shape: number[] };
+  precisionsInit?: PrecisionsInput;
 }
 
 /** A fitted Gaussian mixture. Free it with `free()`. */
-export class GaussianMixtureModel extends Model<raw.RawGaussianMixture> {
+export class GaussianMixtureModel extends Model {
   /** Component weights. */
   get weights(): Float64Array {
-    return this.read((r) => r.weights());
+    return this.read((r: raw.RawGaussianMixture) => r.weights());
   }
   /** Component means, `(nComponents, nFeatures)`. */
   get means(): Matrix {
-    return this.read((r) => r.means());
+    return this.read((r: raw.RawGaussianMixture) => r.means());
   }
   /** Covariances in the layout of the covariance type. */
   get covariances(): Tagged {
-    return this.read((r) => r.covariances());
+    return this.read((r: raw.RawGaussianMixture) => r.covariances());
   }
   /** Whether the kept restart met the tolerance. */
   get converged(): boolean {
-    return this.read((r) => r.converged());
+    return this.read((r: raw.RawGaussianMixture) => r.converged());
   }
   /** EM iterations of the kept restart. */
   get nIter(): number {
-    return this.read((r) => r.n_iter());
+    return this.read((r: raw.RawGaussianMixture) => r.n_iter());
   }
   /** Mean log likelihood of the returned parameters. */
   get lowerBound(): number {
-    return this.read((r) => r.lower_bound());
+    return this.read((r: raw.RawGaussianMixture) => r.lower_bound());
   }
   /** Most likely component of each row; ties choose the first. */
   predict(x: MatrixInput): Int32Array {
+    this.live();
     const m = matrix("GaussianMixture", x);
-    return this.read((r) => r.predict(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawGaussianMixture) => r.predict(m.data, m.rows, m.cols));
   }
   /** Posterior component probabilities of each row. */
   predictProba(x: MatrixInput): Matrix {
+    this.live();
     const m = matrix("GaussianMixture", x);
-    return this.read((r) => r.predict_proba(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawGaussianMixture) => r.predict_proba(m.data, m.rows, m.cols));
   }
   /** Log mixture density of each row. */
   scoreSamples(x: MatrixInput): Float64Array {
+    this.live();
     const m = matrix("GaussianMixture", x);
-    return this.read((r) => r.score_samples(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawGaussianMixture) => r.score_samples(m.data, m.rows, m.cols));
   }
   /** Akaike information criterion of `x` (smaller is better). */
   aic(x: MatrixInput): number {
+    this.live();
     const m = matrix("GaussianMixture", x);
-    return this.read((r) => r.aic(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawGaussianMixture) => r.aic(m.data, m.rows, m.cols));
   }
   /** Bayesian information criterion of `x` (smaller is better). */
   bic(x: MatrixInput): number {
+    this.live();
     const m = matrix("GaussianMixture", x);
-    return this.read((r) => r.bic(m.data, m.rows, m.cols));
+    return this.read((r: raw.RawGaussianMixture) => r.bic(m.data, m.rows, m.cols));
   }
 }
 
@@ -313,7 +320,7 @@ export const GaussianMixture = Object.freeze({
   fit(x: MatrixInput, options?: GaussianMixtureOptions): GaussianMixtureModel {
     const o = normalize("GaussianMixture", options, {
       nComponents: "count",
-      covarianceType: ["full", "tied", "diag", "spherical"],
+      covarianceType: { full: true, tied: true, diag: true, spherical: true },
       regCovar: "number",
       maxIter: "count",
       tol: "number",

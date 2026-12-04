@@ -68,6 +68,11 @@ function poisoned(): RasoError {
   );
 }
 
+/** Throw `Poisoned` after a trap; the terminal state wins over every other error. */
+export function ensureNotPoisoned(): void {
+  if (state === "poisoned") throw poisoned();
+}
+
 /** Check that the module is usable, before any work crosses into it. */
 export function ensureReady(): void {
   switch (state) {

@@ -1,28 +1,49 @@
 // The disposal contract shared by every fitted model.
 import { RasoError } from "./errors.js";
-import { call, isPoisoned } from "./lifecycle.js";
+import { call, ensureNotPoisoned, isPoisoned } from "./lifecycle.js";
 
 /** Only this module can construct models. */
 export const INTERNAL: unique symbol = Symbol("raso.internal");
 
-interface RawHandle {
-  free(): void;
-}
+/** What a model holds: a handle into WebAssembly memory with a destructor. */
+type Handle = { free(): void };
+
+// The one route by which an abandoned model's memory is released. The
+// generated glue's own finalizers are removed at build time
+// (scripts/strip-finalizers.mjs), so nothing but this callback, `free()` and
+// guarded calls can enter WebAssembly; the callback checks the poison state
+// when it runs, so a model collected after a trap never reaches the
+// destructor of the trapped instance.
+const finalizers =
+  typeof FinalizationRegistry === "undefined"
+    ? undefined
+    : new FinalizationRegistry<Handle>((handle) => {
+        if (isPoisoned()) return;
+        try {
+          call("finalizer", () => handle.free());
+        } catch {
+          // A trap here has poisoned the module; nothing is left to report to.
+        }
+      });
 
 /**
  * A fitted model. It owns WebAssembly memory (for UMAP, Isomap and kernel PCA,
  * the training data and dense matrices), so release it with {@link free}, or
- * `using model = ...` where explicit resource management is available.
+ * `using model = ...` where explicit resource management is available. A model
+ * that is never freed is released when it is garbage collected.
  *
  * - `free()` is idempotent; `[Symbol.dispose]()` calls it.
- * - After `free()`, every getter and method throws `RasoError` code `Disposed`.
+ * - After `free()`, every getter and method throws `RasoError` code `Disposed`,
+ *   before any argument is checked. After a trap, everything throws `Poisoned`.
  * - Getters return a fresh copy on each read; cache the value if you read it
  *   in a loop. Copies stay valid after `free()`.
  * - Memory is not returned to the system: WebAssembly memory does not shrink,
  *   but freed space is reused by later fits.
+ *
+ * `Model` is the type of any fitted model, for example `const models: Model[]`.
  */
-export abstract class Model<R extends RawHandle> {
-  #raw: R | null;
+export abstract class Model {
+  #raw: Handle | null;
   readonly #estimator: string;
 
   /**
@@ -32,12 +53,13 @@ export abstract class Model<R extends RawHandle> {
   declare readonly [Symbol.dispose]: () => void;
 
   /** @internal Models are created by an estimator's `fit`. */
-  constructor(token: typeof INTERNAL, estimator: string, raw: R) {
+  constructor(token: typeof INTERNAL, estimator: string, raw: Handle) {
     if (token !== INTERNAL) {
       throw new RasoError("Unknown", "models are created by an estimator's fit()", { estimator });
     }
     this.#estimator = estimator;
     this.#raw = raw;
+    finalizers?.register(this, raw, this);
   }
 
   /** Release the model's WebAssembly memory. Safe to call more than once. */
@@ -45,6 +67,7 @@ export abstract class Model<R extends RawHandle> {
     const raw = this.#raw;
     if (raw === null) return;
     this.#raw = null;
+    finalizers?.unregister(this);
     // After a trap the instance is discarded; running its destructors there
     // could not be trusted to work.
     if (!isPoisoned()) raw.free();
@@ -55,12 +78,21 @@ export abstract class Model<R extends RawHandle> {
     return this.#raw === null;
   }
 
-  /** @internal */
-  protected read<T>(run: (raw: R) => T): T {
-    const raw = this.#raw;
-    if (raw === null) {
+  /**
+   * @internal Throw `Disposed` or `Poisoned` if the model cannot be used;
+   * methods call it before checking their arguments.
+   */
+  protected live(): void {
+    if (this.#raw === null) {
       throw new RasoError("Disposed", "the model was freed", { estimator: this.#estimator });
     }
+    ensureNotPoisoned();
+  }
+
+  /** @internal Run `run` on the handle, through the trap guard. */
+  protected read<R, T>(run: (raw: R) => T): T {
+    this.live();
+    const raw = this.#raw as unknown as R;
     return call(this.#estimator, () => run(raw));
   }
 }
@@ -70,7 +102,7 @@ export abstract class Model<R extends RawHandle> {
 const dispose = (Symbol as { dispose?: symbol }).dispose;
 if (typeof dispose === "symbol") {
   Object.defineProperty(Model.prototype, dispose, {
-    value(this: Model<RawHandle>) {
+    value(this: Model) {
       this.free();
     },
     configurable: true,
@@ -79,7 +111,7 @@ if (typeof dispose === "symbol") {
 }
 
 /** Fit, read a result and free the model, on every path. */
-export function oneShot<M extends Model<RawHandle>, T>(model: M, read: (model: M) => T): T {
+export function oneShot<M extends Model, T>(model: M, read: (model: M) => T): T {
   try {
     return read(model);
   } finally {
