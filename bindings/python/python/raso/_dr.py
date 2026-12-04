@@ -61,6 +61,8 @@ class _Estimator:
         return as_2d_f64(X)
 
     def _fitted(self) -> None:
+        # With scikit-learn installed this raises its NotFittedError, which
+        # subclasses ValueError and AttributeError; without it, ValueError.
         if not hasattr(self, "n_features_in_"):
             # Match sklearn's exception when sklearn is available; remain usable
             # without it.
@@ -240,6 +242,12 @@ class SpectralEmbedding(_Transformer):
         self.normalized_laplacian_ = laplacian
         self.n_features_in_ = arr.shape[1]
         return scores
+
+    def __sklearn_tags__(self) -> Tags:
+        """Describe the estimator to scikit-learn; precomputed input is pairwise."""
+        tags = super().__sklearn_tags__()
+        tags.input_tags.pairwise = self.affinity == "precomputed"
+        return tags
 
 
 class Isomap(_Transformer):
@@ -559,6 +567,12 @@ class MDS(_Transformer):
         self.eigenvalues_ = evals
         self.n_features_in_ = arr.shape[1]
         return emb
+
+    def __sklearn_tags__(self) -> Tags:
+        """Describe the estimator to scikit-learn; precomputed input is pairwise."""
+        tags = super().__sklearn_tags__()
+        tags.input_tags.pairwise = self.dissimilarity == "precomputed"
+        return tags
 
 
 class TSNE(_Transformer):

@@ -149,7 +149,11 @@ Models with an embedding or labels also have a consuming `into_embedding()` or `
 Python changes in 0.4:
 
 - **`GaussianMixture` seeds with 0 by default** (`random_state=None` meant seed 42 in 0.3.0), matching the Rust default. Pass `random_state=42` to reproduce a 0.3.0 fit. `KMeans` still uses 42.
-- `PCA`, `PPCA`, `MDS`, `TSNE`, `UMAP` and `HDBSCAN` now follow the same estimator protocol as the other nine classes: `get_params`, `set_params`, `sklearn.base.clone` and `__sklearn_tags__`. As in scikit-learn, parameters are validated when fitting, not in the constructor, and fitted attributes such as `components_` or `init_used_` do not exist before `fit` (in 0.3.0 they were `None`). `HDBSCAN` is a clusterer for scikit-learn.
+- `PCA`, `PPCA`, `MDS`, `TSNE`, `UMAP` and `HDBSCAN` now follow the same estimator protocol as the other nine classes: `get_params`, `set_params`, `sklearn.base.clone` and `__sklearn_tags__`. `HDBSCAN` is a clusterer for scikit-learn, and precomputed `MDS` and `SpectralEmbedding` are tagged pairwise. On those six classes this changes four behaviours, as in scikit-learn:
+  1. Fitted attributes such as `components_` or `init_used_` do not exist before `fit`; in 0.3.0 they were `None`.
+  2. Parameters are validated when fitting, not in the constructor. For example, `UMAP(metric="bad")` raises at `fit`, and `PCA(n_components=-1)` raises its `OverflowError` at `fit`.
+  3. Setting a parameter attribute after construction (`pca.n_components = 3`, or `set_params`) takes effect at the next `fit`. In 0.3.0, `PCA`, `PPCA` and `UMAP` built their native model in the constructor and ignored such changes.
+  4. A method that needs a fitted model (`transform`, `inverse_transform`, `observation_mean`), called before `fit`, raises `NotFittedError("Estimator is not fitted")` instead of `ValueError("model has not been fitted")`. With scikit-learn installed this is `sklearn.exceptions.NotFittedError`, which subclasses both `ValueError` and `AttributeError`, so `except ValueError` still catches it. Without scikit-learn it is a plain `ValueError`. Code that matched the old message text needs updating.
 - New parameters:
   - `UMAP(init="spectral" | "random")`;
   - `PPCA(solver="closed_form" | "em")`;
