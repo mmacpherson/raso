@@ -179,8 +179,11 @@ jobs:
     - name: Report API changes since the latest release
       run: scripts/semver_report.sh
 
+  # The toolchain comes from rust-version in Cargo.toml, not from the action's
+  # ref: a ref such as @1.85.0 is also the Rust version, and Dependabot bumps
+  # it as if it were an action release (PR #23 proposed 1.120.0).
   msrv:
-    name: Rust MSRV (1.85)
+    name: Rust MSRV
     needs: scope
     if: needs.scope.outputs.tier != 'docs'
     runs-on: ubuntu-latest
@@ -188,7 +191,25 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       with:
         persist-credentials: false
-    - uses: dtolnay/rust-toolchain@1.85.0
+    - name: Read rust-version from Cargo.toml
+      id: msrv
+      run: |
+        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+        if [ -z "$version" ]; then echo "::error::no rust-version in Cargo.toml"; exit 1; fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
+      with:
+        toolchain: ${{ steps.msrv.outputs.version }}
+    - name: Confirm rustc is the declared minimum
+      env:
+        MSRV: ${{ steps.msrv.outputs.version }}
+      run: |
+        actual=$(rustc --version | cut -d' ' -f2)
+        echo "rust-version $MSRV; rustc $actual"
+        case "$actual" in
+          "$MSRV" | "$MSRV".*) ;;
+          *) echo "::error::rustc $actual is not rust-version $MSRV"; exit 1 ;;
+        esac
     - name: Check workspace against MSRV
       run: cargo check --workspace --locked
 
