@@ -89,7 +89,7 @@ def test_umap_reports_the_initialisation_used():
     t = np.linspace(0.0, 2.0 * np.pi, 60, endpoint=False)
     x = np.column_stack([np.cos(t), np.sin(t), 0.1 * np.cos(3 * t)])
     model = UMAP(n_neighbors=5, n_epochs=5, random_state=0)
-    assert model.init_used_ is None
+    assert not hasattr(model, "init_used_")  # fitted attributes appear on fit
     model.fit(x)
     assert model.init_used_ == "spectral"
 
@@ -99,7 +99,7 @@ def test_umap_validation_errors():
     with pytest.raises(ValueError, match="n_neighbors"):
         UMAP(n_neighbors=0).fit_transform(X)
     with pytest.raises(ValueError, match="unknown metric"):
-        UMAP(metric="invalid")  # ty: ignore[invalid-argument-type]  # rejected at run time
+        UMAP(metric="invalid").fit_transform(X)  # ty: ignore[invalid-argument-type]  # rejected at fit
     with pytest.raises(ValueError, match="2D array"):
         UMAP().fit_transform(np.array([1.0, 2.0, 3.0]))
 

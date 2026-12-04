@@ -265,7 +265,7 @@ impl PyGaussianMixture {
             .max_iter(max_iter)
             .tol(tol)
             .n_init(n_init)
-            .random_state(random_state.unwrap_or(42));
+            .random_state(random_state.unwrap_or(0));
         if let Some(w) = weights_init {
             inner = inner.weights_init(w.as_array().to_owned());
         }

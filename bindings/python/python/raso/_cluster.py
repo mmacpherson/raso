@@ -1,6 +1,7 @@
 """Dense clustering estimators with the sklearn parameter and fitted-state protocol.
 
-Fits are exact and run on the CPU. Seeds default to 42 when random_state is None.
+Fits are exact and run on the CPU. When random_state is None, KMeans uses seed 42
+and GaussianMixture seed 0 (the Rust defaults).
 DBSCAN and hierarchical clustering do not define out-of-sample prediction.
 """
 
@@ -19,6 +20,7 @@ from ._raso import (
     _AgglomerativeModel,
     _DbscanModel,
     _GaussianMixtureModel,
+    _hdbscan_fit,
     _KMeansModel,
 )
 
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
 _Metric = Literal["euclidean", "cosine", "manhattan"]
 _Linkage = Literal["ward", "single", "average", "complete"]
 _CovarianceType = Literal["full", "diag", "spherical", "tied"]
+_SelectionMethod = Literal["eom", "leaf"]
 
 
 class _ClusterEstimator(_Estimator):
@@ -376,3 +379,82 @@ class GaussianMixture(_ClusterEstimator):
         """Bayesian information criterion on ``X``."""
         self._fitted()
         return self._model.bic(self._input(X))
+
+
+class HDBSCAN(_ClusterEstimator):
+    """HDBSCAN density-based clustering (scikit-learn compatible API).
+
+    ``min_samples`` excludes the point itself, as in the ``hdbscan`` package;
+    scikit-learn's ``HDBSCAN`` counts the point, so its value is raso's plus one.
+    An explicit ``min_samples`` must be less than the number of samples
+    (``hdbscan`` clamps it; raso raises ``ValueError``). When it is left as
+    ``None`` the default, ``min_cluster_size``, is clamped to ``n_samples - 1``.
+    Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
+    vector and 0 from another zero vector.
+
+    On exactly tied mutual-reachability distances the spanning tree follows
+    raso's deterministic insertion order, which can differ from ``hdbscan``'s.
+    Like ``hdbscan`` 0.8.44, raso removes tied edges one at a time rather than
+    together as the HDBSCAN* definition does, so results on tied data depend
+    on input row order and may place in a cluster a few points the definition
+    leaves as noise (never the reverse).
+
+    Differences from ``hdbscan`` 0.8.44, all deliberate:
+
+    - EOM: an exact stability tie keeps the parent in both, but raso sums in
+      float64 and ``hdbscan`` in float32, so a near tie that float32 rounding
+      makes exact keeps the parent there and selects the children here.
+    - Leaf selection with ``allow_single_cluster`` and no child clusters: raso
+      returns the single root cluster; ``hdbscan`` labels every point noise.
+    - Fewer points than ``min_cluster_size`` (EOM, ``allow_single_cluster``):
+      raso labels every point noise; ``hdbscan`` returns one cluster.
+    - ``cluster_selection_epsilon`` exactly equal to a birth distance: raso
+      stops merging at a cluster born exactly at epsilon; ``hdbscan`` merges
+      past it into its parent.
+    - ``cluster_persistence_`` is clamped to [0, 1] and is 0.0 for a cluster
+      left with no points; ``hdbscan`` can exceed 1 and reports 1.0 there. For
+      a cluster promoted by ``cluster_selection_epsilon`` it is that cluster's
+      own stability; under EOM ``hdbscan`` reports its children's propagated
+      stability instead.
+    """
+
+    probabilities_: NDArray[np.float64]
+    cluster_persistence_: NDArray[np.float64]
+
+    def __init__(
+        self,
+        *,
+        min_cluster_size: int = 5,
+        min_samples: int | None = None,
+        metric: _Metric = "euclidean",
+        cluster_selection_epsilon: float = 0.0,
+        cluster_selection_method: _SelectionMethod = "eom",
+        allow_single_cluster: bool = False,
+    ) -> None:
+        self.min_cluster_size = min_cluster_size
+        self.min_samples = min_samples
+        self.metric = metric
+        self.cluster_selection_epsilon = cluster_selection_epsilon
+        self.cluster_selection_method = cluster_selection_method
+        self.allow_single_cluster = allow_single_cluster
+
+    def fit(self, X: ArrayLike, y: object = None) -> HDBSCAN:
+        """Fit HDBSCAN to ``X``; ``y`` is ignored.
+
+        Populates ``labels_``, ``probabilities_`` and ``cluster_persistence_``.
+        """
+        arr = self._input(X)
+        labels, probs, persistence = _hdbscan_fit(
+            arr,
+            min_cluster_size=self.min_cluster_size,
+            min_samples=self.min_samples,
+            metric=self.metric,
+            cluster_selection_epsilon=self.cluster_selection_epsilon,
+            cluster_selection_method=self.cluster_selection_method,
+            allow_single_cluster=self.allow_single_cluster,
+        )
+        self.labels_ = labels
+        self.probabilities_ = probs
+        self.cluster_persistence_ = persistence
+        self.n_features_in_ = arr.shape[1]
+        return self

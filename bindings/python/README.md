@@ -18,10 +18,13 @@ kpca = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
 pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
 
-Inputs are dense array-like matrices; estimators follow a scikit-learn-compatible
-API (`fit`, `fit_transform`, `transform`, `fit_predict`, `get_params`,
-`set_params`). Disconnected Isomap/spectral graphs raise an explicit error
-rather than inventing links.
+Inputs are dense array-like matrices. All fifteen estimators follow
+scikit-learn's estimator protocol (`fit`, `get_params`, `set_params`,
+`sklearn.base.clone`, `__sklearn_tags__`, fitted attributes that exist only
+after fitting); projections add `fit_transform`, and `PCA`, `PPCA`,
+`TruncatedSVD`, `KernelPCA`, `Isomap` and `UMAP` transform new samples.
+Disconnected Isomap/spectral graphs raise an explicit error rather than
+inventing links.
 
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
 method semantics, complexity, feature flags, and the interactive WebAssembly demo.
@@ -34,12 +37,13 @@ KMeans additionally supports `predict`, `transform`, `fit_transform`, and `score
 GaussianMixture supports `predict`, `predict_proba`, `score_samples`, `score`,
 `aic`, and `bic`. DBSCAN/hierarchical clustering have no unseen-sample prediction.
 Fits accept finite dense real matrices. Sparse and complex matrices are unsupported.
-`random_state=None` uses seed 42; explicit seeds are unsigned 64-bit integers.
+`random_state=None` uses seed 42 for KMeans and 0 for GaussianMixture (0 since
+0.4; it was 42 in 0.3.0). Explicit seeds are unsigned 64-bit integers.
 The GMM `covariances_` shapes match sklearn's full/diag/spherical/tied layouts.
 `converged_` is false when the iteration budget is exhausted; inspect it before
 using a limited-iteration fit. The API supports the listed parameters, rather
 than every sklearn solver/initialization option.
 
-Fitted KMeans and GaussianMixture currently hold native state that is not
-pickleable. Use parameter cloning for fresh estimators; fitted-model joblib
+Fitted PCA, PPCA, TruncatedSVD, KernelPCA, Isomap, UMAP, KMeans and
+GaussianMixture hold native state that is not pickleable. Use parameter cloning for fresh estimators; fitted-model joblib
 persistence and multiprocessing return-estimator workflows are not supported.
