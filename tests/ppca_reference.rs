@@ -6,7 +6,7 @@
 mod reference_support;
 
 use ndarray::Array2;
-use raso::projection::{Pca, Ppca, PpcaSolver, PpcaStop};
+use raso::projection::{Pca, Ppca, PpcaModel, PpcaSolver, PpcaStop};
 use reference_support::*;
 use serde_json::Value;
 
@@ -26,14 +26,14 @@ fn tight_em(input: &Value) -> Ppca {
 }
 
 /// Noise variance and model covariance `W W' + noise I`, both rotation free.
-fn fit(input: &Value, mut model: Ppca) -> (f64, Array2<f64>, f64, Ppca) {
+fn fit(input: &Value, model: Ppca) -> (f64, Array2<f64>, f64, PpcaModel) {
     let x = matrix(&input["data"]);
-    model.fit(x.view()).expect("fit");
-    let noise = model.noise_variance().unwrap();
-    let w = model.components().unwrap();
+    let model = model.fit(x.view()).expect("fit");
+    let noise = model.noise_variance();
+    let w = model.components();
     let mut covariance = w.t().dot(w);
     covariance.diag_mut().mapv_inplace(|v| v + noise);
-    let likelihood = *model.log_likelihood_history().unwrap().last().unwrap();
+    let likelihood = *model.log_likelihood_history().last().unwrap();
     (noise, covariance, likelihood, model)
 }
 
@@ -55,7 +55,7 @@ fn likelihood_and_mean(input: &Value, model: Ppca) {
     close("log likelihood", likelihood, want, TOL * want.abs());
     relative(
         "mean",
-        &model.mean().unwrap().to_vec(),
+        &model.mean().to_vec(),
         &numbers(&input["mean"]),
         TOL,
     );
@@ -110,7 +110,7 @@ macro_rules! golden {
                     TOL,
                 );
                 likelihood_and_mean(&input, model(&input));
-                assert_eq!(fit(&input, model(&input)).3.converged(), Some(true));
+                assert!(fit(&input, model(&input)).3.converged());
             }
 
             #[test]
@@ -133,7 +133,7 @@ macro_rules! golden {
             fn em_at_default_settings_reports_why_it_stopped() {
                 let input = load(INPUT);
                 let (.., model) = fit(&input, model(&input).solver(PpcaSolver::Em));
-                assert_eq!(model.stop_reason(), Some($default_em));
+                assert_eq!(model.stop_reason(), $default_em);
             }
 
             #[test]
@@ -181,10 +181,11 @@ fn degenerate() -> Array2<f64> {
 #[test]
 fn a_component_at_the_noise_level_is_left_out_of_the_reconstruction() {
     let x = degenerate();
-    let mut model = Ppca::new();
+    let model = Ppca::new();
     let z = model.fit_transform(x.view()).unwrap();
-    close("noise", model.noise_variance().unwrap(), 4.0, 1e-12);
-    let w = model.components().unwrap();
+    let model = model.fit(x.view()).unwrap();
+    close("noise", model.noise_variance(), 4.0, 1e-12);
+    let w = model.components();
     assert!(w.row(1).iter().all(|&v| v == 0.0), "{w}");
     let rebuilt = model.inverse_transform(z.view()).unwrap();
     let shrunk = model.observation_mean(z.view()).unwrap();
@@ -228,8 +229,9 @@ fn a_component_at_the_noise_level_is_left_out_after_rotation() {
     for seed in 1000..3000 {
         let rotation = rotation(seed);
         let x = degenerate().dot(&rotation.t());
-        let mut model = Ppca::new();
+        let model = Ppca::new();
         let z = model.fit_transform(x.view()).unwrap();
+        let model = model.fit(x.view()).unwrap();
         let back = model.inverse_transform(z.view()).unwrap().dot(&rotation);
         for ((i, j), &v) in degenerate().indexed_iter() {
             let kept = if j == 0 { v } else { 0.0 };
@@ -243,10 +245,10 @@ fn a_component_at_the_noise_level_is_left_out_after_rotation() {
 /// main loading, and `stop_reason` says the cap was reached.
 #[test]
 fn em_on_a_component_at_the_noise_level_reports_the_iteration_cap() {
-    let mut model = Ppca::new().solver(PpcaSolver::Em);
-    model.fit(degenerate().view()).unwrap();
-    assert_eq!(model.stop_reason(), Some(PpcaStop::MaxIter));
-    assert_eq!(model.converged(), Some(false));
+    let model = Ppca::new().solver(PpcaSolver::Em);
+    let model = model.fit(degenerate().view()).unwrap();
+    assert_eq!(model.stop_reason(), PpcaStop::MaxIter);
+    assert!(!model.converged());
 }
 
 /// Ported from the `ppcaml` block of `@testset "Probabilistic PCA"`
@@ -257,8 +259,9 @@ fn em_on_a_component_at_the_noise_level_reports_the_iteration_cap() {
 #[test]
 fn multivariatestats_reconstruction_equals_pca_reconstruction() {
     let x = normal(1000, 5, 81) * &ndarray::array![0.7, 0.55, 0.3, 0.22, 0.22];
-    let mut ppca = Ppca::new().n_components(4);
+    let ppca = Ppca::new().n_components(4);
     let z = ppca.fit_transform(x.view()).unwrap();
+    let ppca = ppca.fit(x.view()).unwrap();
     let pca = Pca::new().n_components(4);
     let scores = pca.fit_transform(x.view()).unwrap();
     let pca = pca.fit(x.view()).unwrap();

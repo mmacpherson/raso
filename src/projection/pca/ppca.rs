@@ -25,10 +25,6 @@ pub enum PpcaError {
     /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
-    /// `transform`, `inverse_transform` or `observation_mean` was called
-    /// before a successful fit.
-    #[error("model has not been fitted")]
-    NotFitted,
     #[error("input has {got} features, expected {expected}")]
     /// Input has the wrong number of columns: features for `transform`,
     /// components for `inverse_transform` and `observation_mean`.
@@ -68,7 +64,7 @@ pub enum PpcaSolver {
     /// A component whose variance equals the noise variance converges only
     /// sublinearly: its loading shrinks toward zero without reaching the
     /// noise-level cutoff within a practical `max_iter`, and then
-    /// [`Ppca::stop_reason`] reports `MaxIter`. The closed form is exact there.
+    /// [`PpcaModel::stop_reason`] reports `MaxIter`. The closed form is exact there.
     Em,
 }
 
@@ -86,8 +82,10 @@ pub enum PpcaStop {
     MaxIter,
 }
 
-#[derive(Debug)]
-struct FittedState {
+/// A fitted probabilistic PCA, returned by [`Ppca::fit`]: the mean, loadings
+/// and noise variance, with the fit's diagnostics.
+#[derive(Clone, Debug)]
+pub struct PpcaModel {
     mean: Array1<f64>,
     components: Array2<f64>,
     posterior: Array2<f64>,
@@ -120,24 +118,23 @@ struct FittedState {
 /// `M = W'W + noise I`. `inverse_transform()` is the optimal reconstruction
 /// from them (section 3.4), so `inverse_transform(transform(x))` is the
 /// orthogonal projection of `x` onto the fitted principal subspace, as with
-/// PCA. [`Ppca::observation_mean`] is the generative mapping `W z + mean`,
+/// PCA. [`PpcaModel::observation_mean`] is the generative mapping `W z + mean`,
 /// which applied to posterior means shrinks toward the mean.
 ///
 /// To keep constant/rank-deficient data well-defined, noise variance has a
 /// floor of `1e-10 * max_abs_centered_input^2` (or `1e-10` for constant data)
 /// in both solvers. EM's iteration limit returns the last accepted model even
-/// if the tolerance has not been reached; [`Ppca::stop_reason`] and
-/// [`Ppca::converged`] report which happened.
+/// if the tolerance has not been reached; [`PpcaModel::stop_reason`] and
+/// [`PpcaModel::converged`] report which happened.
 ///
 /// Reference: Tipping & Bishop (1999), section 3.2 and Appendix B.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Ppca {
     n_components: usize,
     max_iter: usize,
     tol: f64,
     seed: u64,
     solver: PpcaSolver,
-    state: Option<FittedState>,
 }
 
 impl Default for Ppca {
@@ -155,7 +152,7 @@ const STALL_STEP: f64 = 1e-8;
 const LIKELIHOOD_SLACK: f64 = 1e-10;
 
 impl Ppca {
-    /// Create an unfitted closed-form model with two components, `max_iter`
+    /// Create a closed-form PPCA with two components, `max_iter`
     /// 500, `tol` 1e-6 and seed 0.
     pub fn new() -> Self {
         Self {
@@ -164,7 +161,6 @@ impl Ppca {
             tol: 1e-6,
             seed: 0,
             solver: PpcaSolver::ClosedForm,
-            state: None,
         }
     }
 
@@ -213,61 +209,15 @@ impl Ppca {
         self
     }
 
-    /// Training feature means. `None` before fitting.
-    pub fn mean(&self) -> Option<&Array1<f64>> {
-        self.state.as_ref().map(|s| &s.mean)
+    /// Fit and return the posterior latent means of the training samples:
+    /// [`fit`](Self::fit) followed by [`PpcaModel::transform`] on the same
+    /// rows.
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
+        self.fit(data)?.transform(data)
     }
 
-    /// Loading vectors as `(n_components, n_features)` rows. `None` before fitting.
-    ///
-    /// The closed form returns `U (L - noise I)^(1/2)` with `U` the leading
-    /// covariance eigenvectors, each signed so its largest-magnitude entry is
-    /// positive. EM's loadings are that up to an arbitrary latent rotation.
-    pub fn components(&self) -> Option<&Array2<f64>> {
-        self.state.as_ref().map(|s| &s.components)
-    }
-
-    /// Fitted isotropic noise variance, in squared input units. `None` before fitting.
-    pub fn noise_variance(&self) -> Option<f64> {
-        self.state.as_ref().map(|s| s.noise_variance)
-    }
-
-    /// Total log likelihood. For EM: at initialization, then after each
-    /// accepted update (non-decreasing up to rounding). For the closed form:
-    /// one entry, the maximized likelihood. `None` before fitting.
-    pub fn log_likelihood_history(&self) -> Option<&[f64]> {
-        self.state.as_ref().map(|s| s.history.as_slice())
-    }
-
-    /// The solver that produced the fitted model. `None` before fitting.
-    pub fn solver_used(&self) -> Option<PpcaSolver> {
-        self.state.as_ref().map(|s| s.solver)
-    }
-
-    /// Why the fit stopped. `None` before fitting.
-    pub fn stop_reason(&self) -> Option<PpcaStop> {
-        self.state.as_ref().map(|s| s.stop)
-    }
-
-    /// Whether the fit reached its tolerance (always for the closed form). `None` before fitting.
-    pub fn converged(&self) -> Option<bool> {
-        self.stop_reason().map(|s| s == PpcaStop::Converged)
-    }
-
-    /// Accepted EM updates; zero for the closed form. `None` before fitting.
-    pub fn n_iter(&self) -> Option<usize> {
-        self.state.as_ref().map(|s| s.n_iter)
-    }
-
-    /// Fit and return the posterior latent means of the training samples.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
-        self.fit(data)?;
-        self.transform(data)
-    }
-
-    /// Fit the model with the configured solver. A failed fit keeps the
-    /// previous fitted state.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, PpcaError> {
+    /// Fit the model with the configured solver.
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<PpcaModel, PpcaError> {
         let (n, d) = data.dim();
         let k = self.n_components;
         if n < 2 || d == 0 {
@@ -335,7 +285,7 @@ impl Ppca {
         {
             return Err(PpcaError::NumericalOverflow);
         }
-        self.state = Some(FittedState {
+        Ok(PpcaModel {
             mean,
             components,
             posterior,
@@ -346,8 +296,7 @@ impl Ppca {
             solver: self.solver,
             stop,
             n_iter,
-        });
-        Ok(self)
+        })
     }
 
     /// EM on scale-normalized centered data; history is in normalized units.
@@ -367,21 +316,12 @@ impl Ppca {
         let mut smallest_step = f64::INFINITY;
         let mut without_progress = 0;
         for _ in 0..self.max_iter {
-            let (inv_m, _) = inverse_spd(&latent_covariance(&w, noise))?;
-            let z = centered.dot(&w).dot(&inv_m);
-            let mut second = z.t().dot(&z);
-            second.scaled_add(n as f64 * noise, &inv_m);
-            let (inverse_second, _) = inverse_spd(&second)?;
-            let next_w = centered.t().dot(&z).dot(&inverse_second);
-
-            // Eq. 28 written as residual SSE plus posterior covariance trace.
-            // This avoids subtracting two almost equal large squared norms.
-            let residual = centered - &z.dot(&next_w.t());
-            let residual_ss: f64 = residual.iter().map(|v| v * v).sum();
-            let gram = next_w.t().dot(&next_w);
-            let uncertainty = (&gram * &inv_m).sum() * n as f64 * noise;
-            let next_noise = ((residual_ss + uncertainty) / (n * d) as f64).max(floor);
-            let next = likelihood(centered, &next_w, next_noise)?;
+            let EmUpdate {
+                w: next_w,
+                noise: next_noise,
+                likelihood: next,
+                gram,
+            } = em_update(centered, &w, noise, floor)?;
             // An EM update cannot lower the likelihood; a decrease beyond
             // rounding means f64 can no longer resolve the update.
             if next < current - LIKELIHOOD_SLACK * (1.0 + current.abs()) {
@@ -429,16 +369,63 @@ impl Ppca {
             n_iter,
         })
     }
+}
+
+impl PpcaModel {
+    /// Training feature means.
+    pub fn mean(&self) -> &Array1<f64> {
+        &self.mean
+    }
+
+    /// Loading vectors as `(n_components, n_features)` rows.
+    ///
+    /// The closed form returns `U (L - noise I)^(1/2)` with `U` the leading
+    /// covariance eigenvectors, each signed so its largest-magnitude entry is
+    /// positive. EM's loadings are that up to an arbitrary latent rotation.
+    pub fn components(&self) -> &Array2<f64> {
+        &self.components
+    }
+
+    /// Fitted isotropic noise variance, in squared input units.
+    pub fn noise_variance(&self) -> f64 {
+        self.noise_variance
+    }
+
+    /// Total log likelihood. For EM: at initialization, then after each
+    /// accepted update (non-decreasing up to rounding). For the closed form:
+    /// one entry, the maximized likelihood.
+    pub fn log_likelihood_history(&self) -> &[f64] {
+        &self.history
+    }
+
+    /// The solver that produced the fitted model.
+    pub fn solver_used(&self) -> PpcaSolver {
+        self.solver
+    }
+
+    /// Why the fit stopped.
+    pub fn stop_reason(&self) -> PpcaStop {
+        self.stop
+    }
+
+    /// Whether the fit reached its tolerance (always for the closed form).
+    pub fn converged(&self) -> bool {
+        self.stop == PpcaStop::Converged
+    }
+
+    /// Accepted EM updates; zero for the closed form.
+    pub fn n_iter(&self) -> usize {
+        self.n_iter
+    }
 
     /// Posterior latent means `M^-1 W'(x - mean)`, shape
     /// `(n_samples, n_components)`.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
-        let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
-        check_columns(data, state.mean.len())?;
+        check_columns(data, self.mean.len())?;
         let centered = Array2::from_shape_fn(data.dim(), |(i, j)| {
-            (data[[i, j]] - state.mean[j]) / state.scale
+            (data[[i, j]] - self.mean[j]) / self.scale
         });
-        checked_output(centered.dot(&state.posterior.t()))
+        checked_output(centered.dot(&self.posterior.t()))
     }
 
     /// Optimal reconstruction of observations from posterior latent means:
@@ -459,24 +446,66 @@ impl Ppca {
     /// is not recovered. The rule compares eigenvalues, not loading entries,
     /// so it gives the same result for any rotation of the data.
     pub fn inverse_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
-        let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
-        check_columns(data, state.reconstruction.nrows())?;
-        add_mean(data.dot(&state.reconstruction), &state.mean)
+        check_columns(data, self.reconstruction.nrows())?;
+        add_mean(data.dot(&self.reconstruction), &self.mean)
     }
 
     /// Mean of the model's observation distribution at latent points:
     /// `E[x | z] = W z + mean` (Tipping & Bishop 1999, equation 2).
     ///
-    /// This is the generative mapping, not an inverse of [`Ppca::transform`]:
+    /// This is the generative mapping, not an inverse of [`PpcaModel::transform`]:
     /// on posterior means it shrinks coordinate `i` toward the mean by
     /// `1 - noise / lambda_i` (with closed-form loadings), so repeating the
-    /// pair converges to the mean. Use [`Ppca::inverse_transform`] to
+    /// pair converges to the mean. Use [`PpcaModel::inverse_transform`] to
     /// reconstruct observations.
     pub fn observation_mean(&self, latent: ArrayView2<'_, f64>) -> Result<Array2<f64>, PpcaError> {
-        let state = self.state.as_ref().ok_or(PpcaError::NotFitted)?;
-        check_columns(latent, state.components.nrows())?;
-        add_mean(latent.dot(&state.components), &state.mean)
+        check_columns(latent, self.components.nrows())?;
+        add_mean(latent.dot(&self.components), &self.mean)
     }
+}
+
+/// One EM update of the loadings and noise variance on scale-normalized
+/// centred data (Tipping & Bishop 1999, Appendix B, equations 27-28).
+#[derive(Debug)]
+struct EmUpdate {
+    /// Updated loadings `W`, `(n_features, n_components)`.
+    w: Array2<f64>,
+    /// Updated noise variance, at least the floor.
+    noise: f64,
+    /// Log likelihood at the updated parameters.
+    likelihood: f64,
+    /// `W'W` of the updated loadings.
+    gram: Array2<f64>,
+}
+
+fn em_update(
+    centered: &Array2<f64>,
+    w: &Array2<f64>,
+    noise: f64,
+    floor: f64,
+) -> Result<EmUpdate, PpcaError> {
+    let (n, d) = centered.dim();
+    let (inv_m, _) = inverse_spd(&latent_covariance(w, noise))?;
+    let z = centered.dot(w).dot(&inv_m);
+    let mut second = z.t().dot(&z);
+    second.scaled_add(n as f64 * noise, &inv_m);
+    let (inverse_second, _) = inverse_spd(&second)?;
+    let next_w = centered.t().dot(&z).dot(&inverse_second);
+
+    // Eq. 28 written as residual SSE plus posterior covariance trace.
+    // This avoids subtracting two almost equal large squared norms.
+    let residual = centered - &z.dot(&next_w.t());
+    let residual_ss: f64 = residual.iter().map(|v| v * v).sum();
+    let gram = next_w.t().dot(&next_w);
+    let uncertainty = (&gram * &inv_m).sum() * n as f64 * noise;
+    let next_noise = ((residual_ss + uncertainty) / (n * d) as f64).max(floor);
+    let next = likelihood(centered, &next_w, next_noise)?;
+    Ok(EmUpdate {
+        w: next_w,
+        noise: next_noise,
+        likelihood: next,
+        gram,
+    })
 }
 
 fn add_mean(mut result: Array2<f64>, mean: &Array1<f64>) -> Result<Array2<f64>, PpcaError> {
@@ -798,9 +827,10 @@ mod tests {
         for seed in 0..500 {
             let r = rotation(seed);
             let x = base.dot(&r.t());
-            let mut model = Ppca::new();
+            let model = Ppca::new();
             let z = model.fit_transform(x.view()).unwrap();
-            let w = model.components().unwrap();
+            let model = model.fit(x.view()).unwrap();
+            let w = model.components();
             assert!(w.row(1).iter().all(|&v| v == 0.0), "seed {seed}: {w}");
             assert!(z.column(1).iter().all(|&v| v == 0.0), "seed {seed}");
             let rebuilt = model.inverse_transform(z.view()).unwrap().dot(&r);

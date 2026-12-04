@@ -7,7 +7,9 @@ use raso::cluster::hdbscan::{
     ClusterSelectionMethod, DistanceMetric as HdbscanMetric, Hdbscan as RustHdbscan,
 };
 use raso::projection::mds::Mds as RustMds;
-use raso::projection::pca::{Pca as RustPca, PcaModel as RustPcaModel, Ppca as RustPpca};
+use raso::projection::pca::{
+    Pca as RustPca, PcaModel as RustPcaModel, Ppca as RustPpca, PpcaModel as RustPpcaModel,
+};
 
 /// The message of the `NotFitted` errors that the Rust crate no longer has;
 /// stateful wrappers raise it themselves, so Python sees the same error.
@@ -248,7 +250,16 @@ impl PyPcaModel {
 
 #[pyclass(name = "_PpcaModel")]
 struct PyPpcaModel {
-    inner: RustPpca,
+    params: RustPpca,
+    model: Option<RustPpcaModel>,
+}
+
+impl PyPpcaModel {
+    fn fitted(&self) -> PyResult<&RustPpcaModel> {
+        self.model
+            .as_ref()
+            .ok_or_else(|| PyValueError::new_err(NOT_FITTED))
+    }
 }
 
 #[pymethods]
@@ -257,18 +268,23 @@ impl PyPpcaModel {
     #[pyo3(signature = (n_components=2, max_iter=500, tol=1e-6, random_state=0))]
     fn new(n_components: usize, max_iter: usize, tol: f64, random_state: u64) -> Self {
         Self {
-            inner: RustPpca::new()
+            params: RustPpca::new()
                 .n_components(n_components)
                 .max_iter(max_iter)
                 .tol(tol)
                 .random_state(random_state),
+            model: None,
         }
     }
 
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let owned = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(owned.view()).map(|_| ()))
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+        let params = &self.params;
+        let model = py
+            .allow_threads(|| params.fit(owned.view()))
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        self.model = Some(model);
+        Ok(())
     }
 
     fn fit_transform<'py>(
@@ -277,9 +293,15 @@ impl PyPpcaModel {
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let owned = data.as_array().to_owned();
-        let latent = py
-            .allow_threads(|| self.inner.fit_transform(owned.view()))
+        let params = &self.params;
+        let (model, latent) = py
+            .allow_threads(|| {
+                let model = params.fit(owned.view())?;
+                let latent = model.transform(owned.view())?;
+                Ok::<_, raso::projection::pca::PpcaError>((model, latent))
+            })
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        self.model = Some(model);
         Ok(latent.into_pyarray(py))
     }
 
@@ -288,9 +310,10 @@ impl PyPpcaModel {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let latent = py
-            .allow_threads(|| self.inner.transform(owned.view()))
+            .allow_threads(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(latent.into_pyarray(py))
     }
@@ -300,9 +323,10 @@ impl PyPpcaModel {
         py: Python<'py>,
         latent: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = latent.as_array().to_owned();
         let recon = py
-            .allow_threads(|| self.inner.inverse_transform(owned.view()))
+            .allow_threads(|| model.inverse_transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(recon.into_pyarray(py))
     }
@@ -312,25 +336,28 @@ impl PyPpcaModel {
         py: Python<'py>,
         latent: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = latent.as_array().to_owned();
         let generated = py
-            .allow_threads(|| self.inner.observation_mean(owned.view()))
+            .allow_threads(|| model.observation_mean(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(generated.into_pyarray(py))
     }
 
     fn components<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
-        self.inner
-            .components()
-            .map(|c| c.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.components().to_owned().into_pyarray(py))
     }
 
     fn mean<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner.mean().map(|m| m.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.mean().to_owned().into_pyarray(py))
     }
 
     fn noise_variance(&self) -> Option<f64> {
-        self.inner.noise_variance()
+        self.model.as_ref().map(RustPpcaModel::noise_variance)
     }
 }
 
