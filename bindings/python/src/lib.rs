@@ -11,7 +11,7 @@ use raso::projection::pca::{Pca as RustPca, PcaModel as RustPcaModel, Ppca as Ru
 
 /// The message of the `NotFitted` errors that the Rust crate no longer has;
 /// stateful wrappers raise it themselves, so Python sees the same error.
-const NOT_FITTED: &str = "model has not been fitted";
+pub(crate) const NOT_FITTED: &str = "model has not been fitted";
 use raso::projection::tsne::{DistanceMetric as TsneMetric, Tsne as RustTsne};
 use raso::projection::umap::{DistanceMetric as UmapMetric, Umap as RustUmap, UmapInit};
 
