@@ -6,20 +6,40 @@ import numpy as np
 import pytest
 from sklearn.exceptions import NotFittedError
 
-from raso import MDS, PCA, PPCA, UMAP, SpectralEmbedding
+from raso import HDBSCAN, MDS, PCA, PPCA, UMAP, SpectralEmbedding
 
 X = np.vstack(
     [np.arange(12.0).reshape(6, 2), np.arange(12.0).reshape(6, 2)[::-1] + 0.5]
 )
 
 
-@pytest.mark.parametrize("cls", [PCA, PPCA, UMAP], ids=lambda c: c.__name__)
-def test_use_before_fit_raises_a_not_fitted_error_that_is_a_value_error(cls) -> None:
+@pytest.mark.parametrize(
+    ("cls", "method"),
+    [
+        (PCA, "transform"),
+        (PCA, "inverse_transform"),
+        (PPCA, "transform"),
+        (PPCA, "inverse_transform"),
+        (PPCA, "observation_mean"),
+        (UMAP, "transform"),
+    ],
+    ids=lambda v: v if isinstance(v, str) else v.__name__,
+)
+def test_use_before_fit_raises_a_not_fitted_error_that_is_a_value_error(
+    cls, method
+) -> None:
     with pytest.raises(NotFittedError, match="not fitted") as caught:
-        cls().transform(X)
+        getattr(cls(), method)(X)
     # Existing `except ValueError` code keeps working.
     assert isinstance(caught.value, ValueError)
     assert isinstance(caught.value, AttributeError)
+
+
+def test_hdbscan_rejects_complex_input() -> None:
+    # 0.3.0 converted complex input with a ComplexWarning, dropping the
+    # imaginary part; HDBSCAN now rejects it, as the other clusterers do.
+    with pytest.raises(ValueError, match="Complex data is not supported"):
+        HDBSCAN(min_cluster_size=2).fit(X + 1j)
 
 
 def test_without_scikit_learn_use_before_fit_raises_value_error(monkeypatch) -> None:

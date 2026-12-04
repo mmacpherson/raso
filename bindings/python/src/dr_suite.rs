@@ -248,11 +248,14 @@ fn _spectral_fit_transform<'py>(
             }
         })
         .map_err(value_error)?;
+    let eigenvalues = model.eigenvalues().to_owned().into_pyarray(py);
+    let affinity = model.affinity().to_owned().into_pyarray(py);
+    let laplacian = model.normalized_laplacian().to_owned().into_pyarray(py);
     Ok((
-        model.embedding().to_owned().into_pyarray(py),
-        model.eigenvalues().to_owned().into_pyarray(py),
-        model.affinity().to_owned().into_pyarray(py),
-        model.normalized_laplacian().to_owned().into_pyarray(py),
+        model.into_embedding().into_pyarray(py),
+        eigenvalues,
+        affinity,
+        laplacian,
     ))
 }
 /// Embedding, eigenvalues, affinity and normalized Laplacian.

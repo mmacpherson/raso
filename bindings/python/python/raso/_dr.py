@@ -719,11 +719,6 @@ class UMAP(_Transformer):
             init=self.init,
         )
 
-    def fit(self, X: ArrayLike, y: object = None) -> UMAP:
-        """Fit the UMAP model to ``X``; ``y`` is ignored."""
-        self.fit_transform(X)
-        return self
-
     def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
         """Fit the UMAP model to ``X`` and return the embedding; ``y`` is ignored."""
         arr = self._input(X)

@@ -349,7 +349,14 @@ def test_pacmap_exposes_the_sampled_pairs() -> None:
 
 @pytest.mark.parametrize(
     "estimator",
-    [PCA(), PPCA(), MDS(), TSNE(n_iter=260, perplexity=10.0), UMAP(n_epochs=5)],
+    [
+        PCA(),
+        PPCA(),
+        MDS(),
+        TSNE(n_iter=260, perplexity=10.0),
+        UMAP(n_epochs=5),
+        HDBSCAN(),
+    ],
     ids=lambda e: type(e).__name__,
 )
 def test_converted_classes_record_the_number_of_features(estimator) -> None:

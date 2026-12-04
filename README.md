@@ -154,6 +154,7 @@ Python changes in 0.4:
   2. Parameters are validated when fitting, not in the constructor. For example, `UMAP(metric="bad")` raises at `fit`, and `PCA(n_components=-1)` raises its `OverflowError` at `fit`.
   3. Setting a parameter attribute after construction (`pca.n_components = 3`, or `set_params`) takes effect at the next `fit`. In 0.3.0, `PCA`, `PPCA` and `UMAP` built their native model in the constructor and ignored such changes.
   4. A method that needs a fitted model (`transform`, `inverse_transform`, `observation_mean`), called before `fit`, raises `NotFittedError("Estimator is not fitted")` instead of `ValueError("model has not been fitted")`. With scikit-learn installed this is `sklearn.exceptions.NotFittedError`, which subclasses both `ValueError` and `AttributeError`, so `except ValueError` still catches it. Without scikit-learn it is a plain `ValueError`. Code that matched the old message text needs updating.
+- `HDBSCAN` rejects complex input with `ValueError("Complex data is not supported")`, as the other clusterers do. In 0.3.0 it converted such input with NumPy's `ComplexWarning`, dropping the imaginary part.
 - New parameters:
   - `UMAP(init="spectral" | "random")`;
   - `PPCA(solver="closed_form" | "em")`;
