@@ -37,6 +37,8 @@ jobs:
 
     - name: Install wasm-pack
       uses: jetli/wasm-pack-action@v0.4.0
+      with:
+        version: v0.15.1
 
     - name: Build WASM bindings
       run: wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack

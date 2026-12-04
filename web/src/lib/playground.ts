@@ -1,5 +1,6 @@
 import {
   project,
+  TSNE_ITERATIONS,
   type ProjectionMethod,
   type ProjectionOptions,
   type ProjectionResult,
@@ -36,10 +37,8 @@ export function defaultProjection(): ProjectionOptions {
     nEpochs: 250,
     metric: "euclidean",
     seed: 42,
-    ppcaMaxIter: 300,
-    ppcaTol: 1e-6,
     tsnePerplexity: 30,
-    tsneIter: 250,
+    tsneIter: TSNE_ITERATIONS,
     kernel: "rbf",
     kernelGamma: 0.1,
     kernelDegree: 3,
@@ -117,12 +116,15 @@ export function sizeAdvisory(
     dense.push(config.coloring);
   if (rows > 2000 && dense.length)
     return `${[...new Set(dense)].map((m) => m.replace("_", " ").toUpperCase()).join(", ")} compare many pairs of rows. At ${rows.toLocaleString()} rows, one full distance matrix alone is about ${((8 * rows * rows) / 1024 ** 3).toFixed(2)} GiB; fitting can need several matrices and much more time. Try a seeded subsample first, or use PCA, PPCA or SVD with no clustering, k-Means or a Gaussian mixture. You can cancel a run.`;
+  // PCA and SVD diagonalize a columns-square matrix; closed-form PPCA one of
+  // the smaller of rows and columns.
   if (
     features > 100 &&
     (methods.some((m) => ["pca", "svd"].includes(m)) ||
+      (methods.includes("ppca") && rows > 100) ||
       (config.coloring === "gmm" &&
         ["full", "tied"].includes(config.clustering.covarianceType)))
   )
-    return "Many selected columns can also make PCA, SVD and full-covariance mixtures expensive. Consider fewer features, PPCA or a diagonal mixture.";
+    return "Many selected columns can make PCA, SVD, PPCA and full-covariance mixtures expensive. PPCA is cheaper than PCA only when there are fewer rows than columns. Consider fewer columns or a diagonal mixture.";
   return null;
 }

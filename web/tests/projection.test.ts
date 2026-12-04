@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { compareProjections, project, type ProjectionBackend } from "../src/lib/projection";
 
 const dataset = { data: new Float64Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), nSamples: 3, nFeatures: 3 };
-const options = { nNeighbors: 2, minDist: 0.1, nEpochs: 50, metric: "euclidean", seed: 42, ppcaMaxIter: 200, ppcaTol: 1e-6 };
+const options = { nNeighbors: 2, minDist: 0.1, nEpochs: 50, metric: "euclidean", seed: 42 };
 function backend(calls: { method: string; data: Float64Array; args: unknown[] }[]): ProjectionBackend {
   const fn = (method: string) => (data: Float64Array, ...args: unknown[]) => {
     calls.push({ method, data, args });

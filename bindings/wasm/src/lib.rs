@@ -187,6 +187,12 @@ pub fn mds_fit_transform(
 }
 
 /// Exact t-SNE on a flat row-major `(n_samples, n_features)` slice.
+///
+/// `early_exaggeration` and `early_exaggeration_iter` may be omitted
+/// (`undefined` in JavaScript) for the library defaults, 12 and 250. When
+/// `n_iter` is no larger than the exaggeration phase, every iteration is
+/// exaggerated and the layout is never refined, so a caller that runs few
+/// iterations should shorten the phase.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn tsne_fit_transform(
@@ -199,6 +205,8 @@ pub fn tsne_fit_transform(
     n_iter: usize,
     metric: &str,
     seed: u64,
+    early_exaggeration: Option<f64>,
+    early_exaggeration_iter: Option<usize>,
 ) -> Result<Vec<f64>, JsValue> {
     let view = ArrayView2::from_shape((n_samples, n_features), data)
         .map_err(|e| JsValue::from_str(&format!("invalid input shape: {e}")))?;
@@ -212,13 +220,20 @@ pub fn tsne_fit_transform(
             )));
         }
     };
-    raso::projection::tsne::Tsne::new()
+    let mut model = raso::projection::tsne::Tsne::new()
         .n_components(n_components)
         .perplexity(perplexity)
         .learning_rate(learning_rate)
         .n_iter(n_iter)
         .metric(metric)
-        .random_state(seed)
+        .random_state(seed);
+    if let Some(factor) = early_exaggeration {
+        model = model.early_exaggeration(factor);
+    }
+    if let Some(iterations) = early_exaggeration_iter {
+        model = model.early_exaggeration_iter(iterations);
+    }
+    model
         .fit_transform(view)
         .map(|x| x.into_raw_vec_and_offset().0)
         .map_err(|e| JsValue::from_str(&e.to_string()))

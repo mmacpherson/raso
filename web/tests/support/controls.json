@@ -1,0 +1,69 @@
+{
+  "projection": {
+    "pca": {},
+    "ppca": {},
+    "mds": {},
+    "svd": {},
+    "umap": {
+      "Neighbors": "nNeighbors",
+      "Minimum spacing": "minDist",
+      "Iterations": "nEpochs",
+      "Distance": "metric",
+      "Random seed": "seed"
+    },
+    "tsne": {
+      "Perplexity": "tsnePerplexity",
+      "Iterations": "tsneIter",
+      "Distance": "metric",
+      "Random seed": "seed"
+    },
+    "kernel_pca": {
+      "Kernel": "kernel",
+      "Gamma": "kernelGamma",
+      "Degree": "kernelDegree"
+    },
+    "spectral": { "Neighbors": "graphNeighbors" },
+    "isomap": { "Neighbors": "graphNeighbors" },
+    "pacmap": {
+      "Neighbors": "graphNeighbors",
+      "Iterations": "pacmapIter",
+      "Random seed": "seed"
+    }
+  },
+  "clustering": {
+    "hdbscan": {
+      "Minimum cluster size": "minClusterSize",
+      "Selection": "selection",
+      "Merge radius": "clusterEpsilon",
+      "Allow a single cluster": "allowSingle",
+      "Minimum samples": "minSamples",
+      "Distance": "metric"
+    },
+    "kmeans": {
+      "Number of clusters": "nClusters",
+      "Restarts": "nInit",
+      "Iteration limit": "maxIter",
+      "Convergence tolerance": "tol",
+      "Random seed": "seed"
+    },
+    "dbscan": {
+      "Neighborhood radius": "eps",
+      "Minimum samples": "minSamples",
+      "Distance": "metric"
+    },
+    "agglomerative": {
+      "Number of clusters": "nClusters",
+      "Linkage": "linkage",
+      "Distance": "metric"
+    },
+    "gmm": {
+      "Number of clusters": "nClusters",
+      "Covariance": "covarianceType",
+      "Regularization": "regCovar",
+      "Restarts": "nInit",
+      "Iteration limit": "maxIter",
+      "Convergence tolerance": "tol",
+      "Random seed": "seed"
+    }
+  }
+}

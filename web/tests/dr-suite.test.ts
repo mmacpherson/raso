@@ -4,7 +4,7 @@ import { project, METHODS } from "../src/lib/projection";
 
 beforeAll(async () => { await init({ module_or_path: await Bun.file(new URL("../src/wasm/raso_wasm_bg.wasm", import.meta.url)).arrayBuffer() }); });
 const input = {data: new Float64Array([0,0,0, 1,0,0, 2,1,0, 3,1,1, 4,2,1, 5,3,2]), nSamples:6, nFeatures:3};
-const options = { nNeighbors:3, minDist:0.1, nEpochs:30, metric:"euclidean", seed:42, ppcaMaxIter:30, ppcaTol:1e-6, pacmapIter:30 };
+const options = { nNeighbors:3, minDist:0.1, nEpochs:30, metric:"euclidean", seed:42, pacmapIter:30 };
 for (const method of ["svd", "kernel_pca", "spectral", "isomap", "pacmap"] as const) {
   test(`${method} comparison routes to a real finite WASM embedding`, () => {
     expect(METHODS.some(m => m.id === method)).toBe(true);

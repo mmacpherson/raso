@@ -65,7 +65,9 @@ export function cluster(
         n,
         d,
         o.minClusterSize,
-        o.minSamples,
+        // The library rejects an explicit min_samples of n or more. Like
+        // neighbor counts, the control is limited to the available rows.
+        Math.min(o.minSamples, n - 1),
         o.metric,
         o.selection ?? "eom",
         o.clusterEpsilon ?? 0,
