@@ -6,7 +6,7 @@
 mod reference_support;
 
 use ndarray::{Array2, array};
-use raso::cluster::KMeans;
+use raso::cluster::{KMeans, KMeansModel};
 use reference_support::*;
 
 fn golden(input: &str, reference: &str) {
@@ -15,16 +15,17 @@ fn golden(input: &str, reference: &str) {
     let k = count(&input, "n_clusters");
     // Several seeds: the optimum must not depend on a lucky start.
     for seed in [0, 1, 42] {
-        let mut model = KMeans::new()
+        let model = KMeans::new()
             .n_clusters(k)
             .n_init(50)
             .tol(0.0)
             .max_iter(1000)
             .random_state(seed);
         let labels = wide(model.fit_predict(x.view()).expect("fit"));
+        let model = model.fit(x.view()).expect("fit");
         let theirs = integers(&reference["labels"]);
         assert_eq!(partition(&labels), partition(&theirs), "seed {seed}");
-        let centers = model.cluster_centers().unwrap();
+        let centers = model.cluster_centers();
         let expected = matrix(&reference["centers"]);
         let scale = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
         for (&ours, &other) in labels.iter().zip(&theirs) {
@@ -37,12 +38,7 @@ fn golden(input: &str, reference: &str) {
             }
         }
         let inertia = real(&reference, "inertia");
-        close(
-            "inertia",
-            model.inertia().unwrap(),
-            inertia,
-            TOL * inertia.max(1.0),
-        );
+        close("inertia", model.inertia(), inertia, TOL * inertia.max(1.0));
     }
 }
 
@@ -99,10 +95,11 @@ fn blobs(per: usize, centers: usize, dim: usize) -> Array2<f64> {
 #[test]
 fn sklearn_predict_reproduces_training_labels_and_centers() {
     let x = blobs(20, 10, 10);
-    let mut model = KMeans::new().n_clusters(10);
+    let model = KMeans::new().n_clusters(10);
     let labels = model.fit_predict(x.view()).unwrap();
+    let model = model.fit(x.view()).unwrap();
     assert_eq!(model.predict(x.view()).unwrap(), labels);
-    let centers = model.cluster_centers().unwrap().clone();
+    let centers = model.cluster_centers().clone();
     assert_eq!(
         model.predict(centers.view()).unwrap().to_vec(),
         (0..10).collect::<Vec<i32>>()
@@ -113,9 +110,9 @@ fn sklearn_predict_reproduces_training_labels_and_centers() {
 #[test]
 fn sklearn_transform_is_distance_to_centers() {
     let x = blobs(20, 3, 2);
-    let mut model = KMeans::new().n_clusters(3);
-    model.fit(x.view()).unwrap();
-    let centers = model.cluster_centers().unwrap().clone();
+    let model = KMeans::new().n_clusters(3);
+    let model = model.fit(x.view()).unwrap();
+    let centers = model.cluster_centers().clone();
     for points in [&centers, &x] {
         let actual = model.transform(points.view()).unwrap();
         for (&a, &e) in actual.iter().zip(&distances(points, &centers)) {
@@ -139,10 +136,10 @@ fn sklearn_more_restarts_do_not_increase_inertia() {
     let x = blobs(20, 6, 2);
     let mut previous = f64::INFINITY;
     for n_init in [1, 5, 10] {
-        let mut model = KMeans::new().n_clusters(6).n_init(n_init).max_iter(1);
-        model.fit(x.view()).unwrap();
-        assert!(model.inertia().unwrap() <= previous);
-        previous = model.inertia().unwrap();
+        let model = KMeans::new().n_clusters(6).n_init(n_init).max_iter(1);
+        let model = model.fit(x.view()).unwrap();
+        assert!(model.inertia() <= previous);
+        previous = model.inertia();
     }
 }
 
@@ -160,21 +157,18 @@ fn sklearn_duplicates_leave_only_distinct_clusters() {
 #[test]
 fn clustering_jl_one_cluster_and_one_per_point() {
     let x = array![[0.5, 1.0, 3.0], [1.0, 0.5, 2.0], [2.0, 0.0, 1.0]];
-    let mut one = KMeans::new().n_clusters(1);
+    let one = KMeans::new().n_clusters(1);
     assert_eq!(one.fit_predict(x.view()).unwrap(), array![0, 0, 0]);
-    for (&a, &e) in one
-        .cluster_centers()
-        .unwrap()
-        .iter()
-        .zip(&[7.0 / 6.0, 0.5, 2.0])
-    {
+    let one = one.fit(x.view()).unwrap();
+    for (&a, &e) in one.cluster_centers().iter().zip(&[7.0 / 6.0, 0.5, 2.0]) {
         close("center", a, e, 1e-15);
     }
-    let mut each = KMeans::new().n_clusters(3);
+    let each = KMeans::new().n_clusters(3);
     let labels = each.fit_predict(x.view()).unwrap();
+    let each = each.fit(x.view()).unwrap();
     assert_eq!(partition(&wide(labels.iter().copied())).len(), 3);
     for (i, &l) in labels.iter().enumerate() {
-        assert_eq!(each.cluster_centers().unwrap().row(l as usize), x.row(i));
+        assert_eq!(each.cluster_centers().row(l as usize), x.row(i));
     }
 }
 
@@ -193,12 +187,13 @@ fn trace(input: &str, julia: &str, r: &str) {
     let runs = input["runs"].as_array().expect("runs");
     for (i, run) in runs.iter().enumerate() {
         let max_iter = count(run, "max_iter");
-        let mut model = KMeans::new()
+        let model = KMeans::new()
             .n_clusters(start.nrows())
             .init_centers(start.clone())
             .tol(0.0)
             .max_iter(max_iter);
         let labels = wide(model.fit_predict(x.view()).expect("fit"));
+        let model = model.fit(x.view()).expect("fit");
         let last = i + 1 == runs.len();
         for (name, reference) in [
             ("sklearn", run),
@@ -209,7 +204,6 @@ fn trace(input: &str, julia: &str, r: &str) {
             assert_eq!(count(reference, "max_iter"), max_iter);
             for (&a, &e) in model
                 .cluster_centers()
-                .unwrap()
                 .iter()
                 .zip(&matrix(&reference["centers"]))
             {
@@ -218,14 +212,10 @@ fn trace(input: &str, julia: &str, r: &str) {
             if name != "R" || last {
                 assert_eq!(labels, integers(&reference["labels"]), "{label}");
                 let inertia = real(reference, "inertia");
-                close(&label, model.inertia().unwrap(), inertia, TOL * inertia);
+                close(&label, model.inertia(), inertia, TOL * inertia);
             }
         }
-        assert_eq!(
-            model.n_iter(),
-            Some(count(run, "n_iter")),
-            "max_iter {max_iter}"
-        );
+        assert_eq!(model.n_iter(), count(run, "n_iter"), "max_iter {max_iter}");
     }
 }
 
@@ -250,10 +240,12 @@ trace!(trace_separated_with_two_starts_in_one_group, "separated");
 // https://github.com/scikit-learn/scikit-learn/blob/1.9.1/sklearn/cluster/tests/test_k_means.py
 // (BSD-3-Clause), Lloyd only.
 
-fn from_centers(x: &Array2<f64>, start: Array2<f64>) -> KMeans {
-    let mut model = KMeans::new().n_clusters(start.nrows()).init_centers(start);
-    model.fit(x.view()).expect("fit");
-    model
+fn from_centers(x: &Array2<f64>, start: Array2<f64>) -> KMeansModel {
+    KMeans::new()
+        .n_clusters(start.nrows())
+        .init_centers(start)
+        .fit(x.view())
+        .expect("fit")
 }
 
 fn all_close(label: &str, actual: &Array2<f64>, expected: &Array2<f64>) {
@@ -270,17 +262,14 @@ fn sklearn_results_computed_by_hand() {
     let rows = array![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [1.0, 1.0]];
     let x = rows.select(ndarray::Axis(0), &[0, 0, 0, 1, 2, 3, 3, 3]);
     let model = from_centers(&x, array![[0.0, 0.0], [1.0, 1.0]]);
-    assert_eq!(
-        wide(model.labels().unwrap().to_vec()),
-        [0, 0, 0, 0, 1, 1, 1, 1]
-    );
-    close("inertia", model.inertia().unwrap(), 0.375, 1e-7 * 0.375);
+    assert_eq!(wide(model.labels().to_vec()), [0, 0, 0, 0, 1, 1, 1, 1]);
+    close("inertia", model.inertia(), 0.375, 1e-7 * 0.375);
     all_close(
         "centers",
-        model.cluster_centers().unwrap(),
+        model.cluster_centers(),
         &array![[0.125, 0.0], [0.875, 1.0]],
     );
-    assert_eq!(model.n_iter(), Some(2));
+    assert_eq!(model.n_iter(), 2);
 }
 
 /// `test_kmeans_relocated_clusters`: either way of breaking the tie is accepted.
@@ -288,10 +277,10 @@ fn sklearn_results_computed_by_hand() {
 fn sklearn_empty_clusters_are_relocated() {
     let x = array![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [1.0, 1.0]];
     let model = from_centers(&x, array![[0.5, 0.5], [3.0, 3.0]]);
-    close("inertia", model.inertia().unwrap(), 0.25, 1e-7 * 0.25);
-    assert_eq!(model.n_iter(), Some(3));
-    let labels = wide(model.labels().unwrap().to_vec());
-    let centers = model.cluster_centers().unwrap();
+    close("inertia", model.inertia(), 0.25, 1e-7 * 0.25);
+    assert_eq!(model.n_iter(), 3);
+    let labels = wide(model.labels().to_vec());
+    let centers = model.cluster_centers();
     if labels == [0, 0, 1, 1] {
         all_close("centers", centers, &array![[0.25, 0.0], [0.75, 1.0]]);
     } else {
@@ -306,12 +295,8 @@ fn sklearn_empty_clusters_are_relocated() {
 fn sklearn_heavy_point_keeps_both_clusters() {
     let x = Array2::from_shape_fn((20, 1), |(i, _)| if i < 19 { -1.0 } else { 1.0 });
     let model = from_centers(&x, array![[-1.0], [10.0]]);
-    assert_eq!(partition(&wide(model.labels().unwrap().to_vec())).len(), 2);
-    all_close(
-        "centers",
-        model.cluster_centers().unwrap(),
-        &array![[-1.0], [1.0]],
-    );
+    assert_eq!(partition(&wide(model.labels().to_vec())).len(), 2);
+    all_close("centers", model.cluster_centers(), &array![[-1.0], [1.0]]);
 }
 
 /// `test_k_means_1_iteration`: assign, average, assign again.
@@ -343,10 +328,10 @@ fn sklearn_one_iteration_is_assign_average_assign() {
             .row_mut(c)
             .assign(&mean.expect("every start is a row"));
     }
-    let mut model = KMeans::new().n_clusters(5).init_centers(start).max_iter(1);
-    model.fit(x.view()).expect("fit");
-    all_close("centers", model.cluster_centers().unwrap(), &centers);
-    assert_eq!(wide(model.labels().unwrap().to_vec()), nearest(&centers));
+    let model = KMeans::new().n_clusters(5).init_centers(start).max_iter(1);
+    let model = model.fit(x.view()).expect("fit");
+    all_close("centers", model.cluster_centers(), &centers);
+    assert_eq!(wide(model.labels().to_vec()), nearest(&centers));
 }
 
 /// `test_relocating_with_duplicates` (upstream also expects a warning).
@@ -354,5 +339,5 @@ fn sklearn_one_iteration_is_assign_average_assign() {
 fn sklearn_relocating_with_duplicates_stops_after_one_iteration() {
     let x = array![[0.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]];
     let model = from_centers(&x, x.clone());
-    assert_eq!(model.n_iter(), Some(1));
+    assert_eq!(model.n_iter(), 1);
 }

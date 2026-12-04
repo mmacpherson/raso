@@ -6,8 +6,12 @@ use numpy::{
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::cluster::{
     Agglomerative, AgglomerativeModel, CovarianceType, Covariances, Dbscan, DbscanModel,
-    DistanceMetric, GaussianMixture, KMeans, Linkage, Precisions,
+    DistanceMetric, GaussianMixture, KMeans, KMeansModel, Linkage, Precisions,
 };
+/// The message of `ClusterError::NotFitted`, which the Rust crate no longer
+/// has; stateful wrappers raise it themselves, so Python sees the same error.
+const CLUSTER_NOT_FITTED: &str = "estimator is not fitted";
+
 fn err(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
@@ -59,7 +63,13 @@ fn precisions(kind: CovarianceType, p: PyReadonlyArrayDyn<'_, f64>) -> PyResult<
 
 #[pyclass(name = "_KMeansModel")]
 struct PyKMeans {
-    inner: KMeans,
+    params: KMeans,
+    model: Option<KMeansModel>,
+}
+impl PyKMeans {
+    fn fitted(&self) -> PyResult<&KMeansModel> {
+        self.model.as_ref().ok_or_else(|| err(CLUSTER_NOT_FITTED))
+    }
 }
 #[pymethods]
 impl PyKMeans {
@@ -83,21 +93,27 @@ impl PyKMeans {
         if let Some(c) = init_centers {
             inner = inner.init_centers(c.as_array().to_owned());
         }
-        Ok(Self { inner })
+        Ok(Self {
+            params: inner,
+            model: None,
+        })
     }
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
-        py.allow_threads(|| self.inner.fit(x.view()).map(|_| ()))
-            .map_err(err)
+        let params = &self.params;
+        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        self.model = Some(model);
+        Ok(())
     }
     fn predict<'py>(
         &self,
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<i32>>> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| self.inner.predict(x.view()))
+            .allow_threads(|| model.predict(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -106,25 +122,28 @@ impl PyKMeans {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| self.inner.transform(x.view()))
+            .allow_threads(|| model.transform(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
     fn labels<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<i32>>> {
-        self.inner.labels().map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.labels().to_owned().into_pyarray(py))
     }
     fn cluster_centers<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
-        self.inner
-            .cluster_centers()
-            .map(|x| x.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.cluster_centers().to_owned().into_pyarray(py))
     }
     fn inertia(&self) -> Option<f64> {
-        self.inner.inertia()
+        self.model.as_ref().map(KMeansModel::inertia)
     }
     fn n_iter(&self) -> Option<usize> {
-        self.inner.n_iter()
+        self.model.as_ref().map(KMeansModel::n_iter)
     }
 }
 

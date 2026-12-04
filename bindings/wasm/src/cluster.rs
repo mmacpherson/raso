@@ -40,24 +40,24 @@ pub fn kmeans_fit(
     seed: u64,
 ) -> Result<JsValue, JsValue> {
     let x = data_view(data, n_samples, n_features)?;
-    let mut m = KMeans::new()
+    let m = KMeans::new()
         .n_clusters(n_clusters)
         .n_init(n_init)
         .max_iter(max_iter)
         .tol(tol)
-        .random_state(seed);
-    m.fit(x).map_err(err)?;
+        .random_state(seed)
+        .fit(x)
+        .map_err(err)?;
     serde_wasm_bindgen::to_value(&KMeansOutput {
-        labels: m.labels().unwrap().to_vec(),
+        labels: m.labels().to_vec(),
         cluster_centers: m
             .cluster_centers()
-            .unwrap()
             .rows()
             .into_iter()
             .map(|r| r.to_vec())
             .collect(),
-        inertia: m.inertia().unwrap(),
-        n_iter: m.n_iter().unwrap(),
+        inertia: m.inertia(),
+        n_iter: m.n_iter(),
     })
     .map_err(err)
 }

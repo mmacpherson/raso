@@ -12,7 +12,7 @@ pub use agglomerative::{Agglomerative, AgglomerativeModel, Linkage};
 pub use dbscan::{Dbscan, DbscanModel};
 pub use gmm::{CovarianceType, Covariances, GaussianMixture, Precisions};
 pub use hdbscan::{Hdbscan, HdbscanModel};
-pub use kmeans::KMeans;
+pub use kmeans::{KMeans, KMeansModel};
 
 /// Invalid parameters or input, or a numerical failure, for k-means, DBSCAN,
 /// agglomerative clustering and Gaussian mixtures.

@@ -331,18 +331,13 @@ impl GaussianMixture {
                 lower_bound: f64::NEG_INFINITY,
             }
         } else {
-            let mut init = KMeans::new()
+            let init = KMeans::new()
                 .n_clusters(self.n_components)
                 .n_init(1)
-                .random_state(seed);
-            init.fit(data)?;
+                .random_state(seed)
+                .fit(data)?;
             let mut resp = Array2::zeros((data.nrows(), self.n_components));
-            for (i, &label) in init
-                .labels()
-                .ok_or(ClusterError::NotFitted)?
-                .iter()
-                .enumerate()
-            {
+            for (i, &label) in init.labels().iter().enumerate() {
                 resp[[
                     i,
                     usize::try_from(label).expect("k-means labels are nonnegative"),

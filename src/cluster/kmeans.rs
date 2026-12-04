@@ -22,10 +22,31 @@ pub struct KMeans {
     max_iter: usize,
     tol: f64,
     random_state: u64,
-    labels: Option<Array1<i32>>,
-    centers: Option<Array2<f64>>,
-    inertia: Option<f64>,
-    n_iter: Option<usize>,
+}
+
+/// A fitted k-means clustering, returned by [`KMeans::fit`]: the centres,
+/// training labels, inertia and iteration count, with
+/// [`predict`](Self::predict) and [`transform`](Self::transform) for new
+/// samples.
+#[derive(Clone, Debug)]
+pub struct KMeansModel {
+    labels: Array1<i32>,
+    centers: Array2<f64>,
+    inertia: f64,
+    n_iter: usize,
+}
+
+/// The data in the normalized coordinates the restarts run in.
+#[derive(Debug)]
+struct Normalized {
+    /// `(data - origin) / scale`.
+    x: Array2<f64>,
+    origin: Array1<f64>,
+    scale: f64,
+    /// Convergence threshold on the summed squared centre movement.
+    threshold: f64,
+    /// `init_centers` in the same coordinates.
+    fixed: Option<Array2<f64>>,
 }
 impl Default for KMeans {
     fn default() -> Self {
@@ -36,10 +57,6 @@ impl Default for KMeans {
             max_iter: 300,
             tol: 1e-4,
             random_state: 42,
-            labels: None,
-            centers: None,
-            inertia: None,
-            n_iter: None,
         }
     }
 }
@@ -96,28 +113,39 @@ impl KMeans {
         self.random_state = value;
         self
     }
-    /// Cluster index of each training sample, in `0..n_clusters`. `None`
-    /// before fitting.
-    pub fn labels(&self) -> Option<&Array1<i32>> {
-        self.labels.as_ref()
-    }
-    /// Cluster centres, shape `(n_clusters, n_features)`. `None` before
-    /// fitting.
-    pub fn cluster_centers(&self) -> Option<&Array2<f64>> {
-        self.centers.as_ref()
-    }
-    /// Sum of squared Euclidean distances from each training sample to its
-    /// nearest centre. `None` before fitting.
-    pub fn inertia(&self) -> Option<f64> {
-        self.inertia
-    }
-    /// Number of Lloyd iterations in the kept run. `None` before fitting.
-    pub fn n_iter(&self) -> Option<usize> {
-        self.n_iter
-    }
-
     /// Fit the centres to `data`, keeping the run with the lowest inertia.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, ClusterError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<KMeansModel, ClusterError> {
+        let normalized = self.prepare(data)?;
+        let (centers, iterations) = self.restarts(&normalized);
+        let Normalized { origin, scale, .. } = normalized;
+        let mut centers = centers.mapv(|v| v * scale);
+        for mut row in centers.rows_mut() {
+            row += &origin;
+        }
+        if !centers.iter().all(|v| v.is_finite()) {
+            return Err(ClusterError::NumericalOverflow);
+        }
+        // Recompute in original coordinates: rounding restored centers can change
+        // assignments, especially near the precision limit of a large offset.
+        let distances = distances_to(data, &centers)?;
+        let labels = nearest(&distances);
+        let mut inertia = 0.;
+        for (i, &c) in labels.iter().enumerate() {
+            inertia += distances[[i, usize::try_from(c).expect("labels are nonnegative")]].powi(2);
+        }
+        if !inertia.is_finite() {
+            return Err(ClusterError::NumericalOverflow);
+        }
+        Ok(KMeansModel {
+            labels,
+            centers,
+            inertia,
+            n_iter: iterations,
+        })
+    }
+    /// Validate and move the data (and any fixed centres) into normalized
+    /// coordinates: everything before the restarts.
+    fn prepare(&self, data: ArrayView2<'_, f64>) -> Result<Normalized, ClusterError> {
         validate_data(data)?;
         if self.n_clusters == 0
             || self.n_clusters > data.nrows()
@@ -188,50 +216,36 @@ impl KMeans {
             }
             None => None,
         };
+        Ok(Normalized {
+            x,
+            origin,
+            scale,
+            threshold,
+            fixed,
+        })
+    }
+    /// The k-means++ restarts (or the one run from fixed centres) in
+    /// normalized coordinates; returns the centres and iteration count of the
+    /// run with the lowest inertia.
+    fn restarts(&self, normalized: &Normalized) -> (Array2<f64>, usize) {
+        let Normalized {
+            x,
+            threshold,
+            fixed,
+            ..
+        } = normalized;
+        let threshold = *threshold;
         let runs = if fixed.is_some() { 1 } else { self.n_init };
         let mut rng = ChaCha8Rng::seed_from_u64(self.random_state);
         let mut best: Option<(Array2<f64>, f64, usize)> = None;
         for _ in 0..runs {
             let mut centers = match &fixed {
                 Some(c) => c.clone(),
-                None => initialize(&x, self.n_clusters, &mut rng),
+                None => initialize(x, self.n_clusters, &mut rng),
             };
             let mut iterations = 0;
             for iteration in 0..self.max_iter {
-                let (mut labels, distances) = assign(&x, &centers);
-                let mut counts = vec![0usize; self.n_clusters];
-                for &label in &labels {
-                    counts[label] += 1;
-                }
-                // Relocation changes assignments before recomputing means, so no
-                // donor center retains the contribution of a moved point.
-                for empty in 0..self.n_clusters {
-                    if counts[empty] != 0 {
-                        continue;
-                    }
-                    let candidate = (0..n).filter(|&i| counts[labels[i]] > 1).max_by(|&a, &b| {
-                        distances[a]
-                            .total_cmp(&distances[b])
-                            .then_with(|| b.cmp(&a))
-                    });
-                    if let Some(i) = candidate {
-                        counts[labels[i]] -= 1;
-                        labels[i] = empty;
-                        counts[empty] = 1;
-                    }
-                }
-                let mut next = Array2::zeros((self.n_clusters, d));
-                for i in 0..n {
-                    let c = labels[i];
-                    for j in 0..d {
-                        next[[c, j]] += x[[i, j]] / counts[c] as f64;
-                    }
-                }
-                for (c, &count) in counts.iter().enumerate() {
-                    if count == 0 {
-                        next.row_mut(c).assign(&centers.row(c));
-                    }
-                }
+                let next = lloyd_step(x, &centers);
                 let shift = (&next - &centers).iter().map(|v| v * v).sum::<f64>();
                 centers = next;
                 iterations = iteration + 1;
@@ -239,53 +253,97 @@ impl KMeans {
                     break;
                 }
             }
-            let (_, distances) = assign(&x, &centers);
+            let (_, distances) = assign(x, &centers);
             let objective = distances.iter().sum::<f64>();
             if best.as_ref().is_none_or(|b| objective < b.1) {
                 best = Some((centers, objective, iterations));
             }
         }
         let (centers, _, iterations) = best.expect("positive n_init validated");
-        let mut centers = centers.mapv(|v| v * scale);
-        for mut row in centers.rows_mut() {
-            row += &origin;
-        }
-        if !centers.iter().all(|v| v.is_finite()) {
-            return Err(ClusterError::NumericalOverflow);
-        }
-        // Recompute in original coordinates: rounding restored centers can change
-        // assignments, especially near the precision limit of a large offset.
-        let distances = distances_to(data, &centers)?;
-        let labels = nearest(&distances);
-        let mut inertia = 0.;
-        for (i, &c) in labels.iter().enumerate() {
-            inertia += distances[[i, usize::try_from(c).expect("labels are nonnegative")]].powi(2);
-        }
-        if !inertia.is_finite() {
-            return Err(ClusterError::NumericalOverflow);
-        }
-        self.centers = Some(centers);
-        self.labels = Some(labels);
-        self.inertia = Some(inertia);
-        self.n_iter = Some(iterations);
-        Ok(self)
+        (centers, iterations)
     }
-    /// Fit to `data` and return the cluster index of each sample.
-    pub fn fit_predict(&mut self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
-        self.fit(data)?;
-        Ok(self.labels.as_ref().expect("fit populated labels").clone())
+    /// Fit to `data` and return the cluster index of each sample:
+    /// [`fit`](Self::fit) followed by [`KMeansModel::into_labels`].
+    pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
+        Ok(self.fit(data)?.into_labels())
+    }
+}
+
+impl KMeansModel {
+    /// Cluster index of each training sample, in `0..n_clusters`.
+    pub fn labels(&self) -> &Array1<i32> {
+        &self.labels
+    }
+    /// Cluster centres, shape `(n_clusters, n_features)`.
+    pub fn cluster_centers(&self) -> &Array2<f64> {
+        &self.centers
+    }
+    /// Sum of squared Euclidean distances from each training sample to its
+    /// nearest centre.
+    pub fn inertia(&self) -> f64 {
+        self.inertia
+    }
+    /// Number of Lloyd iterations in the kept run.
+    pub fn n_iter(&self) -> usize {
+        self.n_iter
+    }
+    /// The training labels, consuming the model.
+    pub fn into_labels(self) -> Array1<i32> {
+        self.labels
     }
     /// Euclidean distance from each sample to each centre, shape
     /// `(n_samples, n_clusters)`.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ClusterError> {
-        let centers = self.centers.as_ref().ok_or(ClusterError::NotFitted)?;
-        validate_predict(data, centers.ncols())?;
-        distances_to(data, centers)
+        validate_predict(data, self.centers.ncols())?;
+        distances_to(data, &self.centers)
     }
     /// Index of the nearest centre for each sample.
     pub fn predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         Ok(nearest(&self.transform(data)?))
     }
+}
+/// One Lloyd iteration in normalized coordinates: assign each sample to its
+/// nearest centre, move a sample into each empty cluster (the farthest one
+/// whose cluster has another member), and return the new cluster means.
+/// A cluster left empty keeps its centre.
+fn lloyd_step(x: &Array2<f64>, centers: &Array2<f64>) -> Array2<f64> {
+    let (n, d) = x.dim();
+    let k = centers.nrows();
+    let (mut labels, distances) = assign(x, centers);
+    let mut counts = vec![0usize; k];
+    for &label in &labels {
+        counts[label] += 1;
+    }
+    // Relocation changes assignments before recomputing means, so no
+    // donor center retains the contribution of a moved point.
+    for empty in 0..k {
+        if counts[empty] != 0 {
+            continue;
+        }
+        let candidate = (0..n).filter(|&i| counts[labels[i]] > 1).max_by(|&a, &b| {
+            distances[a]
+                .total_cmp(&distances[b])
+                .then_with(|| b.cmp(&a))
+        });
+        if let Some(i) = candidate {
+            counts[labels[i]] -= 1;
+            labels[i] = empty;
+            counts[empty] = 1;
+        }
+    }
+    let mut next = Array2::zeros((k, d));
+    for i in 0..n {
+        let c = labels[i];
+        for j in 0..d {
+            next[[c, j]] += x[[i, j]] / counts[c] as f64;
+        }
+    }
+    for (c, &count) in counts.iter().enumerate() {
+        if count == 0 {
+            next.row_mut(c).assign(&centers.row(c));
+        }
+    }
+    next
 }
 fn initialize(x: &Array2<f64>, k: usize, rng: &mut ChaCha8Rng) -> Array2<f64> {
     let mut centers = Array2::zeros((k, x.ncols()));
