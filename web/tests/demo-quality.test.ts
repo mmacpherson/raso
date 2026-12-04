@@ -1,0 +1,72 @@
+// Every projection, at the demo's own settings, on the demo's own datasets.
+import { beforeAll, expect, test } from "bun:test";
+import { DATASETS } from "../src/lib/datasets";
+import { defaultProjection } from "../src/lib/playground";
+import {
+  METHODS,
+  project,
+  tsneExaggerationIterations,
+  type ProjectionMethod,
+} from "../src/lib/projection";
+import { loadWasm, preservation } from "./support/wasm";
+
+let wasm: Awaited<ReturnType<typeof loadWasm>>;
+beforeAll(async () => {
+  wasm = await loadWasm();
+});
+
+// Floors on 10-nearest-neighbor preservation, about 0.05 to 0.08 below the
+// values measured when they were set. `null`: the demo's 15 neighbors leave the
+// graph disconnected, which has its own test below. PCA, MDS and SVD keep
+// two-feature data exactly.
+const FLOORS: Record<ProjectionMethod, (number | null)[]> = {
+  // 10D blobs, swiss roll, moons, varying density
+  pca: [0.28, 0.54, 0.99, 0.99],
+  ppca: [0.28, 0.54, 0.45, 0.35],
+  mds: [0.28, 0.54, 0.99, 0.99],
+  svd: [0.28, 0.63, 0.99, 0.99],
+  kernel_pca: [0.17, 0.46, 0.91, 0.22],
+  umap: [0.43, 0.7, 0.8, 0.69],
+  tsne: [0.52, 0.59, 0.82, 0.8],
+  spectral: [null, 0.56, 0.79, 0.44],
+  isomap: [null, 0.56, 0.85, 0.55],
+  pacmap: [0.41, 0.66, 0.8, 0.66],
+};
+
+test("there is a floor for every method and dataset", () => {
+  expect(Object.keys(FLOORS).sort()).toEqual(METHODS.map((m) => m.id).sort());
+  for (const floors of Object.values(FLOORS))
+    expect(floors.length).toBe(DATASETS.length);
+});
+
+for (const { id } of METHODS)
+  DATASETS.forEach((dataset, i) => {
+    const floor = FLOORS[id][i];
+    if (floor === null) return;
+    test(`${id} keeps neighborhoods on ${dataset.id} at the demo's settings`, () => {
+      const { coords } = project(id, dataset, defaultProjection(), wasm);
+      expect(preservation(dataset, coords)).toBeGreaterThan(floor);
+    });
+  });
+
+for (const method of ["spectral", "isomap"] as const)
+  test(`${method} on separated blobs says what to change`, () => {
+    const blobs = DATASETS[0];
+    expect(() => project(method, blobs, defaultProjection(), wasm)).toThrow(
+      /Neighbors at 15 .* Raise Neighbors/,
+    );
+    const options = { ...defaultProjection(), graphNeighbors: 48 };
+    expect(project(method, blobs, options, wasm).coords.length).toBe(
+      2 * blobs.nSamples,
+    );
+  });
+
+test("t-SNE's exaggeration phase never covers the whole run", () => {
+  for (let iterations = 1; iterations <= 2000; iterations++) {
+    const phase = tsneExaggerationIterations(iterations);
+    expect(phase).toBeLessThan(iterations);
+    expect(phase).toBeLessThanOrEqual(250);
+  }
+  expect(tsneExaggerationIterations(250)).toBe(62);
+  expect(tsneExaggerationIterations(1000)).toBe(250);
+});
