@@ -13,6 +13,11 @@ const SYMMETRY_TOLERANCE: f64 = 1e-10;
 /// `I-D^-1/2 W D^-1/2`. Columns are D-orthonormal, not Euclidean-normalized.
 /// Self edges are excluded. The connected graph's trivial eigenvector is dropped.
 /// Eigenvector signs and bases within repeated eigenspaces are arbitrary.
+///
+/// Results are reproducible for the same data, parameters, seed, platform and
+/// build, but not guaranteed bit-identical across platforms (for example
+/// native Linux and WebAssembly give visibly different layouts of equal
+/// quality); see "Reproducibility" in the README.
 #[derive(Debug, Clone)]
 pub struct SpectralEmbedding {
     n_neighbors: usize,

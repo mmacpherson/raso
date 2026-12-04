@@ -19,6 +19,13 @@ use super::error::TsneError;
 /// openTSNE 1.0.4. scikit-learn 1.9.1 resets both when exaggeration ends,
 /// so raso's trajectory just after that phase differs from scikit-learn's;
 /// final results agree with it within seed-to-seed variation.
+///
+/// # Reproducibility
+///
+/// Results are reproducible for the same data, parameters, seed, platform and
+/// build, but not guaranteed bit-identical across platforms (for example
+/// native Linux and WebAssembly give visibly different layouts of equal
+/// quality); see "Reproducibility" in the README.
 #[derive(Clone, Debug)]
 pub struct Tsne {
     n_components: usize,

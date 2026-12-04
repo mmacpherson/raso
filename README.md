@@ -214,7 +214,8 @@ released when it is garbage collected, but collection may come late or not at al
 `Model` is the type of any fitted model.
 
 Fits are synchronous and single-threaded, so run large ones in a Web Worker, as the demo does. After a Rust panic (a
-WebAssembly trap), the module is unusable and every call throws `RasoError` code `Poisoned`; start a fresh worker.
+WebAssembly trap), the module is unusable and every call throws `RasoError` code `Poisoned`; start a fresh worker. A seed reproduces a layout on the same platform, not between the browser and native code; see
+[Reproducibility](#reproducibility).
 
 ## Methods & implementation notes
 
@@ -265,6 +266,13 @@ let pairwise = Pacmap::new().n_neighbors(10).random_state(42).fit_transform(x.vi
 - **HDBSCAN** (`raso::cluster::hdbscan`) implements core distances, mutual-reachability MST, condensed tree construction, EOM/Leaf cluster extraction, soft membership probabilities, and cluster persistence.
 
 Reference provenance and numerical fixtures live in [docs/](docs/) (`tests-pca.md`, `tests-ppca.md`, `tests-mds.md`, `tests-svd-kernel.md`, `tests-manifold.md`, `tests-pacmap.md`).
+
+### Reproducibility
+
+The same data, parameters, seed, platform and build give the same result, and the parallel and serial native builds
+agree. Results are not guaranteed to be bit-identical across platforms: maths libraries differ in the last bit of
+`exp` and `pow`, and for UMAP, t-SNE and spectral embedding that grows into visibly different layouts of equal
+quality (measured between native Linux and WebAssembly). umap-learn has the same property.
 
 ## Development
 
