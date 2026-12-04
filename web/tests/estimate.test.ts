@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from "bun:test";
+import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { DATASETS } from "../src/lib/datasets";
 import {
   CLUSTER_COSTS,
@@ -14,6 +14,11 @@ import {
 } from "../src/lib/estimate";
 import { defaultClustering, defaultProjection, type RunConfig } from "../src/lib/playground";
 import { loadWasm } from "./support/wasm";
+
+// These tests run real fits in WebAssembly. Bun's 5 s default leaves too
+// little room on a loaded machine or CI runner, where they run several times
+// slower than on a quiet one.
+setDefaultTimeout(60_000);
 
 let wasm: Awaited<ReturnType<typeof loadWasm>>;
 beforeAll(async () => {

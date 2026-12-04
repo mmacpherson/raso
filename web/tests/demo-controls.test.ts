@@ -1,13 +1,18 @@
 // Every method setting the demo offers must change the result, or be refused
 // with a message. `support/controls.json` lists the settings; the browser test
 // checks that list against the page.
-import { beforeAll, expect, test } from "bun:test";
+import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { cluster, type ClusterMethod, type ClusterOptions } from "../src/lib/clustering";
 import { DATASETS } from "../src/lib/datasets";
 import { defaultClustering, defaultProjection } from "../src/lib/playground";
 import { project, type ProjectionMethod, type ProjectionOptions } from "../src/lib/projection";
 import controls from "./support/controls.json";
 import { loadWasm } from "./support/wasm";
+
+// These tests run real fits in WebAssembly. Bun's 5 s default leaves too
+// little room on a loaded machine or CI runner, where they run several times
+// slower than on a quiet one.
+setDefaultTimeout(60_000);
 
 let wasm: Awaited<ReturnType<typeof loadWasm>>;
 beforeAll(async () => {
@@ -18,6 +23,7 @@ const dataset = (id: string) => DATASETS.find((d) => d.id === id)!;
 type Change<O> = { data: string; set: Partial<O>; base?: Partial<O> };
 const roll = "swiss-roll";
 const varying = "varying-density";
+const shortTsne = { tsneIter: 100 };
 
 const PROJECTION: Record<string, Record<string, Change<ProjectionOptions>>> = {
   umap: {
@@ -27,11 +33,14 @@ const PROJECTION: Record<string, Record<string, Change<ProjectionOptions>>> = {
     metric: { data: roll, set: { metric: "cosine" } },
     seed: { data: roll, set: { seed: 7 } },
   },
+  // Exact t-SNE is the demo's slowest fit and each case runs two. A setting only
+  // has to reach the fit, so these use short runs; the quality tests cover the
+  // demo's own iteration count.
   tsne: {
-    tsnePerplexity: { data: roll, set: { tsnePerplexity: 10 } },
-    tsneIter: { data: roll, set: { tsneIter: 300 } },
-    metric: { data: roll, set: { metric: "cosine" } },
-    seed: { data: roll, set: { seed: 7 } },
+    tsnePerplexity: { data: roll, base: shortTsne, set: { tsnePerplexity: 10 } },
+    tsneIter: { data: roll, base: shortTsne, set: { tsneIter: 60 } },
+    metric: { data: roll, base: shortTsne, set: { metric: "cosine" } },
+    seed: { data: roll, base: shortTsne, set: { seed: 7 } },
   },
   kernel_pca: {
     kernel: { data: roll, set: { kernel: "cosine" } },
