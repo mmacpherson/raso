@@ -183,14 +183,33 @@ size advisories rather than a 2,000-row cap. Parsing and fitting run in a
 cancellable worker; data is never sent to a server. See [web/README.md](web/README.md)
 for exact preparation semantics and reproducible browser checks.
 
+The demo uses the WebAssembly package in [bindings/wasm/js](bindings/wasm/js), `@mmacpherson/raso`. It is not
+published to npm yet; that is planned for 0.4.0. Build and test it, then the demo:
+
 ```bash
-wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
-cd web
-bun install --frozen-lockfile
-bun test tests
-bun run check
-bun run build
+make test-web   # builds bindings/wasm/js (wasm-pack + TypeScript), tests it, then tests and builds web/
 ```
+
+### JavaScript and TypeScript (WebAssembly)
+
+The package mirrors the Rust API: each estimator has `fit(x, options)`, which returns a model to free, plus a one-shot
+`fitTransform` or `fitPredict`. Data is a row-major `{ data, rows, cols }` matrix (a `Float32Array` or nested arrays are
+converted), options are camelCase objects whose omitted fields keep the Rust defaults, and every error is a `RasoError`
+with a stable `code`.
+
+```ts
+import { init, Umap, Hdbscan } from "@mmacpherson/raso";
+
+await init(); // in Node or Bun, pass the .wasm bytes: init(bytes)
+const x = { data: new Float64Array(rows * cols), rows, cols };
+const umap = Umap.fit(x, { nNeighbors: 15, randomState: 42 });
+const labels = Hdbscan.fitPredict(umap.embedding, { minClusterSize: 5 });
+const projected = umap.transform(newRows);
+umap.free(); // models hold WebAssembly memory; free() is idempotent
+```
+
+Fits are synchronous and single-threaded, so run large ones in a Web Worker, as the demo does. After a Rust panic (a
+WebAssembly trap), the module is unusable and every call throws `RasoError` code `Poisoned`; start a fresh worker.
 
 ## Methods & implementation notes
 
