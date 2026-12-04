@@ -1,7 +1,7 @@
 """Dense dimensionality reduction estimators backed by pure Rust.
 
 All classes accept NumPy-compatible dense input. Sparse matrices are not supported.
-Only SVD, KernelPCA and Isomap support transforming unseen samples.
+PCA, PPCA, TruncatedSVD, KernelPCA, Isomap and UMAP transform unseen samples.
 """
 
 from __future__ import annotations
@@ -16,10 +16,17 @@ from ._input import as_2d_f64, fitted_value
 from ._raso import (
     _IsomapModel,
     _KernelModel,
+    _mds_fit_transform,
     _pacmap_fit_transform,
+    _PcaModel,
+    _PpcaModel,
     _spectral_fit_transform,
     _SvdModel,
+    _tsne_fit_transform,
+    _UmapModel,
 )
+
+Metric = Literal["euclidean", "cosine", "manhattan"]
 
 if TYPE_CHECKING:
     from sklearn.utils import Tags
@@ -54,6 +61,8 @@ class _Estimator:
         return as_2d_f64(X)
 
     def _fitted(self) -> None:
+        # With scikit-learn installed this raises its NotFittedError, which
+        # subclasses ValueError and AttributeError; without it, ValueError.
         if not hasattr(self, "n_features_in_"):
             # Match sklearn's exception when sklearn is available; remain usable
             # without it.
@@ -182,26 +191,63 @@ class SpectralEmbedding(_Transformer):
 
     n_neighbors counts nonself neighbors: scikit-learn's SpectralEmbedding
     counts the point itself, so its value is raso's plus one. Disconnected
-    graphs raise ValueError;
-    increase n_neighbors or embed connected components separately. No out-of-sample
-    transform is defined, matching sklearn's SpectralEmbedding interface.
+    graphs raise ValueError; increase n_neighbors or embed connected components
+    separately. No out-of-sample transform is defined, matching sklearn's
+    SpectralEmbedding interface.
+
+    affinity : {"nearest_neighbors", "precomputed"}, default="nearest_neighbors"
+        "precomputed" treats ``X`` as a square, symmetric, nonnegative affinity
+        matrix with a zero diagonal (asymmetry up to rounding is symmetrised),
+        as scikit-learn's ``affinity="precomputed"``; ``n_neighbors`` is then
+        unused.
+
+    After fitting, ``eigenvalues_`` holds the selected Laplacian eigenvalues in
+    ascending order, ``affinity_matrix_`` the symmetrised affinity and
+    ``normalized_laplacian_`` the matrix ``I - D^-1/2 W D^-1/2``.
     """
 
     embedding_: NDArray[np.float64]
+    eigenvalues_: NDArray[np.float64]
+    affinity_matrix_: NDArray[np.float64]
+    normalized_laplacian_: NDArray[np.float64]
 
-    def __init__(self, *, n_components: int = 2, n_neighbors: int = 5) -> None:
+    def __init__(
+        self,
+        *,
+        n_components: int = 2,
+        n_neighbors: int = 5,
+        affinity: Literal["nearest_neighbors", "precomputed"] = "nearest_neighbors",
+    ) -> None:
         self.n_components = n_components
         self.n_neighbors = n_neighbors
+        self.affinity = affinity
 
     def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
         """Fit to ``X`` and return the embedding; ``y`` is ignored."""
+        if self.affinity not in ("nearest_neighbors", "precomputed"):
+            raise ValueError(
+                f"unknown affinity {self.affinity!r} "
+                "(expected 'nearest_neighbors' or 'precomputed')"
+            )
         arr = self._input(X)
-        scores = _spectral_fit_transform(
-            arr, n_components=self.n_components, n_neighbors=self.n_neighbors
+        scores, eigenvalues, affinity, laplacian = _spectral_fit_transform(
+            arr,
+            n_components=self.n_components,
+            n_neighbors=self.n_neighbors,
+            precomputed=self.affinity == "precomputed",
         )
         self.embedding_ = scores
+        self.eigenvalues_ = eigenvalues
+        self.affinity_matrix_ = affinity
+        self.normalized_laplacian_ = laplacian
         self.n_features_in_ = arr.shape[1]
         return scores
+
+    def __sklearn_tags__(self) -> Tags:
+        """Describe the estimator to scikit-learn; precomputed input is pairwise."""
+        tags = super().__sklearn_tags__()
+        tags.input_tags.pairwise = self.affinity == "precomputed"
+        return tags
 
 
 class Isomap(_Transformer):
@@ -212,10 +258,13 @@ class Isomap(_Transformer):
 
     Disconnected graphs raise ValueError rather than adding artificial bridges.
     Dense all-pairs shortest paths and eigendecomposition require O(n²) memory.
+    After fitting, ``dist_matrix_`` holds the geodesic (shortest-path)
+    distances between training samples, as scikit-learn's Isomap.
     """
 
     embedding_: NDArray[np.float64]
     eigenvalues_: NDArray[np.float64]
+    dist_matrix_: NDArray[np.float64]
     _model: _IsomapModel
 
     def __init__(self, *, n_components: int = 2, n_neighbors: int = 5) -> None:
@@ -232,6 +281,7 @@ class Isomap(_Transformer):
         self._model = model
         self.embedding_ = scores
         self.eigenvalues_ = fitted_value(model.eigenvalues())
+        self.dist_matrix_ = fitted_value(model.geodesic_distances())
         self.n_features_in_ = arr.shape[1]
         return scores
 
@@ -248,6 +298,12 @@ class PaCMAP(_Transformer):
     original three-phase loss with Adam. n_iter is split in a 100:100:250 ratio
     (at least one iteration per phase). Small datasets rebalance pair counts as
     pacmap does.
+
+    num_iters : tuple of three ints, optional
+        The iteration counts of the three weight phases (neighbour, mid-near
+        and further weighting), for example ``(100, 100, 250)``. When given it
+        replaces the split of ``n_iter``, and a phase may be zero; the total must
+        be positive.
 
     apply_pca : bool, default=True
         With more than 100 features, centre the columns and reduce them to 100
@@ -266,9 +322,17 @@ class PaCMAP(_Transformer):
     Results still differ from 0.3.0 where the new pair counts apply: they
     follow pacmap 0.9.1 (half-to-even rounding of ``n_neighbors * ratio`` and
     rebalancing for small n; with the defaults, every n from 3 to 34).
+
+    After fitting, ``pair_neighbors_``, ``pair_mid_near_`` and
+    ``pair_further_`` are the sampled pairs as ``(m, 2)`` index arrays
+    ``[i, j]``, the neighbour pairs in the layout of pacmap's
+    ``pair_neighbors``.
     """
 
     embedding_: NDArray[np.float64]
+    pair_neighbors_: NDArray[np.uintp]
+    pair_mid_near_: NDArray[np.uintp]
+    pair_further_: NDArray[np.uintp]
 
     def __init__(
         self,
@@ -282,6 +346,7 @@ class PaCMAP(_Transformer):
         random_state: int = 0,
         apply_pca: bool = True,
         init: Literal["pca", "random"] = "pca",
+        num_iters: tuple[int, int, int] | None = None,
     ) -> None:
         self.n_components = n_components
         self.n_neighbors = n_neighbors
@@ -292,11 +357,380 @@ class PaCMAP(_Transformer):
         self.random_state = random_state
         self.apply_pca = apply_pca
         self.init = init
+        self.num_iters = num_iters
 
     def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
         """Fit to ``X`` and return the embedding; ``y`` is ignored."""
         arr = self._input(X)
-        scores = _pacmap_fit_transform(arr, **self.get_params())
+        params = self.get_params()
+        if self.num_iters is not None:
+            params["num_iters"] = self._phases(self.num_iters)
+        scores, neighbors, mid_near, further = _pacmap_fit_transform(arr, **params)
         self.embedding_ = scores
+        self.pair_neighbors_ = neighbors
+        self.pair_mid_near_ = mid_near
+        self.pair_further_ = further
         self.n_features_in_ = arr.shape[1]
         return scores
+
+    @staticmethod
+    def _phases(value: object) -> tuple[int, int, int]:
+        """Validate ``num_iters``: three nonnegative integers."""
+        try:
+            phases = tuple(value)  # ty: ignore[invalid-argument-type]
+        except TypeError:
+            raise ValueError("num_iters must be three nonnegative integers") from None
+        if len(phases) != 3 or not all(  # noqa: PLR2004 three phases
+            isinstance(p, (int, np.integer)) and not isinstance(p, bool) and p >= 0
+            for p in phases
+        ):
+            raise ValueError("num_iters must be three nonnegative integers")
+        return (int(phases[0]), int(phases[1]), int(phases[2]))
+
+
+class PCA(_Transformer):
+    """Exact centered PCA (scikit-learn compatible API)."""
+
+    components_: NDArray[np.float64]
+    mean_: NDArray[np.float64]
+    explained_variance_: NDArray[np.float64]
+    explained_variance_ratio_: NDArray[np.float64]
+    _model: _PcaModel
+
+    def __init__(self, *, n_components: int = 2) -> None:
+        self.n_components = n_components
+
+    def _sync(self, model: _PcaModel, arr: NDArray[np.float64]) -> None:
+        self._model = model
+        self.components_ = fitted_value(model.components())
+        self.mean_ = fitted_value(model.mean())
+        self.explained_variance_ = fitted_value(model.explained_variance())
+        self.explained_variance_ratio_ = fitted_value(model.explained_variance_ratio())
+        self.n_features_in_ = arr.shape[1]
+
+    def fit(self, X: ArrayLike, y: object = None) -> PCA:
+        """Fit the model to ``X``; ``y`` is ignored."""
+        arr = self._input(X)
+        model = _PcaModel(n_components=self.n_components)
+        model.fit(arr)
+        self._sync(model, arr)
+        return self
+
+    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the low-dimensional result; ``y`` is ignored."""
+        arr = self._input(X)
+        model = _PcaModel(n_components=self.n_components)
+        scores = model.fit_transform(arr)
+        self._sync(model, arr)
+        return scores
+
+    def transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Project ``X`` with the fitted model."""
+        self._fitted()
+        return self._model.transform(self._input(X))
+
+    def inverse_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Reconstruct observations from scores ``X``."""
+        self._fitted()
+        return self._model.inverse_transform(self._input(X))
+
+
+class PPCA(_Transformer):
+    """Probabilistic PCA (Tipping & Bishop 1999), scikit-learn compatible API.
+
+    ``solver="closed_form"`` (default) computes the maximum-likelihood
+    solution from an eigendecomposition; ``solver="em"`` fits the same model by
+    expectation maximization without forming a feature-by-feature or
+    sample-by-sample matrix, for inputs where both dimensions are large.
+    ``max_iter``, ``tol`` and ``random_state`` are validated for both solvers
+    but only EM uses them. After fitting, ``solver_used_``, ``stop_reason_``
+    (``"converged"``, ``"stalled"`` or ``"max_iter"``), ``converged_``,
+    ``n_iter_`` (zero for the closed form) and ``log_likelihood_history_``
+    report how the fit ended; an EM fit that reached ``max_iter`` returns its
+    last accepted parameters with ``converged_`` false.
+
+    Covariance and noise use divisor ``n`` (maximum likelihood), whereas
+    ``PCA`` uses ``n - 1``, as do scikit-learn's PCA and MultivariateStats.jl's
+    PPCA. ``transform`` returns posterior latent means; ``inverse_transform``
+    is the optimal reconstruction, so a round trip equals PCA's projection onto
+    the principal subspace; ``observation_mean`` is the generative mapping
+    ``z @ components_ + mean_``, which shrinks toward the mean.
+    """
+
+    components_: NDArray[np.float64]
+    mean_: NDArray[np.float64]
+    noise_variance_: float
+    solver_used_: str
+    stop_reason_: str
+    converged_: bool
+    n_iter_: int
+    log_likelihood_history_: NDArray[np.float64]
+    _model: _PpcaModel
+
+    def __init__(
+        self,
+        *,
+        n_components: int = 2,
+        max_iter: int = 500,
+        tol: float = 1e-6,
+        random_state: int = 0,
+        solver: Literal["closed_form", "em"] = "closed_form",
+    ) -> None:
+        self.n_components = n_components
+        self.max_iter = max_iter
+        self.tol = tol
+        self.random_state = random_state
+        self.solver = solver
+
+    def _new_model(self) -> _PpcaModel:
+        return _PpcaModel(
+            n_components=self.n_components,
+            max_iter=self.max_iter,
+            tol=self.tol,
+            random_state=self.random_state,
+            solver=self.solver,
+        )
+
+    def _sync(self, model: _PpcaModel, arr: NDArray[np.float64]) -> None:
+        self._model = model
+        self.components_ = fitted_value(model.components())
+        self.mean_ = fitted_value(model.mean())
+        self.noise_variance_ = fitted_value(model.noise_variance())
+        self.solver_used_ = fitted_value(model.solver_used())
+        self.stop_reason_ = fitted_value(model.stop_reason())
+        self.converged_ = fitted_value(model.converged())
+        self.n_iter_ = fitted_value(model.n_iter())
+        self.log_likelihood_history_ = fitted_value(model.log_likelihood_history())
+        self.n_features_in_ = arr.shape[1]
+
+    def fit(self, X: ArrayLike, y: object = None) -> PPCA:
+        """Fit the model to ``X``; ``y`` is ignored."""
+        arr = self._input(X)
+        model = self._new_model()
+        model.fit(arr)
+        self._sync(model, arr)
+        return self
+
+    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the posterior latent means; ``y`` is ignored."""
+        arr = self._input(X)
+        model = self._new_model()
+        latent = model.fit_transform(arr)
+        self._sync(model, arr)
+        return latent
+
+    def transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Project ``X`` with the fitted model."""
+        self._fitted()
+        return self._model.transform(self._input(X))
+
+    def inverse_transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Reconstruct observations from scores ``X``."""
+        self._fitted()
+        return self._model.inverse_transform(self._input(X))
+
+    def observation_mean(self, Z: ArrayLike) -> NDArray[np.float64]:
+        """Mean of the model's observation distribution at latent points Z."""
+        self._fitted()
+        return self._model.observation_mean(self._input(Z))
+
+
+class MDS(_Transformer):
+    """Classical multidimensional scaling."""
+
+    embedding_: NDArray[np.float64]
+    eigenvalues_: NDArray[np.float64]
+
+    def __init__(
+        self,
+        *,
+        n_components: int = 2,
+        dissimilarity: Literal["euclidean", "precomputed"] = "euclidean",
+    ) -> None:
+        self.n_components = n_components
+        self.dissimilarity = dissimilarity
+
+    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the low-dimensional result; ``y`` is ignored."""
+        if self.dissimilarity not in ("euclidean", "precomputed"):
+            raise ValueError(
+                f"unknown dissimilarity {self.dissimilarity!r} "
+                "(expected 'euclidean' or 'precomputed')"
+            )
+        arr = self._input(X)
+        emb, evals = _mds_fit_transform(
+            arr,
+            n_components=self.n_components,
+            precomputed=self.dissimilarity == "precomputed",
+        )
+        self.embedding_ = emb
+        self.eigenvalues_ = evals
+        self.n_features_in_ = arr.shape[1]
+        return emb
+
+    def __sklearn_tags__(self) -> Tags:
+        """Describe the estimator to scikit-learn; precomputed input is pairwise."""
+        tags = super().__sklearn_tags__()
+        tags.input_tags.pairwise = self.dissimilarity == "precomputed"
+        return tags
+
+
+class TSNE(_Transformer):
+    """Exact t-SNE (van der Maaten & Hinton, 2008).
+
+    ``early_exaggeration_iter`` (default 250, as in scikit-learn) is the length
+    of the early-exaggeration phase; if ``n_iter`` is at or below it, every
+    iteration is exaggerated. scikit-learn rejects ``max_iter < 250``.
+
+    ``init`` is ``"random"`` (default: Gaussian start with standard deviation
+    1e-4, seeded by ``random_state``) or an array of shape
+    ``(n_samples, n_components)`` used as given; with an array,
+    ``random_state`` has no effect.
+
+    Difference from scikit-learn: momentum and adaptive gains carry over from
+    the early-exaggeration phase into the main phase, as in van der Maaten's
+    reference implementations and openTSNE; scikit-learn resets them. The
+    trajectory just after exaggeration therefore differs from scikit-learn's;
+    final results agree within seed-to-seed variation.
+
+    Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
+    vector and 0 from another zero vector.
+    """
+
+    embedding_: NDArray[np.float64]
+    kl_divergence_: float
+
+    def __init__(
+        self,
+        *,
+        n_components: int = 2,
+        perplexity: float = 30.0,
+        learning_rate: float = 200.0,
+        n_iter: int = 1000,
+        early_exaggeration: float = 12.0,
+        early_exaggeration_iter: int = 250,
+        metric: Metric = "euclidean",
+        random_state: int | None = None,
+        init: str | ArrayLike = "random",
+    ) -> None:
+        self.n_components = n_components
+        self.perplexity = perplexity
+        self.learning_rate = learning_rate
+        self.n_iter = n_iter
+        self.early_exaggeration = early_exaggeration
+        self.early_exaggeration_iter = early_exaggeration_iter
+        self.init = init
+        self.metric = metric
+        self.random_state = random_state
+
+    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the low-dimensional result; ``y`` is ignored."""
+        if isinstance(self.init, str):
+            if self.init != "random":
+                raise ValueError(
+                    f"init must be 'random' or an array, got {self.init!r}"
+                )
+            init = None
+        else:
+            init = as_2d_f64(self.init)
+        arr = self._input(X)
+        emb, kl = _tsne_fit_transform(
+            arr,
+            n_components=self.n_components,
+            perplexity=self.perplexity,
+            learning_rate=self.learning_rate,
+            n_iter=self.n_iter,
+            early_exaggeration=self.early_exaggeration,
+            early_exaggeration_iter=self.early_exaggeration_iter,
+            metric=self.metric,
+            random_state=self.random_state,
+            init=init,
+        )
+        self.embedding_ = emb
+        self.kl_divergence_ = kl
+        self.n_features_in_ = arr.shape[1]
+        return emb
+
+
+class UMAP(_Transformer):
+    """UMAP dimensionality reduction (scikit-learn compatible API).
+
+    Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
+    vector and 0 from another zero vector.
+
+    ``n_neighbors`` must be less than the number of samples; raso raises
+    ``ValueError`` where umap-learn warns and truncates it to
+    ``n_samples - 1``.
+
+    ``init="spectral"`` (default) starts from umap-learn's spectral layout;
+    ``init="random"`` starts from uniform random coordinates. After fitting,
+    ``init_used_`` is the start actually used: ``"random"`` for
+    ``init="random"``; for ``init="spectral"``, ``"spectral"``, or ``"random"``
+    if that layout fell back
+    to uniform random coordinates because an eigensolver failed or did not
+    converge (for the whole graph, a component large enough to need one, or
+    the component centroids) or the whole graph has fewer than
+    ``n_components + 1`` points. Components of a disconnected graph too small
+    for a spectral layout (fewer than ``2 * n_components`` points) are always
+    placed at random around their centre, as in umap-learn; that does not
+    change ``init_used_``.
+    """
+
+    embedding_: NDArray[np.float64]
+    init_used_: str
+    _model: _UmapModel
+
+    def __init__(
+        self,
+        *,
+        n_neighbors: int = 15,
+        n_components: int = 2,
+        min_dist: float = 0.1,
+        spread: float = 1.0,
+        metric: Metric = "euclidean",
+        n_epochs: int | None = None,
+        learning_rate: float = 1.0,
+        negative_sample_rate: int = 5,
+        random_state: int | None = None,
+        init: Literal["spectral", "random"] = "spectral",
+    ) -> None:
+        self.n_neighbors = n_neighbors
+        self.n_components = n_components
+        self.min_dist = min_dist
+        self.spread = spread
+        self.metric = metric
+        self.n_epochs = n_epochs
+        self.learning_rate = learning_rate
+        self.negative_sample_rate = negative_sample_rate
+        self.random_state = random_state
+        self.init = init
+
+    def _new_model(self) -> _UmapModel:
+        return _UmapModel(
+            n_neighbors=self.n_neighbors,
+            n_components=self.n_components,
+            min_dist=self.min_dist,
+            spread=self.spread,
+            metric=self.metric,
+            n_epochs=self.n_epochs,
+            learning_rate=self.learning_rate,
+            negative_sample_rate=self.negative_sample_rate,
+            random_state=self.random_state,
+            init=self.init,
+        )
+
+    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
+        """Fit the UMAP model to ``X`` and return the embedding; ``y`` is ignored."""
+        arr = self._input(X)
+        model = self._new_model()
+        emb = model.fit_transform(arr)
+        self._model = model
+        self.embedding_ = emb
+        self.init_used_ = fitted_value(model.init_used())
+        self.n_features_in_ = arr.shape[1]
+        return emb
+
+    def transform(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Project new points ``X`` into the fitted embedding space."""
+        self._fitted()
+        return self._model.transform(self._input(X))

@@ -9,6 +9,7 @@ use raso::cluster::hdbscan::{
 use raso::projection::mds::Mds as RustMds;
 use raso::projection::pca::{
     Pca as RustPca, PcaModel as RustPcaModel, Ppca as RustPpca, PpcaModel as RustPpcaModel,
+    PpcaSolver, PpcaStop,
 };
 
 /// The message of the `NotFitted` errors that the Rust crate no longer has;
@@ -79,7 +80,7 @@ impl PyUmapModel {
 #[pymethods]
 impl PyUmapModel {
     #[new]
-    #[pyo3(signature = (n_neighbors=15, n_components=2, min_dist=0.1, spread=1.0, metric="euclidean", n_epochs=None, learning_rate=1.0, negative_sample_rate=5, random_state=None))]
+    #[pyo3(signature = (n_neighbors=15, n_components=2, min_dist=0.1, spread=1.0, metric="euclidean", n_epochs=None, learning_rate=1.0, negative_sample_rate=5, random_state=None, init="spectral"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         n_neighbors: usize,
@@ -91,8 +92,18 @@ impl PyUmapModel {
         learning_rate: f64,
         negative_sample_rate: usize,
         random_state: Option<u64>,
+        init: &str,
     ) -> PyResult<Self> {
         let metric = parse_umap_metric(metric)?;
+        let init = match init {
+            "spectral" => UmapInit::Spectral,
+            "random" => UmapInit::Random,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "init must be 'spectral' or 'random', got {other:?}"
+                )));
+            }
+        };
         let mut model = RustUmap::new()
             .n_neighbors(n_neighbors)
             .n_components(n_components)
@@ -100,7 +111,8 @@ impl PyUmapModel {
             .spread(spread)
             .metric(metric)
             .learning_rate(learning_rate)
-            .negative_sample_rate(negative_sample_rate);
+            .negative_sample_rate(negative_sample_rate)
+            .init(init);
         if let Some(epochs) = n_epochs {
             model = model.n_epochs(epochs);
         }
@@ -121,7 +133,7 @@ impl PyUmapModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let embedding = model.embedding().to_owned();
         self.model = Some(model);
@@ -132,7 +144,7 @@ impl PyUmapModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         self.model = Some(model);
         Ok(())
@@ -146,7 +158,7 @@ impl PyUmapModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let embedding = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(embedding.into_pyarray(py))
     }
@@ -195,7 +207,7 @@ impl PyPcaModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         self.model = Some(model);
         Ok(())
@@ -209,7 +221,7 @@ impl PyPcaModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let (model, scores) = py
-            .allow_threads(|| {
+            .detach(|| {
                 let model = params.fit(owned.view())?;
                 let scores = model.transform(owned.view())?;
                 Ok::<_, raso::projection::pca::PcaError>((model, scores))
@@ -227,7 +239,7 @@ impl PyPcaModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let scores = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(scores.into_pyarray(py))
     }
@@ -240,7 +252,7 @@ impl PyPcaModel {
         let model = self.fitted()?;
         let owned = scores.as_array().to_owned();
         let recon = py
-            .allow_threads(|| model.inverse_transform(owned.view()))
+            .detach(|| model.inverse_transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(recon.into_pyarray(py))
     }
@@ -287,23 +299,39 @@ impl PyPpcaModel {
 #[pymethods]
 impl PyPpcaModel {
     #[new]
-    #[pyo3(signature = (n_components=2, max_iter=500, tol=1e-6, random_state=0))]
-    fn new(n_components: usize, max_iter: usize, tol: f64, random_state: u64) -> Self {
-        Self {
+    #[pyo3(signature = (n_components=2, max_iter=500, tol=1e-6, random_state=0, solver="closed_form"))]
+    fn new(
+        n_components: usize,
+        max_iter: usize,
+        tol: f64,
+        random_state: u64,
+        solver: &str,
+    ) -> PyResult<Self> {
+        let solver = match solver {
+            "closed_form" => PpcaSolver::ClosedForm,
+            "em" => PpcaSolver::Em,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "solver must be 'closed_form' or 'em', got {other:?}"
+                )));
+            }
+        };
+        Ok(Self {
             params: RustPpca::new()
                 .n_components(n_components)
                 .max_iter(max_iter)
                 .tol(tol)
-                .random_state(random_state),
+                .random_state(random_state)
+                .solver(solver),
             model: None,
-        }
+        })
     }
 
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         self.model = Some(model);
         Ok(())
@@ -317,7 +345,7 @@ impl PyPpcaModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let (model, latent) = py
-            .allow_threads(|| {
+            .detach(|| {
                 let model = params.fit(owned.view())?;
                 let latent = model.transform(owned.view())?;
                 Ok::<_, raso::projection::pca::PpcaError>((model, latent))
@@ -335,7 +363,7 @@ impl PyPpcaModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let latent = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(latent.into_pyarray(py))
     }
@@ -348,7 +376,7 @@ impl PyPpcaModel {
         let model = self.fitted()?;
         let owned = latent.as_array().to_owned();
         let recon = py
-            .allow_threads(|| model.inverse_transform(owned.view()))
+            .detach(|| model.inverse_transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(recon.into_pyarray(py))
     }
@@ -361,7 +389,7 @@ impl PyPpcaModel {
         let model = self.fitted()?;
         let owned = latent.as_array().to_owned();
         let generated = py
-            .allow_threads(|| model.observation_mean(owned.view()))
+            .detach(|| model.observation_mean(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(generated.into_pyarray(py))
     }
@@ -380,6 +408,37 @@ impl PyPpcaModel {
 
     fn noise_variance(&self) -> Option<f64> {
         self.model.as_ref().map(RustPpcaModel::noise_variance)
+    }
+
+    /// "closed_form" or "em": the solver that produced the fitted model.
+    fn solver_used(&self) -> Option<&'static str> {
+        self.model.as_ref().map(|m| match m.solver_used() {
+            PpcaSolver::Em => "em",
+            _ => "closed_form",
+        })
+    }
+
+    /// "converged", "stalled" or "max_iter": why the fit stopped.
+    fn stop_reason(&self) -> Option<&'static str> {
+        self.model.as_ref().map(|m| match m.stop_reason() {
+            PpcaStop::Stalled => "stalled",
+            PpcaStop::MaxIter => "max_iter",
+            _ => "converged",
+        })
+    }
+
+    fn converged(&self) -> Option<bool> {
+        self.model.as_ref().map(RustPpcaModel::converged)
+    }
+
+    fn n_iter(&self) -> Option<usize> {
+        self.model.as_ref().map(RustPpcaModel::n_iter)
+    }
+
+    fn log_likelihood_history<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
+        self.model
+            .as_ref()
+            .map(|m| m.log_likelihood_history().to_owned().into_pyarray(py))
     }
 }
 
@@ -416,7 +475,7 @@ fn _hdbscan_fit<'py>(
 
     let owned = data.as_array().to_owned();
     let result = py
-        .allow_threads(|| model.fit(owned.view()))
+        .detach(|| model.fit(owned.view()))
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
 
     let probabilities = result.probabilities().to_owned().into_pyarray(py);
@@ -440,7 +499,7 @@ fn _mds_fit_transform<'py>(
 ) -> PyResult<MdsFitTuple<'py>> {
     let owned = data.as_array().to_owned();
     let (embedding, eigenvalues) = py
-        .allow_threads(|| {
+        .detach(|| {
             let params = RustMds::new().n_components(n_components);
             let model = if precomputed {
                 params.fit_distances(owned.view())?
@@ -487,7 +546,7 @@ fn _tsne_fit_transform<'py>(
     }
     let owned = data.as_array().to_owned();
     let (embedding, kl) = py
-        .allow_threads(|| {
+        .detach(|| {
             let fitted = model.fit(owned.view())?;
             let kl = fitted.kl_divergence();
             Ok::<_, raso::projection::tsne::TsneError>((fitted.into_embedding(), kl))

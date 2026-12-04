@@ -54,7 +54,7 @@ kpca = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
 pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
 
-All 15 estimators (`PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`, `SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, `HDBSCAN`, `KMeans`, `DBSCAN`, `AgglomerativeClustering`, `GaussianMixture`) accept dense NumPy-compatible array-like inputs and follow a scikit-learn-compatible API (`fit`, `fit_transform`, `transform`, `fit_predict`, `get_params`, `set_params`, cloning/pipeline protocol) without requiring `scikit-learn` at runtime.
+All 15 estimators (`PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`, `SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, `HDBSCAN`, `KMeans`, `DBSCAN`, `AgglomerativeClustering`, `GaussianMixture`) accept dense NumPy-compatible array-like inputs and follow scikit-learn's estimator protocol without requiring `scikit-learn` at runtime: `fit`, `get_params` and `set_params`, cloning with `sklearn.base.clone`, `__sklearn_tags__`, and fitted attributes (ending in `_`, plus `n_features_in_`) that exist only after fitting. Projections also have `fit_transform`, and `PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `Isomap` and `UMAP` have `transform` for new samples; clusterers have `fit_predict`, and `KMeans` and `GaussianMixture` have `predict`.
 
 ### Rust
 
@@ -146,6 +146,26 @@ From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `K
 
 Models with an embedding or labels also have a consuming `into_embedding()` or `into_labels()`, so the result can be taken without a copy.
 
+Python changes in 0.4:
+
+- **`GaussianMixture` seeds with 0 by default** (`random_state=None` meant seed 42 in 0.3.0), matching the Rust default. Pass `random_state=42` to reproduce a 0.3.0 fit. `KMeans` still uses 42.
+- `PCA`, `PPCA`, `MDS`, `TSNE`, `UMAP` and `HDBSCAN` now follow the same estimator protocol as the other nine classes: `get_params`, `set_params`, `sklearn.base.clone` and `__sklearn_tags__`. `HDBSCAN` is a clusterer for scikit-learn, and precomputed `MDS` and `SpectralEmbedding` are tagged pairwise. On those six classes this changes four behaviours, as in scikit-learn:
+  1. Fitted attributes such as `components_` or `init_used_` do not exist before `fit`; in 0.3.0 they were `None`.
+  2. Parameters are validated when fitting, not in the constructor. For example, `UMAP(metric="bad")` raises at `fit`, and `PCA(n_components=-1)` raises its `OverflowError` at `fit`.
+  3. Setting a parameter attribute after construction (`pca.n_components = 3`, or `set_params`) takes effect at the next `fit`. In 0.3.0, `PCA`, `PPCA` and `UMAP` built their native model in the constructor and ignored such changes.
+  4. A method that needs a fitted model (`transform`, `inverse_transform`, `observation_mean`), called before `fit`, raises `NotFittedError("Estimator is not fitted")` instead of `ValueError("model has not been fitted")`. With scikit-learn installed this is `sklearn.exceptions.NotFittedError`, which subclasses both `ValueError` and `AttributeError`, so `except ValueError` still catches it. Without scikit-learn it is a plain `ValueError`. Code that matched the old message text needs updating.
+- `HDBSCAN` rejects complex input with `ValueError("Complex data is not supported")`, as the other clusterers do. In 0.3.0 it converted such input with NumPy's `ComplexWarning`, dropping the imaginary part.
+- New parameters:
+  - `UMAP(init="spectral" | "random")`;
+  - `PPCA(solver="closed_form" | "em")`;
+  - `PaCMAP(num_iters=(a, b, c))` for explicit phase lengths;
+  - `SpectralEmbedding(affinity="nearest_neighbors" | "precomputed")`.
+- New fitted attributes:
+  - `PPCA`: `solver_used_`, `stop_reason_`, `converged_`, `n_iter_`, `log_likelihood_history_`;
+  - `SpectralEmbedding`: `eigenvalues_`, `affinity_matrix_`, `normalized_laplacian_`;
+  - `Isomap`: `dist_matrix_`;
+  - `PaCMAP`: `pair_neighbors_`, `pair_mid_near_`, `pair_further_`.
+
 ## Browser playground
 
 The [Pages demo](https://mmacpherson.github.io/raso/) offers **Single method** and
@@ -212,7 +232,7 @@ let pairwise = Pacmap::new().n_neighbors(10).random_state(42).fit_transform(x.vi
 - **Kernel PCA** centers an RBF, polynomial, or cosine Gram matrix. Positive modes yield nonlinear coordinates; requested zero modes are zero-filled. Out-of-sample `transform` uses the training kernel means. Python defaults `gamma=None` to `1/n_features`; Rust defaults to `gamma=1`. Cost `O(n² d + n³)`, memory `O(n² + n d)`.
 - **Spectral embedding** uses the symmetrized directed kNN connectivity graph, `W = (A + Aᵀ)/2`, excluding self edges. It solves the normalized Laplacian and returns `D⁻¹ᐟ²u` for the smallest nontrivial modes, omitting the connected graph's trivial mode. `KnnGraph`, `affinity()`, and `normalized_laplacian()` are available for reuse. No out-of-sample transform is defined.
 - **Isomap** uses a union kNN distance graph, exact all-pairs shortest paths, and classical MDS. Out-of-sample `transform` extends geodesics through nearest training neighbors and projects into the fitted MDS axes. Spectral embedding and Isomap both reject disconnected graphs: increase neighbors or analyze components separately. Both use dense `O(n²)` storage and bounded `O(n³)` work.
-- **PaCMAP** uses exact locally scaled nearest neighbors, second-of-six mid-near sampling, and non-neighbor further pairs with the original three-phase rational losses and Adam (`[100, 100, 250]` default iterations; Python/WASM total `n_iter` scales in the `100:100:250` ratio). Seeded Gaussian initialization and `f64` arithmetic are deterministic.
+- **PaCMAP** uses exact locally scaled nearest neighbors, second-of-six mid-near sampling, and non-neighbor further pairs with the original three-phase rational losses and Adam (`[100, 100, 250]` default iterations; Python/WASM total `n_iter` scales in the `100:100:250` ratio, and Python's `num_iters` sets the three phases directly). Seeded Gaussian initialization and `f64` arithmetic are deterministic.
 
 ### t-SNE, UMAP, and HDBSCAN
 

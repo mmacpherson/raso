@@ -38,7 +38,7 @@ impl PySvdModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let (model, y) = py
-            .allow_threads(|| {
+            .detach(|| {
                 let model = params.fit(owned.view())?;
                 let y = model.transform(owned.view())?;
                 Ok::<_, raso::projection::pca::SvdError>((model, y))
@@ -55,7 +55,7 @@ impl PySvdModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -67,7 +67,7 @@ impl PySvdModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.inverse_transform(owned.view()))
+            .detach(|| model.inverse_transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -139,7 +139,7 @@ impl PyKernelModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(value_error)?;
         let y = model.embedding().to_owned();
         self.model = Some(model);
@@ -153,7 +153,7 @@ impl PyKernelModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -196,7 +196,7 @@ impl PyIsomapModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(value_error)?;
         let y = model.embedding().to_owned();
         self.model = Some(model);
@@ -210,7 +210,7 @@ impl PyIsomapModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -219,29 +219,54 @@ impl PyIsomapModel {
             .as_ref()
             .map(|m| m.eigenvalues().to_owned().into_pyarray(py))
     }
+    fn geodesic_distances<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
+        self.model
+            .as_ref()
+            .map(|m| m.geodesic_distances().to_owned().into_pyarray(py))
+    }
 }
 
 #[pyfunction]
-#[pyo3(signature=(data,n_components=2,n_neighbors=5))]
+#[pyo3(signature=(data,n_components=2,n_neighbors=5,precomputed=false))]
 fn _spectral_fit_transform<'py>(
     py: Python<'py>,
     data: PyReadonlyArray2<'py, f64>,
     n_components: usize,
     n_neighbors: usize,
-) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    precomputed: bool,
+) -> PyResult<SpectralTuple<'py>> {
     let owned = data.as_array().to_owned();
-    let y = py
-        .allow_threads(|| {
-            raso::projection::manifold::SpectralEmbedding::new()
+    let model = py
+        .detach(|| {
+            let params = raso::projection::manifold::SpectralEmbedding::new()
                 .n_components(n_components)
-                .n_neighbors(n_neighbors)
-                .fit_transform(owned.view())
+                .n_neighbors(n_neighbors);
+            if precomputed {
+                params.fit_affinity(owned.view())
+            } else {
+                params.fit(owned.view())
+            }
         })
         .map_err(value_error)?;
-    Ok(y.into_pyarray(py))
+    let eigenvalues = model.eigenvalues().to_owned().into_pyarray(py);
+    let affinity = model.affinity().to_owned().into_pyarray(py);
+    let laplacian = model.normalized_laplacian().to_owned().into_pyarray(py);
+    Ok((
+        model.into_embedding().into_pyarray(py),
+        eigenvalues,
+        affinity,
+        laplacian,
+    ))
 }
+/// Embedding, eigenvalues, affinity and normalized Laplacian.
+type SpectralTuple<'py> = (
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray1<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+);
 #[pyfunction]
-#[pyo3(signature=(data,n_components=2,n_neighbors=10,n_iter=450,learning_rate=1.0,mn_ratio=0.5,fp_ratio=2.0,random_state=0,apply_pca=true,init="pca"))]
+#[pyo3(signature=(data,n_components=2,n_neighbors=10,n_iter=450,learning_rate=1.0,mn_ratio=0.5,fp_ratio=2.0,random_state=0,apply_pca=true,init="pca",num_iters=None))]
 #[allow(clippy::too_many_arguments)]
 fn _pacmap_fit_transform<'py>(
     py: Python<'py>,
@@ -255,34 +280,59 @@ fn _pacmap_fit_transform<'py>(
     random_state: u64,
     apply_pca: bool,
     init: &str,
-) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    num_iters: Option<[usize; 3]>,
+) -> PyResult<PacmapTuple<'py>> {
     let init = match init {
         "pca" => raso::projection::pacmap::PacmapInit::Pca,
         "random" => raso::projection::pacmap::PacmapInit::Random,
         _ => return Err(value_error("init must be 'pca' or 'random'")),
     };
-    if n_iter < 3 {
-        return Err(value_error("PaCMAP needs at least three iterations"));
-    }
-    let first = (n_iter / 9 * 2 + (n_iter % 9) * 2 / 9).max(1);
+    // Explicit phase lengths are passed through; otherwise n_iter is split
+    // 100:100:250 with at least one iteration per phase.
+    let phases = match num_iters {
+        Some(phases) => phases,
+        None => {
+            if n_iter < 3 {
+                return Err(value_error("PaCMAP needs at least three iterations"));
+            }
+            let first = (n_iter / 9 * 2 + (n_iter % 9) * 2 / 9).max(1);
+            [first, first, n_iter - 2 * first]
+        }
+    };
     let owned = data.as_array().to_owned();
-    let y = py
-        .allow_threads(|| {
+    let model = py
+        .detach(|| {
             raso::projection::pacmap::Pacmap::new()
                 .n_components(n_components)
                 .n_neighbors(n_neighbors)
-                .num_iters([first, first, n_iter - 2 * first])
+                .num_iters(phases)
                 .learning_rate(learning_rate)
                 .mn_ratio(mn_ratio)
                 .fp_ratio(fp_ratio)
                 .random_state(random_state)
                 .apply_pca(apply_pca)
                 .init(init)
-                .fit_transform(owned.view())
+                .fit(owned.view())
         })
         .map_err(value_error)?;
-    Ok(y.into_pyarray(py))
+    let pairs = model.pairs();
+    let neighbors = pairs.neighbors().to_owned().into_pyarray(py);
+    let mid_near = pairs.mid_near().to_owned().into_pyarray(py);
+    let further = pairs.further().to_owned().into_pyarray(py);
+    Ok((
+        model.into_embedding().into_pyarray(py),
+        neighbors,
+        mid_near,
+        further,
+    ))
 }
+/// Embedding, then the neighbour, mid-near and further pairs as `(m, 2)` index arrays.
+type PacmapTuple<'py> = (
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<usize>>,
+    Bound<'py, PyArray2<usize>>,
+    Bound<'py, PyArray2<usize>>,
+);
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySvdModel>()?;
     m.add_class::<PyKernelModel>()?;
