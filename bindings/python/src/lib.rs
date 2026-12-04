@@ -466,8 +466,9 @@ fn _tsne_fit_transform<'py>(
     let owned = data.as_array().to_owned();
     let (embedding, kl) = py
         .allow_threads(|| {
-            let emb = model.fit_transform(owned.view())?;
-            Ok::<_, raso::projection::tsne::TsneError>((emb, model.kl_divergence().unwrap_or(0.0)))
+            let fitted = model.fit(owned.view())?;
+            let kl = fitted.kl_divergence();
+            Ok::<_, raso::projection::tsne::TsneError>((fitted.into_embedding(), kl))
         })
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok((embedding.into_pyarray(py), kl))

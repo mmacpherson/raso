@@ -194,18 +194,15 @@ struct Fits {
 fn fits(fixture: &Value) -> Fits {
     let x = matrix(&fixture["data"]);
     let one = |seed: u64| {
-        let mut model = Tsne::new()
+        let model = Tsne::new()
             .perplexity(real(fixture, "perplexity"))
             .learning_rate(real(fixture, "learning_rate"))
             .n_iter(count(fixture, "iterations"))
             .random_state(seed);
         let y = model.fit_transform(x.view()).expect("fit");
+        let model = model.fit(x.view()).expect("fit");
         let m = measure(&x, &y, count(fixture, "neighbors"));
-        (
-            m.trustworthiness,
-            m.preservation,
-            model.kl_divergence().unwrap(),
-        )
+        (m.trustworthiness, m.preservation, model.kl_divergence())
     };
     let results: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..10).map(|seed| scope.spawn(move || one(seed))).collect();
@@ -308,13 +305,13 @@ fn sklearn_more_iterations_lower_the_kl_divergence() {
     let kl: Vec<f64> = [300, 350]
         .into_iter()
         .map(|iterations| {
-            let mut model = Tsne::new()
+            let model = Tsne::new()
                 .perplexity(10.0)
                 .learning_rate(100.0)
                 .n_iter(iterations)
                 .random_state(0);
-            model.fit_transform(x.view()).unwrap();
-            model.kl_divergence().unwrap()
+            let model = model.fit(x.view()).unwrap();
+            model.kl_divergence()
         })
         .collect();
     assert!(kl[1] <= kl[0], "KL after 300 and 350 iterations: {kl:?}");
@@ -413,13 +410,13 @@ fn sklearn_reduction_to_one_component() {
 /// `test_kl_divergence_not_nan`, exact method.
 #[test]
 fn sklearn_kl_divergence_is_reported_at_any_iteration_count() {
-    let mut model = Tsne::new()
+    let model = Tsne::new()
         .perplexity(2.0)
         .learning_rate(100.0)
         .n_iter(503)
         .random_state(0);
-    model.fit_transform(normal(50, 2, 104).view()).unwrap();
-    assert!(!model.kl_divergence().unwrap().is_nan());
+    let model = model.fit(normal(50, 2, 104).view()).unwrap();
+    assert!(!model.kl_divergence().is_nan());
 }
 
 /// `test_accessible_kl_divergence`: the reported value is the divergence of the
@@ -427,8 +424,9 @@ fn sklearn_kl_divergence_is_reported_at_any_iteration_count() {
 #[test]
 fn sklearn_reported_kl_divergence_matches_the_embedding() {
     let x = normal(50, 2, 105);
-    let mut model = Tsne::new().n_iter(500).random_state(0);
+    let model = Tsne::new().n_iter(500).random_state(0);
     let y = model.fit_transform(x.view()).unwrap();
+    let model = model.fit(x.view()).unwrap();
     let p = joint_probabilities(x.view(), 30.0, DistanceMetric::Euclidean);
     let kernel = Array2::from_shape_fn((50, 50), |(i, j)| {
         let d = &y.row(i) - &y.row(j);
@@ -441,7 +439,7 @@ fn sklearn_reported_kl_divergence_matches_the_embedding() {
         .filter(|&(&p, _)| p > 0.0)
         .map(|(&p, &k)| p * (p / (k / total).max(1e-12)).ln())
         .sum();
-    close("KL divergence", model.kl_divergence().unwrap(), kl, 1.5e-5);
+    close("KL divergence", model.kl_divergence(), kl, 1.5e-5);
 }
 
 /// `test_uniform_grid`, exact method (lines 869-905 at 1.9.1). When a seed fails
@@ -566,14 +564,14 @@ fn opentsne_heavily_duplicated_rows_work() {
 /// Three points started at `-s`, 0 and `s` on a line, left there (the gradient
 /// is negligible at these distances).
 fn from_extreme_start(s: f64, iterations: usize) -> Result<f64, TsneError> {
-    let mut model = Tsne::new()
+    let model = Tsne::new()
         .n_components(1)
         .perplexity(2.0)
         .n_iter(iterations)
         .early_exaggeration_iter(0)
         .initial_embedding(array![[-s], [0.0], [s]]);
-    model.fit_transform(array![[0.0], [1.0], [2.0]].view())?;
-    Ok(model.kl_divergence().expect("fitted"))
+    let model = model.fit(array![[0.0], [1.0], [2.0]].view())?;
+    Ok(model.kl_divergence())
 }
 
 /// The divergence at any large `s`: the Student-t weights are then in the ratios

@@ -14,4 +14,4 @@ pub mod tsne;
 pub use affinity::joint_probabilities;
 pub use distance::DistanceMetric;
 pub use error::TsneError;
-pub use tsne::Tsne;
+pub use tsne::{Tsne, TsneModel};
