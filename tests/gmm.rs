@@ -41,12 +41,12 @@ fn model(t: CovarianceType, k: usize) -> GaussianMixture {
 fn one_component_closed_form_gaussian_all_covariances() {
     let x = sample();
     for t in TYPES {
-        let mut g = model(t, 1);
-        g.fit(x.view()).unwrap();
+        let g = model(t, 1);
+        let g = g.fit(x.view()).unwrap();
         assert!(g.converged());
-        assert!(g.n_iter().unwrap() > 0);
-        close(g.weights().unwrap()[0], 1., 1e-12);
-        for &m in g.means().unwrap() {
+        assert!(g.n_iter() > 0);
+        close(g.weights()[0], 1., 1e-12);
+        for &m in g.means() {
             close(m, 0., 1e-12);
         }
         let (v0, v1, p) = match t {
@@ -54,7 +54,7 @@ fn one_component_closed_form_gaussian_all_covariances() {
             CovarianceType::Diag => (2.1, 0.6, 4.),
             _ => (2.1, 0.6, 5.),
         };
-        match g.covariances().unwrap() {
+        match g.covariances() {
             Covariances::Full(c) => {
                 assert_eq!(c.dim(), (1, 2, 2));
                 close(c[[0, 0, 0]], v0, 1e-12);
@@ -80,7 +80,7 @@ fn one_component_closed_form_gaussian_all_covariances() {
                 - 0.5 * (row[0] * row[0] / v0 + row[1] * row[1] / v1);
             close(scores[i], expected, 1e-10);
         }
-        close(g.lower_bound().unwrap(), scores.mean().unwrap(), 1e-10);
+        close(g.lower_bound(), scores.mean().unwrap(), 1e-10);
         close(g.aic(x.view()).unwrap(), -2. * scores.sum() + 2. * p, 1e-9);
         close(
             g.bic(x.view()).unwrap(),
@@ -96,9 +96,9 @@ fn one_component_closed_form_gaussian_all_covariances() {
 fn correlated_gaussian_preserves_full_and_tied_off_diagonal() {
     let x = array![[-2., -2.], [2., 2.], [-1., 1.], [1., -1.]];
     for t in [CovarianceType::Full, CovarianceType::Tied] {
-        let mut g = model(t, 1);
-        g.fit(x.view()).unwrap();
-        let c = match g.covariances().unwrap() {
+        let g = model(t, 1);
+        let g = g.fit(x.view()).unwrap();
+        let c = match g.covariances() {
             Covariances::Full(c) => c.index_axis(ndarray::Axis(0), 0),
             Covariances::Tied(c) => c.view(),
             _ => unreachable!(),
@@ -119,8 +119,8 @@ fn correlated_gaussian_preserves_full_and_tied_off_diagonal() {
 fn separated_mixture_probabilities_and_parameter_counts() {
     let x = blobs();
     for t in TYPES {
-        let mut g = model(t, 2);
-        g.fit(x.view()).unwrap();
+        let g = model(t, 2);
+        let g = g.fit(x.view()).unwrap();
         let p = g.predict_proba(x.view()).unwrap();
         let labels = g.predict(x.view()).unwrap();
         for (i, row) in p.rows().into_iter().enumerate() {
@@ -133,7 +133,7 @@ fn separated_mixture_probabilities_and_parameter_counts() {
             assert_eq!(labels[i + 4], labels[4]);
         }
         assert_ne!(labels[0], labels[4]);
-        for &w in g.weights().unwrap() {
+        for &w in g.weights() {
             close(w, 0.5, 1e-8);
         }
         let params = match t {
@@ -156,77 +156,6 @@ fn separated_mixture_probabilities_and_parameter_counts() {
     }
 }
 
-#[test]
-fn singular_data_regularization_and_validation() {
-    let x = Array2::from_elem((8, 3), 7.);
-    for t in TYPES {
-        let mut g = model(t, 2);
-        g.fit(x.view()).unwrap();
-        assert!(
-            g.score_samples(x.view())
-                .unwrap()
-                .iter()
-                .all(|v| v.is_finite())
-        );
-        assert!(model(t, 1).reg_covar(0.).fit(x.view()).is_err());
-    }
-    for mut g in [
-        GaussianMixture::new().n_components(0),
-        GaussianMixture::new().n_components(9),
-        GaussianMixture::new().n_init(0),
-        GaussianMixture::new().max_iter(0),
-        GaussianMixture::new().tol(-1.),
-        GaussianMixture::new().tol(f64::NAN),
-        GaussianMixture::new().reg_covar(-1.),
-        GaussianMixture::new().reg_covar(f64::INFINITY),
-    ] {
-        assert!(g.fit(x.view()).is_err());
-    }
-    let mut g = GaussianMixture::new();
-    assert!(g.predict(x.view()).is_err());
-    assert!(g.predict_proba(x.view()).is_err());
-    assert!(g.score_samples(x.view()).is_err());
-    assert!(g.aic(x.view()).is_err());
-    assert!(g.bic(x.view()).is_err());
-    for bad in [
-        Array2::zeros((0, 2)),
-        Array2::zeros((2, 0)),
-        array![[f64::NAN]],
-        array![[f64::INFINITY]],
-    ] {
-        assert!(g.fit(bad.view()).is_err());
-    }
-    g.fit(x.view()).unwrap();
-    assert!(g.predict(Array2::zeros((2, 2)).view()).is_err());
-    assert!(g.predict(array![[7., 7., f64::NAN]].view()).is_err());
-}
-
-#[test]
-fn seeds_restarts_iteration_limit_and_failed_refit_state() {
-    let x = blobs();
-    for t in TYPES {
-        let mut a = model(t, 2);
-        let mut b = model(t, 2);
-        a.fit(x.view()).unwrap();
-        b.fit(x.view()).unwrap();
-        assert_eq!(a.means(), b.means());
-        assert_eq!(
-            a.predict_proba(x.view()).unwrap(),
-            b.predict_proba(x.view()).unwrap()
-        );
-        let mut one = model(t, 2).n_init(1);
-        one.fit(x.view()).unwrap();
-        assert!(a.lower_bound().unwrap() + 1e-10 >= one.lower_bound().unwrap());
-        let old = a.means().unwrap().clone();
-        assert!(a.fit(array![[f64::NAN, 0.]].view()).is_err());
-        assert_eq!(a.means().unwrap(), old);
-        let mut short = model(t, 2).max_iter(1);
-        short.fit(x.view()).unwrap();
-        assert_eq!(short.n_iter(), Some(1));
-        assert!(short.lower_bound().unwrap().is_finite());
-    }
-}
-
 proptest! {
  #![proptest_config(ProptestConfig::with_cases(32))]
  #[test]
@@ -234,12 +163,12 @@ proptest! {
   let x=sample().mapv(|v|v*scale+shift);
   let mut perm=x.clone();if reverse {perm.invert_axis(ndarray::Axis(0));}
   for t in TYPES {
-   let mut a=model(t,1).reg_covar(0.1*scale*scale);let mut b=model(t,1).reg_covar(0.1*scale*scale);
-   a.fit(x.view()).unwrap();b.fit(perm.view()).unwrap();
-   for &m in a.means().unwrap() {prop_assert!((m-shift).abs()<1e-8);}
+   let a=model(t,1).reg_covar(0.1*scale*scale);let b=model(t,1).reg_covar(0.1*scale*scale);
+   let a = a.fit(x.view()).unwrap();let b = b.fit(perm.view()).unwrap();
+   for &m in a.means() {prop_assert!((m-shift).abs()<1e-8);}
    let aa=a.score_samples(x.view()).unwrap();let bb=b.score_samples(x.view()).unwrap();
    for i in 0..4 {prop_assert!((aa[i]-bb[i]).abs()<1e-8);}
-   prop_assert!(a.weights().unwrap().iter().all(|w|w.is_finite()&&*w>0.));
+   prop_assert!(a.weights().iter().all(|w|w.is_finite()&&*w>0.));
   }
  }
 }
@@ -249,31 +178,19 @@ fn centered_moments_survive_large_offset_and_extreme_overflow_is_explicit() {
     let offset = 1e12;
     let x = sample().mapv(|v| v + offset);
     for t in TYPES {
-        let mut g = model(t, 1);
-        g.fit(x.view()).unwrap();
-        let mut base = model(t, 1);
-        base.fit(sample().view()).unwrap();
+        let params = model(t, 1);
+        let g = params.fit(x.view()).unwrap();
+        let base = model(t, 1);
+        let base = base.fit(sample().view()).unwrap();
         let a = g.score_samples(x.view()).unwrap();
         let b = base.score_samples(sample().view()).unwrap();
         for i in 0..4 {
             close(a[i], b[i], 1e-8);
         }
         let huge = array![[-1e308, 0.], [1e308, 0.], [0., 1e308]];
-        assert!(g.fit(huge.view()).is_err());
+        assert!(params.fit(huge.view()).is_err());
         assert!(g.score_samples(array![[1e308, 1e308]].view()).is_err());
     }
-}
-
-#[test]
-fn fitted_covariance_contract_survives_builder_changes() {
-    let x = blobs();
-    let mut g = model(CovarianceType::Full, 2);
-    g.fit(x.view()).unwrap();
-    let p = g.predict_proba(x.view()).unwrap();
-    let aic = g.aic(x.view()).unwrap();
-    let g = g.covariance_type(CovarianceType::Spherical).n_components(4);
-    assert_eq!(g.predict_proba(x.view()).unwrap(), p);
-    close(g.aic(x.view()).unwrap(), aic, 1e-12);
 }
 
 #[test]
@@ -296,9 +213,9 @@ fn overlapping_components_match_sklearn_1_9_1_likelihood() {
         (CovarianceType::Spherical, -3.303422765830754),
         (CovarianceType::Tied, -3.0682980612648665),
     ] {
-        let mut g = model(t, 2).n_init(20).max_iter(2000).tol(1e-10);
-        g.fit(x.view()).unwrap();
-        close(g.lower_bound().unwrap(), expected, 1e-6);
+        let g = model(t, 2).n_init(20).max_iter(2000).tol(1e-10);
+        let g = g.fit(x.view()).unwrap();
+        close(g.lower_bound(), expected, 1e-6);
     }
 }
 
@@ -307,12 +224,12 @@ fn distant_duplicate_components_preserve_exact_centers_and_regularization() {
     for scale in [1e12, 1e150, 1e154] {
         let x = array![[0.], [0.], [scale], [scale]];
         for t in TYPES {
-            let mut g = model(t, 2).reg_covar(1e-6);
-            g.fit(x.view()).unwrap();
-            let mut centers = g.means().unwrap().column(0).to_vec();
+            let g = model(t, 2).reg_covar(1e-6);
+            let g = g.fit(x.view()).unwrap();
+            let mut centers = g.means().column(0).to_vec();
             centers.sort_by(f64::total_cmp);
             assert_eq!(centers, vec![0., scale]);
-            let variances: Vec<f64> = match g.covariances().unwrap() {
+            let variances: Vec<f64> = match g.covariances() {
                 Covariances::Full(c) => c.iter().copied().collect(),
                 Covariances::Diag(c) => c.iter().copied().collect(),
                 Covariances::Spherical(c) => c.to_vec(),
@@ -453,21 +370,21 @@ fn fixed_init_matches_sklearn_after_five_iterations() {
     ];
     let x = init_data();
     for (kind, weights, means, covariances, score) in cases {
-        let mut m = fixed_init(kind).max_iter(5).tol(0.);
-        m.fit(x.view()).unwrap();
-        for (a, b) in m.weights().unwrap().iter().zip(weights) {
+        let m = fixed_init(kind).max_iter(5).tol(0.);
+        let m = m.fit(x.view()).unwrap();
+        for (a, b) in m.weights().iter().zip(weights) {
             close(*a, b, 1e-10);
         }
-        for (a, b) in m.means().unwrap().iter().zip(means) {
+        for (a, b) in m.means().iter().zip(means) {
             close(*a, b, 1e-10);
         }
-        let got = flat(m.covariances().unwrap());
+        let got = flat(m.covariances());
         assert_eq!(got.len(), covariances.len());
         for (a, b) in got.iter().zip(&covariances) {
             close(*a, *b, 1e-10);
         }
-        close(m.lower_bound().unwrap(), score, 1e-10);
-        assert_eq!(m.n_iter(), Some(5));
+        close(m.lower_bound(), score, 1e-10);
+        assert_eq!(m.n_iter(), 5);
         assert!(!m.converged());
     }
 }
@@ -476,15 +393,12 @@ fn fixed_init_matches_sklearn_after_five_iterations() {
 fn complete_fixed_init_ignores_n_init_and_seed() {
     let x = init_data();
     for kind in TYPES {
-        let mut a = fixed_init(kind);
-        a.fit(x.view()).unwrap();
-        let mut b = fixed_init(kind).n_init(5).random_state(99);
-        b.fit(x.view()).unwrap();
+        let a = fixed_init(kind);
+        let a = a.fit(x.view()).unwrap();
+        let b = fixed_init(kind).n_init(5).random_state(99);
+        let b = b.fit(x.view()).unwrap();
         assert_eq!(a.means(), b.means());
-        assert_eq!(
-            flat(a.covariances().unwrap()),
-            flat(b.covariances().unwrap())
-        );
+        assert_eq!(flat(a.covariances()), flat(b.covariances()));
         assert_eq!(a.lower_bound(), b.lower_bound());
     }
 }
@@ -497,13 +411,13 @@ fn partial_init_is_used_by_every_restart() {
     let x = init_data();
     let means = array![[2.2, 0.], [-2.2, 0.2]];
     let fit = |seed| {
-        let mut m = GaussianMixture::new()
+        let m = GaussianMixture::new()
             .n_components(2)
             .means_init(means.clone())
             .n_init(3)
             .random_state(seed);
-        m.fit(x.view()).unwrap();
-        m.means().unwrap().clone()
+        let m = m.fit(x.view()).unwrap();
+        m.means().clone()
     };
     for seed in 0..4 {
         let got = fit(seed);
@@ -516,7 +430,6 @@ fn partial_init_is_used_by_every_restart() {
 fn fixed_init_validation() {
     let x = init_data();
     let invalid = |m: GaussianMixture| {
-        let mut m = m;
         assert!(
             matches!(m.fit(x.view()), Err(ClusterError::InvalidParameter(_))),
             "expected InvalidParameter"
@@ -528,9 +441,9 @@ fn fixed_init_validation() {
     invalid(base().weights_init(array![-0.1, 1.1]));
     invalid(base().weights_init(array![f64::NAN, 0.5]));
     invalid(base().weights_init(array![0.5, 0.5 + 2e-8]));
-    let mut ok = base().weights_init(array![0.5, 0.5 + 5e-9]);
+    let ok = base().weights_init(array![0.5, 0.5 + 5e-9]);
     ok.fit(x.view()).unwrap();
-    let mut zero = base().weights_init(array![0., 1.]);
+    let zero = base().weights_init(array![0., 1.]);
     zero.fit(x.view()).unwrap();
     // means: shape and finiteness.
     invalid(base().means_init(array![[0., 0.]]));
@@ -570,3 +483,90 @@ fn fixed_init_validation() {
     invalid(spherical(array![1., 1., 1.]));
     invalid(spherical(array![1., f64::INFINITY]));
 }
+
+// BATCH 2 PENDING: awaiting replacement by Sonnet; see the commit message and
+// the PR's pending list. Do not merge while this block exists.
+/*
+#[test]
+fn singular_data_regularization_and_validation() {
+    let x = Array2::from_elem((8, 3), 7.);
+    for t in TYPES {
+        let mut g = model(t, 2);
+        g.fit(x.view()).unwrap();
+        assert!(
+            g.score_samples(x.view())
+                .unwrap()
+                .iter()
+                .all(|v| v.is_finite())
+        );
+        assert!(model(t, 1).reg_covar(0.).fit(x.view()).is_err());
+    }
+    for mut g in [
+        GaussianMixture::new().n_components(0),
+        GaussianMixture::new().n_components(9),
+        GaussianMixture::new().n_init(0),
+        GaussianMixture::new().max_iter(0),
+        GaussianMixture::new().tol(-1.),
+        GaussianMixture::new().tol(f64::NAN),
+        GaussianMixture::new().reg_covar(-1.),
+        GaussianMixture::new().reg_covar(f64::INFINITY),
+    ] {
+        assert!(g.fit(x.view()).is_err());
+    }
+    let mut g = GaussianMixture::new();
+    assert!(g.predict(x.view()).is_err());
+    assert!(g.predict_proba(x.view()).is_err());
+    assert!(g.score_samples(x.view()).is_err());
+    assert!(g.aic(x.view()).is_err());
+    assert!(g.bic(x.view()).is_err());
+    for bad in [
+        Array2::zeros((0, 2)),
+        Array2::zeros((2, 0)),
+        array![[f64::NAN]],
+        array![[f64::INFINITY]],
+    ] {
+        assert!(g.fit(bad.view()).is_err());
+    }
+    g.fit(x.view()).unwrap();
+    assert!(g.predict(Array2::zeros((2, 2)).view()).is_err());
+    assert!(g.predict(array![[7., 7., f64::NAN]].view()).is_err());
+}
+
+#[test]
+fn seeds_restarts_iteration_limit_and_failed_refit_state() {
+    let x = blobs();
+    for t in TYPES {
+        let mut a = model(t, 2);
+        let mut b = model(t, 2);
+        a.fit(x.view()).unwrap();
+        b.fit(x.view()).unwrap();
+        assert_eq!(a.means(), b.means());
+        assert_eq!(
+            a.predict_proba(x.view()).unwrap(),
+            b.predict_proba(x.view()).unwrap()
+        );
+        let mut one = model(t, 2).n_init(1);
+        one.fit(x.view()).unwrap();
+        assert!(a.lower_bound().unwrap() + 1e-10 >= one.lower_bound().unwrap());
+        let old = a.means().unwrap().clone();
+        assert!(a.fit(array![[f64::NAN, 0.]].view()).is_err());
+        assert_eq!(a.means().unwrap(), old);
+        let mut short = model(t, 2).max_iter(1);
+        short.fit(x.view()).unwrap();
+        assert_eq!(short.n_iter(), Some(1));
+        assert!(short.lower_bound().unwrap().is_finite());
+    }
+}
+
+#[test]
+fn fitted_covariance_contract_survives_builder_changes() {
+    let x = blobs();
+    let mut g = model(CovarianceType::Full, 2);
+    g.fit(x.view()).unwrap();
+    let p = g.predict_proba(x.view()).unwrap();
+    let aic = g.aic(x.view()).unwrap();
+    let g = g.covariance_type(CovarianceType::Spherical).n_components(4);
+    assert_eq!(g.predict_proba(x.view()).unwrap(), p);
+    close(g.aic(x.view()).unwrap(), aic, 1e-12);
+}
+*/
