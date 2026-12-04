@@ -86,7 +86,10 @@ export function ensureReady(): void {
 
 /**
  * Run a call into the binding. A trap poisons the module; an error thrown by
- * Rust becomes a RasoError; anything else is rethrown unchanged.
+ * Rust becomes a RasoError with its code; anything else becomes a RasoError
+ * with code `Unknown` and the original error as `cause`, without poisoning.
+ * (Stage 2D's progress callbacks will rethrow a callback's own exception as
+ * itself; no callback reaches this layer yet.)
  */
 export function call<T>(estimator: string, run: () => T): T {
   ensureReady();

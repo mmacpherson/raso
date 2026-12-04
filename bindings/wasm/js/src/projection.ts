@@ -317,6 +317,12 @@ export interface GraphOptions {
 
 const GRAPH = { nComponents: "count", nNeighbors: "count" } as const;
 
+/** Options for {@link SpectralEmbedding.fitAffinity}: the graph is given, so no `nNeighbors`. */
+export interface AffinityOptions {
+  /** Output dimensions (default 2). */
+  nComponents?: number;
+}
+
 /** A fitted spectral embedding. Free it with `free()`. It has no out-of-sample transform. */
 export class SpectralEmbeddingModel extends Model<raw.RawSpectralEmbedding> {
   get embedding(): Matrix {
@@ -346,9 +352,12 @@ export const SpectralEmbedding = Object.freeze({
       fitWith("SpectralEmbedding", raw.spectral_embedding_fit, x, o),
     );
   },
-  /** Embed a precomputed affinity: square, nonnegative, zero diagonal, symmetric up to rounding. */
-  fitAffinity(affinity: MatrixInput, options?: GraphOptions): SpectralEmbeddingModel {
-    const o = normalize("SpectralEmbedding", options, GRAPH);
+  /**
+   * Embed a precomputed affinity: square, nonnegative, zero diagonal,
+   * symmetric up to rounding. `nNeighbors` does not apply and is rejected.
+   */
+  fitAffinity(affinity: MatrixInput, options?: AffinityOptions): SpectralEmbeddingModel {
+    const o = normalize("SpectralEmbedding", options, COMPONENTS_ONLY);
     return new SpectralEmbeddingModel(
       INTERNAL,
       "SpectralEmbedding",
@@ -358,7 +367,7 @@ export const SpectralEmbedding = Object.freeze({
   fitTransform(x: MatrixInput, options?: GraphOptions): Matrix {
     return oneShot(SpectralEmbedding.fit(x, options), (model) => model.embedding);
   },
-  fitTransformAffinity(affinity: MatrixInput, options?: GraphOptions): Matrix {
+  fitTransformAffinity(affinity: MatrixInput, options?: AffinityOptions): Matrix {
     return oneShot(SpectralEmbedding.fitAffinity(affinity, options), (model) => model.embedding);
   },
 });

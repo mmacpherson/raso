@@ -6,8 +6,12 @@
 //! Conventions shared by every estimator:
 //! - Data arrives as a row-major `&[f64]` with its row and column counts. The
 //!   TypeScript layer has already checked them; they are checked again here.
-//! - Options arrive as a plain JS object, deserialised with unknown keys
-//!   rejected; absent fields keep the Rust defaults.
+//! - Options arrive as a plain JS object; absent fields keep the Rust
+//!   defaults. Unknown keys are rejected by the TypeScript layer only (its
+//!   `normalize`, tested in `js/tests`): `serde_wasm_bindgen` reads the
+//!   declared fields of a struct and never sees extra keys, so a check here
+//!   could not work through serde, and the raw binding has no other caller.
+//!   Wrong types and bad enum values for declared fields are rejected here.
 //! - Errors are thrown as plain objects `{ code, estimator, message,
 //!   details? }`, which the TypeScript layer turns into `RasoError`. Codes come
 //!   from the explicit tables in `codes`, not from Rust variant names.
@@ -149,7 +153,6 @@ pub(crate) fn tagged(kind: &str, data: Vec<f64>, shape: &[usize]) -> JsValue {
 /// A 2-D matrix option, sent by the TypeScript layer as
 /// `{ data: number[], rows, cols }`.
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct MatrixOption {
     data: Vec<f64>,
     rows: usize,

@@ -35,7 +35,7 @@ pub(crate) fn metric(
 // ---------------------------------------------------------------------- PCA
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct PcaOptions {
     n_components: Option<usize>,
 }
@@ -152,7 +152,7 @@ impl RawTruncatedSvd {
 // --------------------------------------------------------------- Kernel PCA
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct KernelPcaOptions {
     n_components: Option<usize>,
     kernel: Option<String>,
@@ -220,7 +220,7 @@ impl RawKernelPca {
 // --------------------------------------------------------------------- PPCA
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct PpcaOptions {
     n_components: Option<usize>,
     max_iter: Option<usize>,
@@ -382,7 +382,7 @@ impl RawMds {
 // ------------------------------------------------------- Spectral embedding
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct GraphOptions {
     n_components: Option<usize>,
     n_neighbors: Option<usize>,
@@ -494,7 +494,7 @@ impl RawIsomap {
 // ------------------------------------------------------------------- PaCMAP
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct PacmapOptions {
     n_components: Option<usize>,
     n_neighbors: Option<usize>,
@@ -586,7 +586,7 @@ impl RawPacmap {
 // -------------------------------------------------------------------- t-SNE
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct TsneOptions {
     n_components: Option<usize>,
     perplexity: Option<f64>,
@@ -652,7 +652,7 @@ impl RawTsne {
 // --------------------------------------------------------------------- UMAP
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct UmapOptions {
     n_neighbors: Option<usize>,
     n_components: Option<usize>,

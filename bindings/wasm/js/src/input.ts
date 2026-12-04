@@ -73,7 +73,13 @@ export function matrix(estimator: string, input: MatrixInput): Matrix {
           estimator,
         });
       }
-      for (let c = 0; c < cols; c++) data[r * cols + c] = row[c];
+      for (let c = 0; c < cols; c++) {
+        const value = row[c];
+        if (typeof value !== "number") {
+          throw new RasoError("InvalidShape", `row ${r}, column ${c} is not a number`, { estimator });
+        }
+        data[r * cols + c] = value;
+      }
     });
     return { data, rows, cols };
   }
@@ -135,8 +141,10 @@ export function normalize(
   spec: Record<string, OptionKind>,
 ): Record<string, unknown> | undefined {
   if (options === undefined || options === null) return undefined;
-  if (typeof options !== "object" || Array.isArray(options)) {
-    throw new RasoError("InvalidOption", "options must be an object", { estimator });
+  const proto = typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
+  if (typeof options !== "object" || (proto !== Object.prototype && proto !== null)) {
+    // A Map, an array or a class instance would have its entries ignored.
+    throw new RasoError("InvalidOption", "options must be a plain object", { estimator });
   }
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(options)) {

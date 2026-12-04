@@ -43,6 +43,7 @@ export {
   type MdsOptions,
   SpectralEmbedding,
   SpectralEmbeddingModel,
+  type AffinityOptions,
   Isomap,
   IsomapModel,
   type GraphOptions,

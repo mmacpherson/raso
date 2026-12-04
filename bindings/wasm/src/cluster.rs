@@ -20,7 +20,7 @@ use wasm_bindgen::prelude::*;
 // ------------------------------------------------------------------ HDBSCAN
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct HdbscanOptions {
     min_cluster_size: Option<usize>,
     min_samples: Option<usize>,
@@ -91,7 +91,7 @@ impl RawHdbscan {
 // ------------------------------------------------------------------ k-means
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct KMeansOptions {
     n_clusters: Option<usize>,
     n_init: Option<usize>,
@@ -170,7 +170,7 @@ impl RawKMeans {
 // ------------------------------------------------------------------- DBSCAN
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct DbscanOptions {
     eps: Option<f64>,
     min_samples: Option<usize>,
@@ -221,7 +221,7 @@ impl RawDbscan {
 // ------------------------------------------------------------ Agglomerative
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AgglomerativeOptions {
     n_clusters: Option<usize>,
     linkage: Option<String>,
@@ -285,7 +285,6 @@ impl RawAgglomerative {
 
 /// GMM precisions, sent as `{ type, data: number[], shape: number[] }`.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TaggedOption {
     #[serde(rename = "type")]
     kind: String,
@@ -327,7 +326,7 @@ impl TaggedOption {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct GmmOptions {
     n_components: Option<usize>,
     covariance_type: Option<String>,
