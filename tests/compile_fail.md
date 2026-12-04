@@ -1625,3 +1625,34 @@ use raso::projection::pacmap::phase_weights;
 # Ok(())
 # }
 ```
+
+## HDBSCAN results are ndarray arrays, like the other clusterers
+
+The labels of `HdbscanModel` are an `Array1<i32>`, as for `KMeansModel`, `DbscanModel` and
+`AgglomerativeModel`:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Hdbscan::new().min_cluster_size(2).fit(x.view())?;
+let _: &ndarray::Array1<i32> = model.labels();
+# Ok(())
+# }
+```
+
+The slice type it had before this change, rejected:
+
+```compile_fail,E0308
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let model = Hdbscan::new().min_cluster_size(2).fit(x.view())?;
+let _: &[i32] = model.labels();
+# Ok(())
+# }
+```

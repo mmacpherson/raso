@@ -41,8 +41,8 @@ fn negative_epsilon_returns_error() {
 fn single_point_is_noise() {
     let data = array![[42.0, 7.0]];
     let result = Hdbscan::new().min_cluster_size(2).fit(data.view()).unwrap();
-    assert_eq!(result.labels(), vec![-1]);
-    assert_eq!(result.probabilities(), vec![0.0]);
+    assert_eq!(result.labels().as_slice().unwrap(), vec![-1]);
+    assert_eq!(result.probabilities().as_slice().unwrap(), vec![0.0]);
 }
 
 // ---------------------------------------------------------------------------
@@ -54,10 +54,10 @@ fn three_well_separated_blobs() {
     let (data, true_labels) = make_blobs(&[[0.0, 0.0], [10.0, 10.0], [20.0, 0.0]], 50, 0.5, 42);
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
-    assert_eq!(result.labels().len(), 150);
-    let n_clusters = unique_clusters(result.labels());
+    assert_eq!(result.labels().as_slice().unwrap().len(), 150);
+    let n_clusters = unique_clusters(result.labels().as_slice().unwrap());
     assert_eq!(n_clusters, 3, "expected 3 clusters, got {n_clusters}");
-    assert_label_agreement(result.labels(), &true_labels, 0.9);
+    assert_label_agreement(result.labels().as_slice().unwrap(), &true_labels, 0.9);
 }
 
 #[test]
@@ -75,10 +75,10 @@ fn two_blobs_with_noise_points() {
 
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
-    let n_clusters = unique_clusters(result.labels());
+    let n_clusters = unique_clusters(result.labels().as_slice().unwrap());
     assert_eq!(n_clusters, 2, "expected 2 clusters, got {n_clusters}");
 
-    let noise_labels: Vec<i32> = result.labels()[100..].to_vec();
+    let noise_labels: Vec<i32> = result.labels().as_slice().unwrap()[100..].to_vec();
     assert!(
         noise_labels.iter().all(|&l| l == -1),
         "scattered points should be noise: {noise_labels:?}"
@@ -95,8 +95,8 @@ fn min_cluster_size_affects_cluster_count() {
         .fit(data.view())
         .unwrap();
 
-    let n_small = unique_clusters(small.labels());
-    let n_large = unique_clusters(large.labels());
+    let n_small = unique_clusters(small.labels().as_slice().unwrap());
+    let n_large = unique_clusters(large.labels().as_slice().unwrap());
     assert!(
         n_small >= n_large,
         "smaller min_cluster_size should find >= clusters: {n_small} vs {n_large}"
@@ -112,7 +112,7 @@ fn moons_dataset() {
     let data = make_moons(100, 0.05, 42);
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
-    let n_clusters = unique_clusters(result.labels());
+    let n_clusters = unique_clusters(result.labels().as_slice().unwrap());
     assert_eq!(
         n_clusters, 2,
         "moons should produce 2 clusters, got {n_clusters}"
@@ -124,7 +124,7 @@ fn concentric_circles() {
     let data = make_circles(100, 0.03, 0.3, 42);
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
-    let n_clusters = unique_clusters(result.labels());
+    let n_clusters = unique_clusters(result.labels().as_slice().unwrap());
     assert_eq!(
         n_clusters, 2,
         "circles should produce 2 clusters, got {n_clusters}"
@@ -145,7 +145,7 @@ fn varying_density_blobs() {
     );
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
-    let n_clusters = unique_clusters(result.labels());
+    let n_clusters = unique_clusters(result.labels().as_slice().unwrap());
     assert_eq!(
         n_clusters, 3,
         "varying density should find all 3 clusters, got {n_clusters}"
@@ -176,8 +176,8 @@ fn eom_vs_leaf_cluster_counts() {
         .fit(data.view())
         .unwrap();
 
-    let n_eom = unique_clusters(eom.labels());
-    let n_leaf = unique_clusters(leaf.labels());
+    let n_eom = unique_clusters(eom.labels().as_slice().unwrap());
+    let n_leaf = unique_clusters(leaf.labels().as_slice().unwrap());
     assert!(
         n_leaf >= n_eom,
         "leaf should find >= clusters than EOM: leaf={n_leaf}, eom={n_eom}"
@@ -203,8 +203,8 @@ fn epsilon_merges_nearby_clusters() {
         .fit(data.view())
         .unwrap();
 
-    let n_tight = unique_clusters(tight.labels());
-    let n_loose = unique_clusters(loose.labels());
+    let n_tight = unique_clusters(tight.labels().as_slice().unwrap());
+    let n_loose = unique_clusters(loose.labels().as_slice().unwrap());
     assert!(
         n_loose <= n_tight,
         "larger epsilon should merge clusters: tight={n_tight}, loose={n_loose}"
@@ -230,9 +230,13 @@ fn euclidean_and_manhattan_agree_on_easy_case() {
         .fit(data.view())
         .unwrap();
 
-    assert_eq!(unique_clusters(euc.labels()), 2);
-    assert_eq!(unique_clusters(man.labels()), 2);
-    assert_label_agreement(euc.labels(), man.labels(), 0.95);
+    assert_eq!(unique_clusters(euc.labels().as_slice().unwrap()), 2);
+    assert_eq!(unique_clusters(man.labels().as_slice().unwrap()), 2);
+    assert_label_agreement(
+        euc.labels().as_slice().unwrap(),
+        man.labels().as_slice().unwrap(),
+        0.95,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -244,12 +248,18 @@ fn probabilities_are_valid() {
     let (data, _) = make_blobs(&[[0.0, 0.0], [10.0, 10.0]], 50, 0.5, 42);
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
-    for (i, &p) in result.probabilities().iter().enumerate() {
+    for (i, &p) in result
+        .probabilities()
+        .as_slice()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
         assert!(
             (0.0..=1.0).contains(&p),
             "probability[{i}] = {p} out of [0, 1]"
         );
-        if result.labels()[i] == -1 {
+        if result.labels().as_slice().unwrap()[i] == -1 {
             assert_eq!(p, 0.0, "noise point {i} should have probability 0.0");
         }
     }
@@ -263,11 +273,11 @@ fn cluster_centers_have_high_probability() {
 
     // First point in each cluster (near center) should have high membership
     assert!(
-        result.probabilities()[0] > 0.5,
+        result.probabilities().as_slice().unwrap()[0] > 0.5,
         "center-region point should have high probability"
     );
     assert!(
-        result.probabilities()[50] > 0.5,
+        result.probabilities().as_slice().unwrap()[50] > 0.5,
         "center-region point should have high probability"
     );
 }
@@ -281,13 +291,19 @@ fn persistence_matches_cluster_count() {
     let (data, _) = make_blobs(&[[0.0, 0.0], [10.0, 10.0], [20.0, 0.0]], 50, 0.5, 42);
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
 
-    let n_clusters = unique_clusters(result.labels());
+    let n_clusters = unique_clusters(result.labels().as_slice().unwrap());
     assert_eq!(
-        result.cluster_persistence().len(),
+        result.cluster_persistence().as_slice().unwrap().len(),
         n_clusters,
         "persistence vec should have one entry per cluster"
     );
-    for (i, &p) in result.cluster_persistence().iter().enumerate() {
+    for (i, &p) in result
+        .cluster_persistence()
+        .as_slice()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
         assert!(p >= 0.0, "persistence[{i}] = {p} should be non-negative");
     }
 }
@@ -313,8 +329,8 @@ fn allow_single_cluster_flag() {
 
     // With allow_single_cluster=false, a single blob cannot be returned as 1
     // cluster (it yields either noise or sub-clusters); with true, it yields 1.
-    let n_no = unique_clusters(no_single.labels());
-    let n_yes = unique_clusters(yes_single.labels());
+    let n_no = unique_clusters(no_single.labels().as_slice().unwrap());
+    let n_yes = unique_clusters(yes_single.labels().as_slice().unwrap());
     assert_ne!(
         n_no, 1,
         "allow_single_cluster=false should not return a single cluster"
@@ -335,8 +351,8 @@ fn deterministic_results() {
     let r1 = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
     let r2 = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
     assert_eq!(
-        r1.labels(),
-        r2.labels(),
+        r1.labels().as_slice().unwrap(),
+        r2.labels().as_slice().unwrap(),
         "same input should produce identical labels"
     );
 }
@@ -365,7 +381,7 @@ fn higher_dimensional_blobs() {
     }
 
     let result = Hdbscan::new().min_cluster_size(5).fit(data.view()).unwrap();
-    let n_clusters = unique_clusters(result.labels());
+    let n_clusters = unique_clusters(result.labels().as_slice().unwrap());
     assert_eq!(
         n_clusters, 2,
         "10D blobs should produce 2 clusters, got {n_clusters}"
@@ -387,10 +403,19 @@ fn eom_does_not_drop_clusters_when_root_disallowed() {
         .fit(data.view())
         .unwrap();
 
-    assert_eq!(unique_clusters(result.labels()), 2);
-    assert_eq!(result.labels()[0], result.labels()[1]);
-    assert_eq!(result.labels()[2], result.labels()[3]);
-    assert_ne!(result.labels()[0], result.labels()[2]);
+    assert_eq!(unique_clusters(result.labels().as_slice().unwrap()), 2);
+    assert_eq!(
+        result.labels().as_slice().unwrap()[0],
+        result.labels().as_slice().unwrap()[1]
+    );
+    assert_eq!(
+        result.labels().as_slice().unwrap()[2],
+        result.labels().as_slice().unwrap()[3]
+    );
+    assert_ne!(
+        result.labels().as_slice().unwrap()[0],
+        result.labels().as_slice().unwrap()[2]
+    );
 }
 
 #[test]
@@ -407,7 +432,7 @@ fn epsilon_merge_respects_allow_single_cluster_false() {
             .fit(data.view())
             .unwrap();
         assert_eq!(
-            unique_clusters(disallowed.labels()),
+            unique_clusters(disallowed.labels().as_slice().unwrap()),
             2,
             "method {method:?} should keep 2 clusters when allow_single_cluster=false"
         );
@@ -421,7 +446,7 @@ fn epsilon_merge_respects_allow_single_cluster_false() {
             .fit(data.view())
             .unwrap();
         assert_eq!(
-            unique_clusters(allowed.labels()),
+            unique_clusters(allowed.labels().as_slice().unwrap()),
             1,
             "method {method:?} should merge to 1 cluster when allow_single_cluster=true"
         );
@@ -437,15 +462,27 @@ fn duplicate_points_have_finite_unit_probabilities_and_persistence() {
         .fit(data.view())
         .unwrap();
 
-    assert_eq!(unique_clusters(result.labels()), 2);
-    for (i, &p) in result.probabilities().iter().enumerate() {
+    assert_eq!(unique_clusters(result.labels().as_slice().unwrap()), 2);
+    for (i, &p) in result
+        .probabilities()
+        .as_slice()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
         assert!(p.is_finite(), "probability[{i}] is not finite: {p}");
         assert!(
             (p - 1.0).abs() < 1e-12,
             "duplicate core point {i} should have probability 1.0, got {p}"
         );
     }
-    for (i, &pers) in result.cluster_persistence().iter().enumerate() {
+    for (i, &pers) in result
+        .cluster_persistence()
+        .as_slice()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
         assert!(pers.is_finite(), "persistence[{i}] is not finite: {pers}");
         assert!(
             (0.0..=1.0).contains(&pers),
@@ -461,11 +498,16 @@ fn duplicate_points_have_finite_unit_probabilities_and_persistence() {
         .min_samples(1)
         .fit(mixed.view())
         .unwrap();
-    assert_eq!(unique_clusters(mixed_res.labels()), 2);
-    assert_eq!(mixed_res.cluster_persistence(), vec![1.0, 1.0]);
+    assert_eq!(unique_clusters(mixed_res.labels().as_slice().unwrap()), 2);
+    assert_eq!(
+        mixed_res.cluster_persistence().as_slice().unwrap(),
+        vec![1.0, 1.0]
+    );
     assert!(
         mixed_res
             .probabilities()
+            .as_slice()
+            .unwrap()
             .iter()
             .all(|&p| (p - 1.0).abs() < 1e-12)
     );
@@ -480,8 +522,8 @@ fn cluster_persistence_and_probabilities_match_reference() {
         .min_samples(1)
         .fit(unequal.view())
         .unwrap();
-    assert_eq!(res.cluster_persistence().len(), 2);
-    let mut pers = res.cluster_persistence().to_vec();
+    assert_eq!(res.cluster_persistence().as_slice().unwrap().len(), 2);
+    let mut pers = res.cluster_persistence().as_slice().unwrap().to_vec();
     pers.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert!((pers[0] - 0.489899).abs() < 1e-5, "got {pers:?}");
     assert!((pers[1] - 0.989899).abs() < 1e-5, "got {pers:?}");
@@ -493,26 +535,26 @@ fn cluster_persistence_and_probabilities_match_reference() {
         .min_samples(1)
         .fit(six.view())
         .unwrap();
-    assert_eq!(res6.cluster_persistence().len(), 2);
-    let mut pers6 = res6.cluster_persistence().to_vec();
+    assert_eq!(res6.cluster_persistence().as_slice().unwrap().len(), 2);
+    let mut pers6 = res6.cluster_persistence().as_slice().unwrap().to_vec();
     pers6.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert!((pers6[0] - 0.40625).abs() < 1e-5, "got {pers6:?}");
     assert!((pers6[1] - 0.767361).abs() < 1e-5, "got {pers6:?}");
 
     // Reference probabilities: [1.0, 1.0, 1/3, 1.0, 1.0, 1/2]
-    assert!((res6.probabilities()[0] - 1.0).abs() < 1e-6);
-    assert!((res6.probabilities()[1] - 1.0).abs() < 1e-6);
+    assert!((res6.probabilities().as_slice().unwrap()[0] - 1.0).abs() < 1e-6);
+    assert!((res6.probabilities().as_slice().unwrap()[1] - 1.0).abs() < 1e-6);
     assert!(
-        (res6.probabilities()[2] - (1.0 / 3.0)).abs() < 1e-6,
+        (res6.probabilities().as_slice().unwrap()[2] - (1.0 / 3.0)).abs() < 1e-6,
         "got {}",
-        res6.probabilities()[2]
+        res6.probabilities().as_slice().unwrap()[2]
     );
-    assert!((res6.probabilities()[3] - 1.0).abs() < 1e-6);
-    assert!((res6.probabilities()[4] - 1.0).abs() < 1e-6);
+    assert!((res6.probabilities().as_slice().unwrap()[3] - 1.0).abs() < 1e-6);
+    assert!((res6.probabilities().as_slice().unwrap()[4] - 1.0).abs() < 1e-6);
     assert!(
-        (res6.probabilities()[5] - 0.5).abs() < 1e-6,
+        (res6.probabilities().as_slice().unwrap()[5] - 0.5).abs() < 1e-6,
         "got {}",
-        res6.probabilities()[5]
+        res6.probabilities().as_slice().unwrap()[5]
     );
 }
 
@@ -527,8 +569,20 @@ fn many_identical_points_do_not_produce_nan_stability() {
         .allow_single_cluster(true)
         .fit(all_same.view())
         .unwrap();
-    assert!(res.probabilities().iter().all(|p| p.is_finite()));
-    assert!(res.cluster_persistence().iter().all(|p| p.is_finite()));
+    assert!(
+        res.probabilities()
+            .as_slice()
+            .unwrap()
+            .iter()
+            .all(|p| p.is_finite())
+    );
+    assert!(
+        res.cluster_persistence()
+            .as_slice()
+            .unwrap()
+            .iter()
+            .all(|p| p.is_finite())
+    );
 
     let two_quads = array![[0.0], [0.0], [0.0], [0.0], [10.0], [10.0], [10.0], [10.0],];
     let res2 = Hdbscan::new()
@@ -536,14 +590,18 @@ fn many_identical_points_do_not_produce_nan_stability() {
         .min_samples(1)
         .fit(two_quads.view())
         .unwrap();
-    assert_eq!(unique_clusters(res2.labels()), 2);
+    assert_eq!(unique_clusters(res2.labels().as_slice().unwrap()), 2);
     assert!(
         res2.probabilities()
+            .as_slice()
+            .unwrap()
             .iter()
             .all(|&p| p.is_finite() && (0.0..=1.0).contains(&p))
     );
     assert!(
         res2.cluster_persistence()
+            .as_slice()
+            .unwrap()
             .iter()
             .all(|&p| p.is_finite() && (0.0..=1.0).contains(&p))
     );
@@ -588,13 +646,31 @@ fn cosine_metric_clusters_angular_groups() {
         .metric(DistanceMetric::Cosine)
         .fit(data.view())
         .unwrap();
-    assert_eq!(unique_clusters(res.labels()), 3);
-    assert_eq!(res.labels()[0], res.labels()[1]);
-    assert_eq!(res.labels()[1], res.labels()[2]);
-    assert_eq!(res.labels()[3], res.labels()[4]);
-    assert_eq!(res.labels()[6], res.labels()[7]);
-    assert_ne!(res.labels()[0], res.labels()[3]);
-    assert_ne!(res.labels()[3], res.labels()[6]);
+    assert_eq!(unique_clusters(res.labels().as_slice().unwrap()), 3);
+    assert_eq!(
+        res.labels().as_slice().unwrap()[0],
+        res.labels().as_slice().unwrap()[1]
+    );
+    assert_eq!(
+        res.labels().as_slice().unwrap()[1],
+        res.labels().as_slice().unwrap()[2]
+    );
+    assert_eq!(
+        res.labels().as_slice().unwrap()[3],
+        res.labels().as_slice().unwrap()[4]
+    );
+    assert_eq!(
+        res.labels().as_slice().unwrap()[6],
+        res.labels().as_slice().unwrap()[7]
+    );
+    assert_ne!(
+        res.labels().as_slice().unwrap()[0],
+        res.labels().as_slice().unwrap()[3]
+    );
+    assert_ne!(
+        res.labels().as_slice().unwrap()[3],
+        res.labels().as_slice().unwrap()[6]
+    );
 }
 
 #[test]
@@ -625,8 +701,8 @@ fn eom_vs_leaf_differential_four_level_tree() {
         .fit(data.view())
         .unwrap();
 
-    assert_eq!(unique_clusters(eom.labels()), 4);
-    assert_eq!(unique_clusters(leaf.labels()), 5);
+    assert_eq!(unique_clusters(eom.labels().as_slice().unwrap()), 4);
+    assert_eq!(unique_clusters(leaf.labels().as_slice().unwrap()), 5);
 }
 
 // ---------------------------------------------------------------------------
@@ -734,8 +810,18 @@ fn allow_single_cluster_root_labels_match_upstream() {
             .cluster_selection_epsilon(eps)
             .fit(data.view())
             .unwrap();
-        assert_eq!(result.labels(), labels.to_vec(), "epsilon = {eps}");
-        for (label, p) in result.labels().iter().zip(result.probabilities()) {
+        assert_eq!(
+            result.labels().as_slice().unwrap(),
+            labels.to_vec(),
+            "epsilon = {eps}"
+        );
+        for (label, p) in result
+            .labels()
+            .as_slice()
+            .unwrap()
+            .iter()
+            .zip(result.probabilities().as_slice().unwrap())
+        {
             assert_eq!(*label == -1, *p == 0.0, "noise iff zero probability");
         }
     }
@@ -758,10 +844,13 @@ fn eom_exact_tie_keeps_the_parent_and_near_tie_is_decided_in_f64() {
             .fit(data.view())
             .unwrap()
     };
-    assert_eq!(fit(&[0.0, 1.0, 2.0, 4.0, 5.0]).labels(), vec![0; 5]);
+    assert_eq!(
+        fit(&[0.0, 1.0, 2.0, 4.0, 5.0]).labels().as_slice().unwrap(),
+        vec![0; 5]
+    );
     let s = 1.0 - 1e-9;
     let near = fit(&[0.0, 1.0, 2.0, 4.0, 4.0 + s, 4.0 + 2.0 * s]);
-    assert_eq!(unique_clusters(near.labels()), 2);
+    assert_eq!(unique_clusters(near.labels().as_slice().unwrap()), 2);
 }
 
 /// An explicit min_samples must be below n_samples; the default derived from
@@ -794,5 +883,19 @@ fn explicit_min_samples_above_the_data_is_rejected_and_the_default_is_clamped() 
         .min_cluster_size(10)
         .fit(data.view())
         .unwrap();
-    assert!(result.labels().iter().all(|&l| l == -1));
+    assert!(result.labels().as_slice().unwrap().iter().all(|&l| l == -1));
+}
+
+#[test]
+fn fit_predict_returns_the_labels_of_fit() {
+    let (data, _) = make_blobs(&[[0.0, 0.0], [10.0, 10.0], [0.0, 10.0]], 30, 0.8, 11);
+    let params = Hdbscan::new().min_cluster_size(5);
+    let labels = params.fit_predict(data.view()).unwrap();
+    let model = params.fit(data.view()).unwrap();
+    assert_eq!(&labels, model.labels());
+    assert_eq!(labels, model.into_labels());
+    assert!(matches!(
+        Hdbscan::new().fit_predict(Array2::<f64>::zeros((0, 2)).view()),
+        Err(HdbscanError::EmptyInput)
+    ));
 }

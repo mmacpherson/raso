@@ -566,3 +566,19 @@ fn fitted_covariance_contract_survives_builder_changes() {
     assert_eq!(g.predict_proba(x.view()).unwrap(), p);
     close(g.aic(x.view()).unwrap(), aic, 1e-12);
 }
+
+#[test]
+fn fit_predict_equals_fit_then_predict_on_the_same_rows() {
+    let x = blobs();
+    for t in TYPES {
+        let params = model(t, 2);
+        let labels = params.fit_predict(x.view()).unwrap();
+        let fitted = params.fit(x.view()).unwrap();
+        assert_eq!(labels, fitted.predict(x.view()).unwrap(), "{t:?}");
+        assert_eq!(labels.len(), x.nrows());
+    }
+    assert!(matches!(
+        GaussianMixture::new().fit_predict(Array2::<f64>::zeros((0, 2)).view()),
+        Err(ClusterError::InvalidInput(_))
+    ));
+}
