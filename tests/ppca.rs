@@ -454,8 +454,9 @@ fn closed_form_with_fewer_samples_than_features_matches_em() {
 #[test]
 fn inverse_transform_of_transform_is_the_pca_projection() {
     let x = structured(120, 7);
-    let mut pca = Pca::new().n_components(3);
+    let pca = Pca::new().n_components(3);
     let scores = pca.fit_transform(x.view()).unwrap();
+    let pca = pca.fit(x.view()).unwrap();
     let want = pca.inverse_transform(scores.view()).unwrap();
     for (solver, tol) in [(PpcaSolver::ClosedForm, 1e-12), (PpcaSolver::Em, 1e-7)] {
         let mut ppca = model(3).solver(solver).tol(1e-12).max_iter(100_000);

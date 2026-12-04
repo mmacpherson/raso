@@ -115,13 +115,11 @@ fn sklearn_equivalent_to_pca() {
     let x = normal(150, 4, 41);
     let mut mds = Mds::new();
     let z = mds.fit_transform(x.view()).unwrap();
-    let mut pca = Pca::new();
+    let pca = Pca::new();
     let scores = pca.fit_transform(x.view()).unwrap();
+    let pca = pca.fit(x.view()).unwrap();
     columns_up_to_sign("pca", &z, &scores, 1e-7, None);
-    let singular = pca
-        .explained_variance()
-        .unwrap()
-        .mapv(|v| (v * 149.0).sqrt());
+    let singular = pca.explained_variance().mapv(|v| (v * 149.0).sqrt());
     let roots: Vec<f64> = mds
         .eigenvalues()
         .unwrap()

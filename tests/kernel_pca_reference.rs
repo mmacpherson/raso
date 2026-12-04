@@ -155,8 +155,8 @@ fn sklearn_linear_kernel_is_pca() {
         let (x, held_out) = (uniform(5, features, 64), uniform(2, features, 65));
         let mut kpca = KernelPca::new().kernel(LINEAR).n_components(4);
         kpca.fit(x.view()).unwrap();
-        let mut pca = raso::projection::Pca::new().n_components(4);
-        pca.fit(x.view()).unwrap();
+        let pca = raso::projection::Pca::new().n_components(4);
+        let pca = pca.fit(x.view()).unwrap();
         columns_close(
             &kpca.transform(held_out.view()).unwrap(),
             &pca.transform(held_out.view()).unwrap(),

@@ -275,18 +275,14 @@ fn sklearn_truncated_svd_of_centered_data_is_pca() {
     let centered = &x - &x.mean_axis(Axis(0)).unwrap();
     let mut svd = TruncatedSvd::new().n_components(10);
     let svd_scores = svd.fit_transform(centered.view()).unwrap();
-    let mut pca = raso::projection::Pca::new().n_components(10);
+    let pca = raso::projection::Pca::new().n_components(10);
     let pca_scores = pca.fit_transform(centered.view()).unwrap();
+    let pca = pca.fit(centered.view()).unwrap();
     for (&a, &e) in svd_scores.iter().zip(&pca_scores) {
         close("score", a, e, 1e-9 * e.abs());
     }
-    assert!(pca.mean().unwrap().iter().all(|m| m.abs() < 1e-9));
-    for (&a, &e) in svd
-        .components()
-        .unwrap()
-        .iter()
-        .zip(pca.components().unwrap())
-    {
+    assert!(pca.mean().iter().all(|m| m.abs() < 1e-9));
+    for (&a, &e) in svd.components().unwrap().iter().zip(pca.components()) {
         close("component", a, e, 1e-7 * e.abs());
     }
 }

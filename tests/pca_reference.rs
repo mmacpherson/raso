@@ -12,7 +12,7 @@ use ndarray::{Array1, Array2, Axis, array, s};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, StandardNormal, Uniform};
-use raso::projection::Pca;
+use raso::projection::{Pca, PcaModel};
 use serde_json::Value;
 
 /// Default relative tolerance for deterministic linear algebra.
@@ -73,13 +73,14 @@ fn fit(input: &Value) -> Reference {
     let train = matrix(&input["train"]);
     let test = matrix(&input["test"]);
     let k = input["n_components"].as_u64().expect("k") as usize;
-    let mut model = Pca::new().n_components(k);
+    let model = Pca::new().n_components(k);
     let train_scores = model.fit_transform(train.view()).expect("fit");
+    let model = model.fit(train.view()).expect("fit");
     Reference {
-        mean: model.mean().unwrap().clone(),
-        components: model.components().unwrap().clone(),
-        variance: model.explained_variance().unwrap().clone(),
-        ratio: model.explained_variance_ratio().unwrap().clone(),
+        mean: model.mean().clone(),
+        components: model.components().clone(),
+        variance: model.explained_variance().clone(),
+        ratio: model.explained_variance_ratio().clone(),
         train_scores,
         test_scores: model.transform(test.view()).expect("transform"),
     }
@@ -215,10 +216,11 @@ fn sample_variance(x: &Array2<f64>) -> Array1<f64> {
 fn sklearn_fit_transform_agrees_with_fit_then_transform() {
     let x = normal(150, 4, 1);
     for k in 1..4 {
-        let mut model = Pca::new().n_components(k);
+        let model = Pca::new().n_components(k);
         let separate = model.fit(x.view()).unwrap().transform(x.view()).unwrap();
         assert_eq!(separate.ncols(), k);
         let combined = model.fit_transform(x.view()).unwrap();
+        let model = model.fit(x.view()).unwrap();
         allclose(&separate, &combined, 1e-7, 0.0);
         allclose(&model.transform(x.view()).unwrap(), &combined, 1e-7, 0.0);
     }
@@ -230,10 +232,11 @@ fn sklearn_fit_transform_agrees_with_fit_then_transform() {
 fn sklearn_explained_variance_equals_empirical_score_variance() {
     for (rows, cols) in [(100, 80), (10, 100)] {
         let x = normal(rows, cols, 2);
-        let mut model = Pca::new().n_components(2);
+        let model = Pca::new().n_components(2);
         let scores = model.fit_transform(x.view()).unwrap();
+        let model = model.fit(x.view()).unwrap();
         let empirical = sample_variance(&scores);
-        for (&a, &e) in model.explained_variance().unwrap().iter().zip(&empirical) {
+        for (&a, &e) in model.explained_variance().iter().zip(&empirical) {
             close("variance", a, e, 1e-7 * e);
         }
     }
@@ -244,14 +247,12 @@ fn sklearn_explained_variance_equals_empirical_score_variance() {
 #[test]
 #[allow(clippy::approx_constant)] // upstream's literals, not pi and e
 fn sklearn_singular_values_are_score_norms_and_are_recovered() {
-    let singular = |m: &Pca, n: usize| {
-        m.explained_variance()
-            .unwrap()
-            .mapv(|v| (v * (n - 1) as f64).sqrt())
-    };
+    let singular =
+        |m: &PcaModel, n: usize| m.explained_variance().mapv(|v| (v * (n - 1) as f64).sqrt());
     let x = normal(100, 80, 3);
-    let mut model = Pca::new().n_components(2);
+    let model = Pca::new().n_components(2);
     let scores = model.fit_transform(x.view()).unwrap();
+    let model = model.fit(x.view()).unwrap();
     let values = singular(&model, 100);
     let frobenius: f64 = scores.iter().map(|v| v * v).sum();
     close(
@@ -266,16 +267,17 @@ fn sklearn_singular_values_are_score_norms_and_are_recovered() {
     }
 
     let x = normal(100, 110, 4);
-    let mut model = Pca::new().n_components(3);
-    let mut scores = model.fit_transform(x.view()).unwrap();
+    let params = Pca::new().n_components(3);
+    let mut scores = params.fit_transform(x.view()).unwrap();
+    let model = params.fit(x.view()).unwrap();
     for mut column in scores.columns_mut() {
         let norm = column.dot(&column).sqrt();
         column /= norm;
     }
     scores.column_mut(0).mapv_inplace(|v| v * 3.142);
     scores.column_mut(1).mapv_inplace(|v| v * 2.718);
-    let rebuilt = scores.dot(model.components().unwrap());
-    model.fit(rebuilt.view()).unwrap();
+    let rebuilt = scores.dot(model.components());
+    let model = params.fit(rebuilt.view()).unwrap();
     for (&a, e) in singular(&model, 100).iter().zip([3.142, 2.718, 1.0]) {
         close("recovered singular value", a, e, 1e-7 * e);
     }
@@ -289,7 +291,7 @@ fn sklearn_held_out_point_projects_onto_the_leading_axis() {
         row += &array![3.0, 4.0, 5.0];
     }
     let held_out = normal(1, 3, 6) * 0.1 + &array![3.0, 4.0, 5.0];
-    let mut model = Pca::new().n_components(2);
+    let model = Pca::new().n_components(2);
     let mut y = model
         .fit(x.view())
         .unwrap()
@@ -317,8 +319,9 @@ fn sklearn_two_point_projection_is_centered() {
 fn sklearn_inverse_transform_recovers_nearly_rank_two_data() {
     let input = load(include_str!("fixtures/pca/sklearn_inverse_input.json"));
     let x = matrix(&input["data"]);
-    let mut model = Pca::new().n_components(2);
+    let model = Pca::new().n_components(2);
     let scores = model.fit_transform(x.view()).unwrap();
+    let model = model.fit(x.view()).unwrap();
     let rebuilt = model.inverse_transform(scores.view()).unwrap();
     allclose(&rebuilt, &x, 5e-6, 0.0);
     allclose(&rebuilt, &matrix(&input["reconstruction"]), TOL, 0.0);
@@ -345,9 +348,9 @@ fn sklearn_out_of_range_component_counts_are_rejected() {
 fn sklearn_full_rank_request_is_accepted_for_both_orientations() {
     let x = normal(150, 4, 8);
     for data in [x.clone(), x.t().to_owned()] {
-        let mut model = Pca::new().n_components(4);
-        model.fit(data.view()).unwrap();
-        assert_eq!(model.components().unwrap().nrows(), 4);
+        let model = Pca::new().n_components(4);
+        let model = model.fit(data.view()).unwrap();
+        assert_eq!(model.components().nrows(), 4);
     }
 }
 
@@ -361,10 +364,11 @@ fn sklearn_rank_deficient_data_round_trips() {
         let x = normal(n + 10, rank, 9).dot(&normal(rank, d, 10));
         let train = x.slice(s![..n, ..]);
         let test = x.slice(s![n.., ..]);
-        let mut model = Pca::new().n_components(n.min(d));
+        let model = Pca::new().n_components(n.min(d));
         let scores = model.fit_transform(train).unwrap();
+        let model = model.fit(train).unwrap();
         assert!(scores.iter().all(|v| v.is_finite()));
-        let variance = model.explained_variance().unwrap();
+        let variance = model.explained_variance();
         assert!(variance.iter().all(|&v| v >= 0.0));
         assert!(variance.windows(2).into_iter().all(|w| w[0] >= w[1]));
         // Held-out rows share the training row space, so they reconstruct.
@@ -396,14 +400,13 @@ fn sklearn_repeated_fits_give_identical_output() {
 #[test]
 fn sklearn_variance_over_ratio_is_total_variance() {
     let x = normal(1000, 40, 12);
-    let mut model = Pca::new().n_components(40);
-    model.fit(x.view()).unwrap();
+    let model = Pca::new().n_components(40);
+    let model = model.fit(x.view()).unwrap();
     let total = sample_variance(&x).sum();
     for (&v, &r) in model
         .explained_variance()
-        .unwrap()
         .iter()
-        .zip(model.explained_variance_ratio().unwrap())
+        .zip(model.explained_variance_ratio())
     {
         close("total variance", v / r, total, 1e-7 * total);
     }

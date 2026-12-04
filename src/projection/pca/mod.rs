@@ -8,7 +8,7 @@
     reason = "the module is named after its estimator"
 )]
 mod pca;
-pub use pca::{Pca, PcaError};
+pub use pca::{Pca, PcaError, PcaModel};
 
 mod ppca;
 pub use ppca::{Ppca, PpcaError, PpcaSolver, PpcaStop};

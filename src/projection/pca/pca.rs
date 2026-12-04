@@ -15,9 +15,6 @@ pub enum PcaError {
     /// Input contains NaN or infinite values.
     #[error("input contains a non-finite value")]
     NonFiniteInput,
-    /// `transform` or `inverse_transform` was called before a successful fit.
-    #[error("model has not been fitted")]
-    NotFitted,
     #[error("input has {got} features, expected {expected}")]
     /// Input has the wrong number of columns: features for `transform`,
     /// components for `inverse_transform`.
@@ -35,14 +32,6 @@ pub enum PcaError {
     NoConvergence,
 }
 
-#[derive(Clone, Debug)]
-struct Fitted {
-    mean: Array1<f64>,
-    components: Array2<f64>,
-    variance: Array1<f64>,
-    variance_ratio: Array1<f64>,
-}
-
 /// Centered, unscaled PCA with an exact symmetric Jacobi eigensolver.
 ///
 /// Component rows are orthonormal feature-space axes. Variances use the sample
@@ -58,7 +47,16 @@ struct Fitted {
 #[derive(Clone, Debug)]
 pub struct Pca {
     n_components: usize,
-    fitted: Option<Fitted>,
+}
+
+/// A fitted PCA, returned by [`Pca::fit`]: the training mean, the component
+/// axes and their variances.
+#[derive(Clone, Debug)]
+pub struct PcaModel {
+    mean: Array1<f64>,
+    components: Array2<f64>,
+    variance: Array1<f64>,
+    variance_ratio: Array1<f64>,
 }
 
 impl Default for Pca {
@@ -70,10 +68,7 @@ impl Default for Pca {
 impl Pca {
     /// Construct a PCA estimator retaining two components by default.
     pub fn new() -> Self {
-        Self {
-            n_components: 2,
-            fitted: None,
-        }
+        Self { n_components: 2 }
     }
 
     /// Set retained dimensionality (validated when fitting).
@@ -84,7 +79,7 @@ impl Pca {
     }
 
     /// Fit the mean and orthonormal axes without changing the input.
-    pub fn fit(&mut self, data: ArrayView2<'_, f64>) -> Result<&mut Self, PcaError> {
+    pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<PcaModel, PcaError> {
         let (n, d) = data.dim();
         if n < 2 || d == 0 {
             return Err(PcaError::InvalidShape);
@@ -162,57 +157,56 @@ impl Pca {
         if variance.iter().chain(mean.iter()).any(|x| !x.is_finite()) {
             return Err(PcaError::NumericalOverflow);
         }
-        self.fitted = Some(Fitted {
+        Ok(PcaModel {
             mean,
             components,
             variance,
             variance_ratio,
-        });
-        Ok(self)
+        })
     }
 
-    /// Fit and return centered component scores for the training samples.
-    pub fn fit_transform(&mut self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PcaError> {
-        self.fit(data)?;
-        self.transform(data)
+    /// Fit and return centered component scores for the training samples:
+    /// [`fit`](Self::fit) followed by [`PcaModel::transform`] on the same rows.
+    pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PcaError> {
+        self.fit(data)?.transform(data)
     }
+}
 
+impl PcaModel {
     /// Project new rows using the fitted training mean and axes.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PcaError> {
-        let fitted = self.fitted.as_ref().ok_or(PcaError::NotFitted)?;
-        check_columns(data, fitted.mean.len())?;
+        check_columns(data, self.mean.len())?;
         check_finite(data)?;
-        let centered = &data - &fitted.mean;
-        let result = centered.dot(&fitted.components.t());
+        let centered = &data - &self.mean;
+        let result = centered.dot(&self.components.t());
         check_result(result)
     }
 
     /// Reconstruct feature-space rows from component scores.
     pub fn inverse_transform(&self, scores: ArrayView2<'_, f64>) -> Result<Array2<f64>, PcaError> {
-        let fitted = self.fitted.as_ref().ok_or(PcaError::NotFitted)?;
-        check_columns(scores, fitted.components.nrows())?;
+        check_columns(scores, self.components.nrows())?;
         check_finite(scores)?;
-        check_result(scores.dot(&fitted.components) + &fitted.mean)
+        check_result(scores.dot(&self.components) + &self.mean)
     }
 
-    /// Fitted component axes, as `(n_components, n_features)` rows. `None` before fitting.
-    pub fn components(&self) -> Option<&Array2<f64>> {
-        self.fitted.as_ref().map(|s| &s.components)
+    /// Component axes, as `(n_components, n_features)` rows.
+    pub fn components(&self) -> &Array2<f64> {
+        &self.components
     }
 
-    /// Training feature means. `None` before fitting.
-    pub fn mean(&self) -> Option<&Array1<f64>> {
-        self.fitted.as_ref().map(|s| &s.mean)
+    /// Training feature means.
+    pub fn mean(&self) -> &Array1<f64> {
+        &self.mean
     }
 
-    /// Sample variance along each retained axis, in descending order. `None` before fitting.
-    pub fn explained_variance(&self) -> Option<&Array1<f64>> {
-        self.fitted.as_ref().map(|s| &s.variance)
+    /// Sample variance along each retained axis, in descending order.
+    pub fn explained_variance(&self) -> &Array1<f64> {
+        &self.variance
     }
 
-    /// Retained variances divided by the full input variance. `None` before fitting.
-    pub fn explained_variance_ratio(&self) -> Option<&Array1<f64>> {
-        self.fitted.as_ref().map(|s| &s.variance_ratio)
+    /// Retained variances divided by the full input variance.
+    pub fn explained_variance_ratio(&self) -> &Array1<f64> {
+        &self.variance_ratio
     }
 }
 

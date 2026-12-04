@@ -259,8 +259,9 @@ fn multivariatestats_reconstruction_equals_pca_reconstruction() {
     let x = normal(1000, 5, 81) * &ndarray::array![0.7, 0.55, 0.3, 0.22, 0.22];
     let mut ppca = Ppca::new().n_components(4);
     let z = ppca.fit_transform(x.view()).unwrap();
-    let mut pca = Pca::new().n_components(4);
+    let pca = Pca::new().n_components(4);
     let scores = pca.fit_transform(x.view()).unwrap();
+    let pca = pca.fit(x.view()).unwrap();
     let a = ppca.inverse_transform(z.view()).unwrap();
     let e = pca.inverse_transform(scores.view()).unwrap();
     for (&a, &e) in a.iter().zip(&e) {

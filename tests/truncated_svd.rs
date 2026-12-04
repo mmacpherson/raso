@@ -42,9 +42,9 @@ fn uncentered_svd_keeps_mean_direction_unlike_pca() {
     close(s.singular_values().unwrap()[0], 300_f64.sqrt(), 1e-12);
     close(s.components().unwrap()[[0, 0]].abs(), 1., 1e-12);
     assert!(y.column(0).sum().abs() > 20.);
-    let mut p = Pca::new().n_components(1);
-    p.fit(x.view()).unwrap();
-    close(p.components().unwrap()[[0, 1]].abs(), 1., 1e-12);
+    let p = Pca::new().n_components(1);
+    let p = p.fit(x.view()).unwrap();
+    close(p.components()[[0, 1]].abs(), 1., 1e-12);
     close(s.explained_variance().unwrap()[0], 0., 1e-12);
 }
 

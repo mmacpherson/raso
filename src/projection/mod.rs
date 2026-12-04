@@ -17,6 +17,6 @@ pub use mds::Mds;
 pub use pacmap::{Pacmap, PacmapInit};
 pub use pca::TruncatedSvd;
 pub use pca::{Kernel, KernelPca};
-pub use pca::{Pca, Ppca, PpcaSolver, PpcaStop};
+pub use pca::{Pca, PcaModel, Ppca, PpcaSolver, PpcaStop};
 pub use tsne::Tsne;
 pub use umap::{Umap, UmapInit};
