@@ -15,7 +15,7 @@ pub use manifold::Isomap;
 pub use manifold::{KnnGraph, SpectralEmbedding};
 pub use mds::Mds;
 pub use pacmap::{Pacmap, PacmapInit};
-pub use pca::{Kernel, KernelPca};
+pub use pca::{Kernel, KernelPca, KernelPcaModel};
 pub use pca::{Pca, PcaModel, Ppca, PpcaModel, PpcaSolver, PpcaStop};
 pub use pca::{TruncatedSvd, TruncatedSvdModel};
 pub use tsne::Tsne;

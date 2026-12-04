@@ -1,7 +1,7 @@
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::projection::manifold::Isomap;
-use raso::projection::pca::{Kernel, KernelPca};
+use raso::projection::pca::{Kernel, KernelPca, KernelPcaModel};
 use raso::projection::pca::{TruncatedSvd, TruncatedSvdModel};
 
 fn value_error(e: impl std::fmt::Display) -> PyErr {
@@ -95,7 +95,15 @@ impl PySvdModel {
 
 #[pyclass(name = "_KernelModel")]
 struct PyKernelModel {
-    inner: KernelPca,
+    params: KernelPca,
+    model: Option<KernelPcaModel>,
+}
+impl PyKernelModel {
+    fn fitted(&self) -> PyResult<&KernelPcaModel> {
+        self.model
+            .as_ref()
+            .ok_or_else(|| value_error(crate::NOT_FITTED))
+    }
 }
 #[pymethods]
 impl PyKernelModel {
@@ -119,7 +127,8 @@ impl PyKernelModel {
             _ => return Err(value_error("kernel must be rbf, poly, or cosine")),
         };
         Ok(Self {
-            inner: KernelPca::new().n_components(n_components).kernel(kernel),
+            params: KernelPca::new().n_components(n_components).kernel(kernel),
+            model: None,
         })
     }
     fn fit_transform<'py>(
@@ -128,9 +137,12 @@ impl PyKernelModel {
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let owned = data.as_array().to_owned();
-        let y = py
-            .allow_threads(|| self.inner.fit_transform(owned.view()))
+        let params = &self.params;
+        let model = py
+            .allow_threads(|| params.fit(owned.view()))
             .map_err(value_error)?;
+        let y = model.embedding().to_owned();
+        self.model = Some(model);
         Ok(y.into_pyarray(py))
     }
     fn transform<'py>(
@@ -138,16 +150,17 @@ impl PyKernelModel {
         py: Python<'py>,
         data: PyReadonlyArray2<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| self.inner.transform(owned.view()))
+            .allow_threads(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
     fn eigenvalues<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray1<f64>>> {
-        self.inner
-            .eigenvalues()
-            .map(|a| a.to_owned().into_pyarray(py))
+        self.model
+            .as_ref()
+            .map(|m| m.eigenvalues().to_owned().into_pyarray(py))
     }
 }
 

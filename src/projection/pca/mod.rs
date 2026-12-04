@@ -17,4 +17,4 @@ mod truncated_svd;
 pub use truncated_svd::{SvdError, TruncatedSvd, TruncatedSvdModel};
 
 mod kernel_pca;
-pub use kernel_pca::{Kernel, KernelPca, KernelPcaError};
+pub use kernel_pca::{Kernel, KernelPca, KernelPcaError, KernelPcaModel};
