@@ -7,11 +7,15 @@ import * as raso from "@mmacpherson/raso";
 type Data = Float64Array;
 const m = (data: Data, rows: number, cols: number): raso.Matrix => ({ data, rows, cols });
 
-/** Rows of a row-major matrix as nested arrays. */
-function rows(x: { data: ArrayLike<number>; rows: number; cols: number }): number[][] {
-  return Array.from({ length: x.rows }, (_, r) =>
-    Array.from(x.data).slice(r * x.cols, (r + 1) * x.cols),
-  );
+/** Rows of a row-major matrix as nested arrays, reading each value once. */
+export function rows(x: { data: ArrayLike<number>; rows: number; cols: number }): number[][] {
+  const out: number[][] = new Array(x.rows);
+  for (let r = 0; r < x.rows; r++) {
+    const row: number[] = new Array(x.cols);
+    for (let c = 0; c < x.cols; c++) row[c] = x.data[r * x.cols + c];
+    out[r] = row;
+  }
+  return out;
 }
 
 /** GMM covariances in the demo's nested layout: `[k][d][d]`, `[d][d]`, `[k][d]` or `[k]`. */
