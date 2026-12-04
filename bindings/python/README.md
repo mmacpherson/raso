@@ -44,6 +44,10 @@ The GMM `covariances_` shapes match sklearn's full/diag/spherical/tied layouts.
 using a limited-iteration fit. The API supports the listed parameters, rather
 than every sklearn solver/initialization option.
 
-Fitted PCA, PPCA, TruncatedSVD, KernelPCA, Isomap, UMAP, KMeans and
-GaussianMixture hold native state that is not pickleable. Use parameter cloning for fresh estimators; fitted-model joblib
-persistence and multiprocessing return-estimator workflows are not supported.
+Pickling: every unfitted estimator pickles, and so do MDS, TSNE,
+SpectralEmbedding, PaCMAP, HDBSCAN, DBSCAN and AgglomerativeClustering, fitted
+or not. Fitted PCA, PPCA, TruncatedSVD, KernelPCA, Isomap, UMAP, KMeans and
+GaussianMixture hold a native model and do not pickle, so joblib persistence and
+returning these fitted estimators from worker processes do not work for them;
+keep the parameters and refit, or save the result arrays. Persistence for fitted
+models is planned.

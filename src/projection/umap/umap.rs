@@ -48,6 +48,11 @@ fn legacy_default_epochs(n_samples: usize) -> usize {
 ///
 /// Builder-pattern configuration; [`fit`](Self::fit) returns a [`UmapModel`]
 /// that can embed new rows.
+///
+/// Results are reproducible for the same data, parameters, seed, platform and
+/// build, but not guaranteed bit-identical across platforms (for example
+/// native Linux and WebAssembly give visibly different layouts of equal
+/// quality); see "Reproducibility" in the README.
 #[derive(Clone, Debug)]
 pub struct Umap {
     n_neighbors: usize,
