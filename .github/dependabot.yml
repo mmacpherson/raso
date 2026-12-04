@@ -1,0 +1,34 @@
+version: 2
+updates:
+  # Maintain dependencies for GitHub Actions
+- package-ecosystem: github-actions
+  directory: /
+  schedule:
+    interval: weekly
+  commit-message:
+    prefix: ci
+    include: scope
+  labels:
+  - ci
+  - dependencies
+  open-pull-requests-limit: 10
+
+  # Maintain the core crate's Cargo.lock and the two binding crates
+- package-ecosystem: cargo
+  directories:
+  - /
+  - /bindings/python
+  - /bindings/wasm
+  schedule:
+    interval: monthly
+  commit-message:
+    prefix: deps
+    include: scope
+  labels:
+  - dependencies
+  - rust
+  open-pull-requests-limit: 10
+  ignore:
+      # For major updates, let's review them manually
+  - dependency-name: '*'
+    update-types: [version-update:semver-major]

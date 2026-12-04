@@ -1,11 +1,33 @@
 default: test
 
-.PHONY: lint lint-python lint-msrv test test-wasm test-python check-dist release-check \
+.PHONY: lint lint-python lint-msrv lint-doc lint-deny lint-python-binding semver test test-wasm test-python check-dist release-check \
 	fixtures fixtures-deps fixtures-check test-deep web-wasm test-web test-browser
 
-lint: lint-python lint-msrv
+lint: lint-python lint-msrv lint-doc lint-deny lint-python-binding
 	cargo fmt --all -- --check
 	cargo clippy --all-targets -- -D warnings
+
+# Rustdoc warnings (broken intra-doc links, missing docs) fail CI.
+lint-doc:
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+
+# Advisories, licences, bans and sources for the core crate (deny.toml).
+lint-deny:
+	@if command -v cargo-deny >/dev/null; then \
+		echo "cargo deny check"; \
+		cargo deny check; \
+	else \
+		echo "SKIPPED lint-deny: cargo-deny is not installed (cargo install --locked cargo-deny)"; \
+	fi
+
+# The Python binding is outside the workspace, so the clippy above misses it.
+lint-python-binding:
+	cargo clippy --manifest-path bindings/python/Cargo.toml --all-targets -- -D warnings
+
+# API compatibility with the latest crates.io release. A report, not a gate:
+# CI runs it as a non-blocking job.
+semver:
+	cargo semver-checks --package raso
 
 # The check CI's MSRV job runs, with the rust-version of Cargo.toml.
 MSRV = $(shell sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml)

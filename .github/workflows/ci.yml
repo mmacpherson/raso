@@ -124,6 +124,14 @@ jobs:
       run: cargo fmt --all -- --check
     - name: Run clippy
       run: cargo clippy --all-targets -- -D warnings
+    - name: Run clippy (Python binding)
+      run: cargo clippy --manifest-path bindings/python/Cargo.toml --all-targets -- -D warnings
+    - name: Build docs with warnings denied
+      env:
+        RUSTDOCFLAGS: -D warnings
+      run: cargo doc --no-deps
+    - name: Check advisories, licences, bans and sources
+      uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa   # v2.1.5
     - name: Run tests (default features)
       run: cargo test
     - name: Run tests (single-threaded / no rayon)
@@ -150,6 +158,22 @@ jobs:
         python-version: '3.11'
     - name: Lint, format check and type check
       run: make lint-python
+
+  # Non-blocking report against the latest crates.io release: deliberately
+  # breaking batches are in progress, so this job is not part of ci-passed.
+  semver:
+    name: Semver report (non-blocking)
+    needs: scope
+    if: needs.scope.outputs.tier != 'docs'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d   # v2.10
+      with:
+        package: raso
 
   msrv:
     name: Rust MSRV (1.85)
