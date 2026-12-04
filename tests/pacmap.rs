@@ -1,6 +1,7 @@
 use ndarray::{Array2, array};
 use proptest::prelude::*;
-use raso::projection::pacmap::{Pacmap, PairKind, pair_objective_gradient, phase_weights};
+use raso::__internal::{PairKind, pair_objective_gradient, phase_weights};
+use raso::projection::pacmap::Pacmap;
 
 fn cloud(n: usize) -> Array2<f64> {
     Array2::from_shape_fn((n, 3), |(i, j)| ((i * (j + 3) + j * j) as f64).sin())

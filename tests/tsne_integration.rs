@@ -1,7 +1,8 @@
 use ndarray::{Array2, ArrayView2, array};
 use rand::prelude::*;
 use rand_chacha::ChaCha8Rng;
-use raso::projection::tsne::{DistanceMetric, Tsne, TsneError, joint_probabilities};
+use raso::__internal::joint_probabilities;
+use raso::projection::tsne::{DistanceMetric, Tsne, TsneError};
 
 fn make_blobs(
     n_per: usize,

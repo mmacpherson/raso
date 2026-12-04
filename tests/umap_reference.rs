@@ -6,8 +6,7 @@
 mod reference_support;
 
 use ndarray::{Array2, Axis, array};
-use raso::projection::umap::graph::fuzzy_simplicial_set;
-use raso::projection::umap::nn::knn_search;
+use raso::__internal::{fuzzy_simplicial_set, knn_search};
 use raso::projection::umap::{DistanceMetric, UmapError};
 use raso::projection::{SpectralEmbedding, Umap, UmapInit};
 use reference_support::quality::{check_measures, measure, within_margin};

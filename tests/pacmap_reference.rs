@@ -6,7 +6,8 @@
 mod reference_support;
 
 use ndarray::Array2;
-use raso::projection::pacmap::{PairKind, PairSet, pair_objective_gradient, phase_weights};
+use raso::__internal::{PairKind, pair_objective_gradient, phase_weights};
+use raso::projection::pacmap::PairSet;
 use raso::projection::{Pacmap, PacmapInit};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;

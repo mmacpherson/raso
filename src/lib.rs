@@ -38,3 +38,18 @@ pub use metric::{DistanceError, DistanceMetric};
 pub mod cluster;
 mod pairwise;
 pub mod projection;
+
+/// Internal functions that raso's own integration tests call directly.
+///
+/// Not part of the public API: these items have no stability guarantee and
+/// may change or disappear in any release, including a patch release.
+#[doc(hidden)]
+pub mod __internal {
+    pub use crate::projection::pacmap::objective::{
+        PairKind, pair_objective_gradient, phase_weights,
+    };
+    pub use crate::projection::tsne::affinity::joint_probabilities;
+    pub use crate::projection::umap::distance::euclidean;
+    pub use crate::projection::umap::graph::{FuzzyGraph, fuzzy_simplicial_set};
+    pub use crate::projection::umap::nn::{NnIndex, knn_search};
+}

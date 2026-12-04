@@ -6,8 +6,9 @@
 mod reference_support;
 
 use ndarray::{Array2, Axis, array};
+use raso::__internal::joint_probabilities;
 use raso::projection::Tsne;
-use raso::projection::tsne::{DistanceMetric, TsneError, joint_probabilities};
+use raso::projection::tsne::{DistanceMetric, TsneError};
 use reference_support::quality::{check_measures, measure, within_margin};
 use reference_support::*;
 use serde_json::Value;

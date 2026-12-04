@@ -1,6 +1,7 @@
 use ndarray::Array2;
 use proptest::prelude::*;
-use raso::projection::tsne::{DistanceMetric, Tsne, joint_probabilities};
+use raso::__internal::joint_probabilities;
+use raso::projection::tsne::{DistanceMetric, Tsne};
 
 fn point_cloud_strategy(min_n: usize, max_n: usize) -> impl Strategy<Value = Array2<f64>> {
     prop::collection::vec(
