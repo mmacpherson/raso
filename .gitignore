@@ -11,3 +11,7 @@
 **/*.rs.bk
 *.pdb
 .DS_Store
+/bindings/wasm/js/node_modules
+/bindings/wasm/js/dist
+/bindings/wasm/js/src/wasm
+/bindings/wasm/js/*.tgz

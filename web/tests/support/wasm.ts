@@ -1,13 +1,12 @@
-// The built WebAssembly module and the embedding-quality measure shared by tests.
-import * as wasm from "../../src/wasm/raso_wasm";
+// The package's WebAssembly module behind the demo's backend, and the
+// embedding-quality measure shared by tests.
+import { init } from "@mmacpherson/raso";
+import { createBackend } from "../../src/lib/backend";
 
 export async function loadWasm() {
-  await wasm.default({
-    module_or_path: await Bun.file(
-      new URL("../../src/wasm/raso_wasm_bg.wasm", import.meta.url),
-    ).arrayBuffer(),
-  });
-  return wasm;
+  const binary = Bun.resolveSync("@mmacpherson/raso/raso_bg.wasm", import.meta.dir);
+  await init(await Bun.file(binary).arrayBuffer());
+  return createBackend();
 }
 
 function nearest(x: ArrayLike<number>, n: number, d: number, k: number) {

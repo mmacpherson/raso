@@ -6,6 +6,7 @@
       "name": "raso-web",
       "dependencies": {
         "@lucide/svelte": "^1.0.0",
+        "@mmacpherson/raso": "file:../bindings/wasm/js",
         "hyparquet": "1.33.2",
         "hyparquet-compressors": "1.1.3",
         "papaparse": "5.7.1",
@@ -87,6 +88,8 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@lucide/svelte": ["@lucide/svelte@1.86.0", "", { "peerDependencies": { "svelte": "^5" } }, "sha512-KZglYEFjY/KAFOSN9V/cGLKKRWCNDFoQIKgxiPUGy0Qw1adu3OG10aj8f2z5b9tQHu/Sx/YtZNOjXLwN63k9xQ=="],
+
+    "@mmacpherson/raso": ["@mmacpherson/raso@file:../bindings/wasm/js", { "devDependencies": { "typescript": "^5.7.0" } }],
 
     "@rollup/rollup-android-arm-eabi": ["@rollup/rollup-android-arm-eabi@4.69.3", "", { "os": "android", "cpu": "arm" }, "sha512-WDG3WNktJVR+OTqdP/OrBg2b+JXXIgIZ+Ppzp7gjaRK9C59fn3vcFhUqjtxiscE9lygTYP3EFxY9xTLUfEFRaw=="],
 

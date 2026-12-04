@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build:wasm": "wasm-pack build ../bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack",
+    "build:wasm": "cd ../bindings/wasm/js && bun install --frozen-lockfile && bun run build",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
@@ -13,6 +13,7 @@
     "test:browser": "node tests/browser/verify-playground.mjs"
   },
   "dependencies": {
+    "@mmacpherson/raso": "file:../bindings/wasm/js",
     "@lucide/svelte": "^1.0.0",
     "hyparquet": "1.33.2",
     "hyparquet-compressors": "1.1.3",

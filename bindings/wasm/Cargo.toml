@@ -10,6 +10,7 @@ description = "WebAssembly bindings for raso dimensionality reduction and cluste
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+js-sys = "0.3"
 ndarray = "0.16"
 raso = { path = "../..", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -19,6 +20,9 @@ wasm-bindgen = "0.2"
 [profile.release]
 opt-level = "s"
 lto = true
+# A Rust panic traps on wasm32 either way; abort also drops the unwinding
+# machinery. The TypeScript layer poisons the module after a trap.
+panic = "abort"
 
 # The core crate's every-target lints (see the root Cargo.toml). The binding
 # crates are excluded from the workspace, so they repeat the table.

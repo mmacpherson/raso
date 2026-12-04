@@ -241,8 +241,13 @@ jobs:
       run: |
         cargo fmt --manifest-path bindings/wasm/Cargo.toml -- --check
         cargo clippy --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
-    - name: Build WASM bindings
-      run: wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
+    - name: Build and test the WASM package
+      working-directory: bindings/wasm/js
+      run: |
+        bun install --frozen-lockfile
+        bun run build
+        bun run check
+        bun run test
     - name: Check, test, and build web app
       working-directory: web
       run: |

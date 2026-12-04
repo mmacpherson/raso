@@ -80,14 +80,17 @@ test-wasm:
 
 # The web demo. CI and the Pages deploy pin this wasm-pack.
 WASM_PACK_VERSION = 0.15.1
+# The npm package (bindings/wasm/js): wasm-pack output plus the TypeScript
+# layer, built into bindings/wasm/js/dist. The demo depends on it.
 web-wasm:
 	@have=$$(wasm-pack --version | cut -d' ' -f2); \
 	if [ "$$have" != "$(WASM_PACK_VERSION)" ]; then \
 		echo "note: CI builds with wasm-pack $(WASM_PACK_VERSION); this is $$have"; \
 	fi
-	wasm-pack build bindings/wasm --target web --out-dir ../../web/src/wasm --no-pack
+	cd bindings/wasm/js && bun install --frozen-lockfile && bun run build
 
 test-web: web-wasm
+	cd bindings/wasm/js && bun run check && bun run test
 	cd web && bun install --frozen-lockfile && bun run check && bun test tests && bun run build
 
 # Drives the built demo in a browser. Needs node and Chromium: either

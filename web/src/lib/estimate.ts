@@ -10,7 +10,7 @@ import {
   type ProjectionMethod,
   type ProjectionOptions,
 } from "./projection";
-import type * as Wasm from "../wasm/raso_wasm";
+import type { DemoBackend } from "./backend";
 
 /**
  * Fit time as `setup * (n / m)^setupPower + T * perIteration * (n / m)^power`
@@ -155,7 +155,7 @@ export function sampleRows(
 export function estimateRun(
   input: ProjectionInput,
   config: RunConfig,
-  backend: typeof Wasm,
+  backend: DemoBackend,
   clock: () => number = () => performance.now(),
 ): number | null {
   let total = 0;

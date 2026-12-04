@@ -1,8 +1,9 @@
 import { beforeAll, expect, test } from "bun:test";
-import init, * as wasm from "../src/wasm/raso_wasm";
+import { loadWasm } from "./support/wasm";
 import { cluster, CLUSTER_METHODS } from "../src/lib/clustering";
 
-beforeAll(async () => { await init({ module_or_path: await Bun.file(new URL("../src/wasm/raso_wasm_bg.wasm", import.meta.url)).arrayBuffer() }); });
+let wasm: Awaited<ReturnType<typeof loadWasm>>;
+beforeAll(async () => { wasm = await loadWasm(); });
 const input = {data: new Float64Array([0,0, .1,.2, .3,-.1, 10,9, 10.1,9.2, 9.9,8.8]), nSamples:6, nFeatures:2};
 const options = { nClusters:2, eps:0.6, minSamples:2, minClusterSize:2, metric:"euclidean", linkage:"ward", covarianceType:"full", seed:42 };
 for (const method of ["hdbscan", "kmeans", "dbscan", "agglomerative", "gmm"] as const) {
