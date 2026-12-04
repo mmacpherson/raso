@@ -13,7 +13,7 @@ pub mod umap;
 
 pub use manifold::Isomap;
 pub use manifold::{KnnGraph, SpectralEmbedding};
-pub use mds::Mds;
+pub use mds::{Mds, MdsModel};
 pub use pacmap::{Pacmap, PacmapInit};
 pub use pca::{Kernel, KernelPca, KernelPcaModel};
 pub use pca::{Pca, PcaModel, Ppca, PpcaModel, PpcaSolver, PpcaStop};

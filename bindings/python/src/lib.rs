@@ -419,14 +419,14 @@ fn _mds_fit_transform<'py>(
     let owned = data.as_array().to_owned();
     let (embedding, eigenvalues) = py
         .allow_threads(|| {
-            let mut model = RustMds::new().n_components(n_components);
-            let emb = if precomputed {
-                model.fit_transform_distances(owned.view())?
+            let params = RustMds::new().n_components(n_components);
+            let model = if precomputed {
+                params.fit_distances(owned.view())?
             } else {
-                model.fit_transform(owned.view())?
+                params.fit(owned.view())?
             };
-            let evals = model.eigenvalues().cloned().unwrap_or_default();
-            Ok::<_, raso::projection::mds::MdsError>((emb, evals))
+            let evals = model.eigenvalues().clone();
+            Ok::<_, raso::projection::mds::MdsError>((model.into_embedding(), evals))
         })
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok((embedding.into_pyarray(py), eigenvalues.into_pyarray(py)))

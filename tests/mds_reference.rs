@@ -11,11 +11,12 @@ use raso::projection::mds::MdsError;
 use reference_support::*;
 
 fn fit(distances: &Array2<f64>, k: usize) -> (Array2<f64>, Vec<f64>) {
-    let mut model = Mds::new().n_components(k);
+    let model = Mds::new().n_components(k);
     let embedding = model
         .fit_transform_distances(distances.view())
         .expect("fit");
-    (embedding, model.eigenvalues().unwrap().to_vec())
+    let model = model.fit_distances(distances.view()).expect("fit");
+    (embedding, model.eigenvalues().to_vec())
 }
 
 /// Eigenvalues are compared relative to the largest: classical MDS determines
@@ -43,7 +44,7 @@ fn golden(input: &str, reference: &str) {
         Some(largest.sqrt()),
     );
     if !input["points"].is_null() {
-        let mut model = Mds::new().n_components(k);
+        let model = Mds::new().n_components(k);
         let from_points = model
             .fit_transform(matrix(&input["points"]).view())
             .expect("fit");
@@ -113,20 +114,15 @@ fn matrices_close(a: &Array2<f64>, e: &Array2<f64>, atol: f64) {
 fn sklearn_equivalent_to_pca() {
     use raso::projection::Pca;
     let x = normal(150, 4, 41);
-    let mut mds = Mds::new();
+    let mds = Mds::new();
     let z = mds.fit_transform(x.view()).unwrap();
+    let mds = mds.fit(x.view()).unwrap();
     let pca = Pca::new();
     let scores = pca.fit_transform(x.view()).unwrap();
     let pca = pca.fit(x.view()).unwrap();
     columns_up_to_sign("pca", &z, &scores, 1e-7, None);
     let singular = pca.explained_variance().mapv(|v| (v * 149.0).sqrt());
-    let roots: Vec<f64> = mds
-        .eigenvalues()
-        .unwrap()
-        .iter()
-        .take(2)
-        .map(|v| v.sqrt())
-        .collect();
+    let roots: Vec<f64> = mds.eigenvalues().iter().take(2).map(|v| v.sqrt()).collect();
     relative("singular values", &roots, &singular.to_vec(), 1e-7);
 }
 

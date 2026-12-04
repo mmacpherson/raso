@@ -98,12 +98,11 @@ impl Isomap {
         let largest = distances.iter().copied().fold(0.0_f64, f64::max);
         let scale = if largest > 0.0 { largest } else { 1.0 };
         let normalized_distances = distances.mapv(|v| v / scale);
-        let mut mds = Mds::new().n_components(self.n_components);
-        let normalized_embedding = mds.fit_transform_distances(normalized_distances.view())?;
-        let normalized_eigenvalues = mds
-            .eigenvalues()
-            .expect("successful MDS stores spectrum")
-            .clone();
+        let mds = Mds::new()
+            .n_components(self.n_components)
+            .fit_distances(normalized_distances.view())?;
+        let normalized_eigenvalues = mds.eigenvalues().clone();
+        let normalized_embedding = mds.into_embedding();
         let embedding = normalized_embedding.mapv(|v| v * scale);
         // Physical diagnostics may be subnormal; transform must retain the
         // unrounded normalized spectrum instead of reconstructing it from them.
