@@ -14,8 +14,10 @@ lint-doc:
 # Advisories, licences, bans and sources for the core crate (deny.toml).
 lint-deny:
 	@if command -v cargo-deny >/dev/null; then \
-		echo "cargo deny check"; \
-		cargo deny check; \
+		echo "cargo deny check (core, Python and WASM bindings)"; \
+		cargo deny check && \
+		cargo deny --manifest-path bindings/python/Cargo.toml --config deny.toml check && \
+		cargo deny --manifest-path bindings/wasm/Cargo.toml --config deny.toml check; \
 	else \
 		echo "SKIPPED lint-deny: cargo-deny is not installed (cargo install --locked cargo-deny)"; \
 	fi

@@ -12,8 +12,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 ndarray = "0.16"
-numpy = "0.24"
-pyo3 = { version = "0.24", features = ["extension-module", "abi3-py311"] }
+numpy = "0.30"
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py311"] }
 raso = { path = "../.." }
 
 # The core crate's every-target lints (see the root Cargo.toml). The binding

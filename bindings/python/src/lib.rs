@@ -121,7 +121,7 @@ impl PyUmapModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let embedding = model.embedding().to_owned();
         self.model = Some(model);
@@ -132,7 +132,7 @@ impl PyUmapModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         self.model = Some(model);
         Ok(())
@@ -146,7 +146,7 @@ impl PyUmapModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let embedding = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(embedding.into_pyarray(py))
     }
@@ -195,7 +195,7 @@ impl PyPcaModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         self.model = Some(model);
         Ok(())
@@ -209,7 +209,7 @@ impl PyPcaModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let (model, scores) = py
-            .allow_threads(|| {
+            .detach(|| {
                 let model = params.fit(owned.view())?;
                 let scores = model.transform(owned.view())?;
                 Ok::<_, raso::projection::pca::PcaError>((model, scores))
@@ -227,7 +227,7 @@ impl PyPcaModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let scores = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(scores.into_pyarray(py))
     }
@@ -240,7 +240,7 @@ impl PyPcaModel {
         let model = self.fitted()?;
         let owned = scores.as_array().to_owned();
         let recon = py
-            .allow_threads(|| model.inverse_transform(owned.view()))
+            .detach(|| model.inverse_transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(recon.into_pyarray(py))
     }
@@ -303,7 +303,7 @@ impl PyPpcaModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         self.model = Some(model);
         Ok(())
@@ -317,7 +317,7 @@ impl PyPpcaModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let (model, latent) = py
-            .allow_threads(|| {
+            .detach(|| {
                 let model = params.fit(owned.view())?;
                 let latent = model.transform(owned.view())?;
                 Ok::<_, raso::projection::pca::PpcaError>((model, latent))
@@ -335,7 +335,7 @@ impl PyPpcaModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let latent = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(latent.into_pyarray(py))
     }
@@ -348,7 +348,7 @@ impl PyPpcaModel {
         let model = self.fitted()?;
         let owned = latent.as_array().to_owned();
         let recon = py
-            .allow_threads(|| model.inverse_transform(owned.view()))
+            .detach(|| model.inverse_transform(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(recon.into_pyarray(py))
     }
@@ -361,7 +361,7 @@ impl PyPpcaModel {
         let model = self.fitted()?;
         let owned = latent.as_array().to_owned();
         let generated = py
-            .allow_threads(|| model.observation_mean(owned.view()))
+            .detach(|| model.observation_mean(owned.view()))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(generated.into_pyarray(py))
     }
@@ -416,7 +416,7 @@ fn _hdbscan_fit<'py>(
 
     let owned = data.as_array().to_owned();
     let result = py
-        .allow_threads(|| model.fit(owned.view()))
+        .detach(|| model.fit(owned.view()))
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
 
     let probabilities = result.probabilities().to_owned().into_pyarray(py);
@@ -440,7 +440,7 @@ fn _mds_fit_transform<'py>(
 ) -> PyResult<MdsFitTuple<'py>> {
     let owned = data.as_array().to_owned();
     let (embedding, eigenvalues) = py
-        .allow_threads(|| {
+        .detach(|| {
             let params = RustMds::new().n_components(n_components);
             let model = if precomputed {
                 params.fit_distances(owned.view())?
@@ -487,7 +487,7 @@ fn _tsne_fit_transform<'py>(
     }
     let owned = data.as_array().to_owned();
     let (embedding, kl) = py
-        .allow_threads(|| {
+        .detach(|| {
             let fitted = model.fit(owned.view())?;
             let kl = fitted.kl_divergence();
             Ok::<_, raso::projection::tsne::TsneError>((fitted.into_embedding(), kl))

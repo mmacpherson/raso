@@ -102,7 +102,7 @@ impl PyKMeans {
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
         self.model = Some(model);
         Ok(())
     }
@@ -114,7 +114,7 @@ impl PyKMeans {
         let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| model.predict(x.view()))
+            .detach(|| model.predict(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -126,7 +126,7 @@ impl PyKMeans {
         let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| model.transform(x.view()))
+            .detach(|| model.transform(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -169,7 +169,7 @@ impl PyDbscan {
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
         self.model = Some(model);
         Ok(())
     }
@@ -206,7 +206,7 @@ impl PyAgglomerative {
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
         self.model = Some(model);
         Ok(())
     }
@@ -283,7 +283,7 @@ impl PyGaussianMixture {
     fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.allow_threads(|| params.fit(x.view())).map_err(err)?;
+        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
         self.model = Some(model);
         Ok(())
     }
@@ -295,7 +295,7 @@ impl PyGaussianMixture {
         let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| model.predict(x.view()))
+            .detach(|| model.predict(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -307,7 +307,7 @@ impl PyGaussianMixture {
         let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| model.predict_proba(x.view()))
+            .detach(|| model.predict_proba(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -319,7 +319,7 @@ impl PyGaussianMixture {
         let model = self.fitted()?;
         let x = data.as_array().to_owned();
         Ok(py
-            .allow_threads(|| model.score_samples(x.view()))
+            .detach(|| model.score_samples(x.view()))
             .map_err(err)?
             .into_pyarray(py))
     }
@@ -355,12 +355,12 @@ impl PyGaussianMixture {
     fn aic(&self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<f64> {
         let model = self.fitted()?;
         let x = data.as_array().to_owned();
-        py.allow_threads(|| model.aic(x.view())).map_err(err)
+        py.detach(|| model.aic(x.view())).map_err(err)
     }
     fn bic(&self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<f64> {
         let model = self.fitted()?;
         let x = data.as_array().to_owned();
-        py.allow_threads(|| model.bic(x.view())).map_err(err)
+        py.detach(|| model.bic(x.view())).map_err(err)
     }
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

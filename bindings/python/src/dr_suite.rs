@@ -38,7 +38,7 @@ impl PySvdModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let (model, y) = py
-            .allow_threads(|| {
+            .detach(|| {
                 let model = params.fit(owned.view())?;
                 let y = model.transform(owned.view())?;
                 Ok::<_, raso::projection::pca::SvdError>((model, y))
@@ -55,7 +55,7 @@ impl PySvdModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -67,7 +67,7 @@ impl PySvdModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.inverse_transform(owned.view()))
+            .detach(|| model.inverse_transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -139,7 +139,7 @@ impl PyKernelModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(value_error)?;
         let y = model.embedding().to_owned();
         self.model = Some(model);
@@ -153,7 +153,7 @@ impl PyKernelModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -196,7 +196,7 @@ impl PyIsomapModel {
         let owned = data.as_array().to_owned();
         let params = &self.params;
         let model = py
-            .allow_threads(|| params.fit(owned.view()))
+            .detach(|| params.fit(owned.view()))
             .map_err(value_error)?;
         let y = model.embedding().to_owned();
         self.model = Some(model);
@@ -210,7 +210,7 @@ impl PyIsomapModel {
         let model = self.fitted()?;
         let owned = data.as_array().to_owned();
         let y = py
-            .allow_threads(|| model.transform(owned.view()))
+            .detach(|| model.transform(owned.view()))
             .map_err(value_error)?;
         Ok(y.into_pyarray(py))
     }
@@ -231,7 +231,7 @@ fn _spectral_fit_transform<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let owned = data.as_array().to_owned();
     let y = py
-        .allow_threads(|| {
+        .detach(|| {
             raso::projection::manifold::SpectralEmbedding::new()
                 .n_components(n_components)
                 .n_neighbors(n_neighbors)
@@ -267,7 +267,7 @@ fn _pacmap_fit_transform<'py>(
     let first = (n_iter / 9 * 2 + (n_iter % 9) * 2 / 9).max(1);
     let owned = data.as_array().to_owned();
     let y = py
-        .allow_threads(|| {
+        .detach(|| {
             raso::projection::pacmap::Pacmap::new()
                 .n_components(n_components)
                 .n_neighbors(n_neighbors)
