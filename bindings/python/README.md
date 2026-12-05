@@ -23,8 +23,10 @@ to float64 (integers above 2**53 round to the nearest float64). Object arrays
 are accepted only if every element is a real number (`numbers.Real` or a NumPy
 bool, integer or float) or missing (`None`, `pd.NA`, then rejected as
 non-finite). `decimal.Decimal` values are accepted and round to float64.
-Mappings (a `dict`, `UserDict` or anything NumPy would read by key) are
-refused. Buffers and `memoryview`s are accepted in numeric formats only;
+Every mapping is refused: a `dict`, `UserDict` or other `Mapping`, even one
+that also offers `__array__` or a buffer, and any other object NumPy would
+read by key. A list or other sequence with a `keys` method is still read by
+its values. Buffers and `memoryview`s are accepted in numeric formats only;
 bytes, `bytearray`s and views of them are refused, not read as byte codes.
 Everything else raises `ValueError` rather than being converted with a loss:
 complex numbers, masked arrays (anywhere, masked values or not), datetimes and

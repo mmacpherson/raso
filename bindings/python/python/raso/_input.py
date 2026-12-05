@@ -24,8 +24,10 @@ What is this, then one rule per kind:
   count): every column must be numeric or boolean, then it converts itself;
 - an object that converts itself: converted, then the ndarray rule;
 - a buffer exporter: as a ``memoryview`` of it;
-- a mapping (``dict``, ``UserDict``, or anything NumPy would iterate by its
-  keys): refused;
+- a mapping: a registered ``Mapping`` is refused before anything else, even
+  if it also offers an array protocol or a buffer; an object with ``keys()``
+  and ``__getitem__`` that is not a sequence, does not convert itself and is
+  not a buffer is refused too, since NumPy would read its keys;
 - a sequence NumPy would iterate (``list``, ``tuple``, ``UserList``,
   ``deque``, ``range``, any ``collections.abc.Sequence``, or an object with
   ``__len__`` and ``__getitem__``): every element is scanned recursively for
@@ -136,10 +138,15 @@ def _check_kind(arr: np.ndarray, name: str) -> None:
         raise _kind_error(arr.dtype.kind, name)
 
 
-def _is_mapping(value: object) -> bool:
-    """Tell whether ``value`` is a mapping, or something read by its keys."""
-    if isinstance(value, Mapping):
-        return True
+def _is_duck_mapping(value: object) -> bool:
+    """Tell whether NumPy would read ``value`` by its keys.
+
+    Only for an object that is not a registered ``Mapping``, not a
+    ``Sequence`` (NumPy reads a sequence's values, whatever ``keys`` it has)
+    and not self-converting or a buffer, which the caller has ruled out.
+    """
+    if isinstance(value, Sequence):
+        return False
     cls = type(value)
     return callable(getattr(cls, "keys", None)) and hasattr(cls, "__getitem__")
 
@@ -238,6 +245,9 @@ def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch pe
     # conversion, where they are judged; skip them here.
     if isinstance(item, (numbers.Number, str, np.generic)):
         return
+    # Every mapping is refused, whatever protocols it also offers.
+    if isinstance(item, Mapping):
+        raise _mapping_error(item, name)
     if isinstance(item, (bytes, bytearray)):
         raise ValueError(_BYTES + _where(name))
     if _is_masked(item):
@@ -255,11 +265,11 @@ def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch pe
     if _converts_itself(item):
         _check_kind(_base(_asanyarray(item, name), name), name)
         return
-    if _is_mapping(item):
-        raise _mapping_error(item, name)
     try:
         view = memoryview(item)  # ty: ignore[invalid-argument-type]
     except TypeError:
+        if _is_duck_mapping(item):
+            raise _mapping_error(item, name) from None
         if _is_sequence(item):
             _scan(item, name)
     else:
@@ -288,10 +298,13 @@ def _base(arr: np.ndarray, name: str) -> np.ndarray:
     return np.ndarray.view(arr, np.ndarray)
 
 
-def _to_array(value: object, name: str) -> np.ndarray:
+def _to_array(value: object, name: str) -> np.ndarray:  # noqa: PLR0912 one rule per kind
     """Find what kind of thing ``value`` is, inspect it, return a base ndarray."""
     if isinstance(value, np.ndarray):
         return _base(value, name)
+    # Every mapping is refused, whatever protocols it also offers.
+    if isinstance(value, Mapping):
+        raise _mapping_error(value, name)
     if _is_sparse(value):
         raise ValueError(_SPARSE + _where(name))
     if isinstance(value, str):
@@ -312,7 +325,7 @@ def _to_array(value: object, name: str) -> np.ndarray:
     else:
         _check_view(view, name)
         return _base(_asanyarray(view, name), name)
-    if _is_mapping(value):
+    if _is_duck_mapping(value):
         raise _mapping_error(value, name)
     if _is_sequence(value):
         try:
@@ -377,7 +390,11 @@ def _element_error(element: object, name: str) -> ValueError:  # noqa: PLR0911 o
             return _kind_error(base.dtype.kind, name)
         if base.dtype.kind == "O":
             # Name what the nested array holds, if it is not a number.
+            # One level only: an array inside it (even the array itself, in a
+            # cycle) is reported as an array, not walked into.
             for inner in base.flat:
+                if isinstance(inner, np.ndarray):
+                    break
                 if not _is_real(inner) and not _missing(inner):
                     return _element_error(inner, name)
         return ValueError(f"{name} must be a numeric array: it holds arrays")

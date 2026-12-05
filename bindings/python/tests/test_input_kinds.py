@@ -446,3 +446,97 @@ def test_mapping_views_stay_refused() -> None:
     for view in (data.keys(), data.values(), data.items()):
         with pytest.raises(ValueError):
             as_f64(view)
+
+
+# --- PR #34 re-review: the mapping order, and sequences with keys() ---------------
+
+
+class ArrayMapping(UserDict[int, object]):
+    """A real Mapping that also converts itself (F6)."""
+
+    def __array__(self, dtype=None, copy=None):
+        return EXPECTED.copy()
+
+
+class BufferMapping(UserDict[int, object]):
+    """A real Mapping that also exports a numeric buffer (F6)."""
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return memoryview(EXPECTED.copy())
+
+
+class KeyedRows(list[object]):
+    """A list with keys(): NumPy reads its values, never its keys (F7)."""
+
+    def keys(self) -> object:
+        raise AssertionError("keys() is not used to read a sequence")
+
+
+class KeyedSequence(Rows):
+    def keys(self) -> object:
+        raise AssertionError("keys() is not used to read a sequence")
+
+
+@pytest.mark.parametrize("cls", [ArrayMapping, BufferMapping], ids=lambda c: c.__name__)
+def test_a_mapping_is_refused_whatever_else_it_offers(cls: type) -> None:
+    if cls is BufferMapping and sys.version_info < (3, 12):
+        pytest.skip("__buffer__ is a Python 3.12 protocol")
+    mapping = cls({0: 123})
+    with pytest.raises(ValueError, match=f"not a mapping \\({cls.__name__}\\)"):
+        as_f64(mapping)
+    with pytest.raises(ValueError, match=f"not a mapping \\({cls.__name__}\\)"):
+        as_f64([cls({0: 1.0, 1: 2.0}), [3.0, 4.0]])
+    est = PCA(n_components=1)
+    with pytest.raises(ValueError, match="not a mapping"):
+        est.fit(mapping)
+    assert not hasattr(est, "n_features_in_")
+
+
+def test_a_sequence_with_keys_is_read_by_its_values() -> None:
+    np.testing.assert_array_equal(as_f64(KeyedRows(ROWS)), EXPECTED)
+    np.testing.assert_array_equal(as_f64(KeyedSequence(ROWS)), EXPECTED)
+    as_rows = [KeyedRows(row) for row in ROWS]
+    np.testing.assert_array_equal(as_f64(as_rows), EXPECTED)
+    np.testing.assert_array_equal(
+        as_f64([KeyedSequence(row) for row in ROWS]), EXPECTED
+    )
+    np.testing.assert_array_equal(
+        PCA(n_components=1).fit_transform(KeyedRows(ROWS)),
+        PCA(n_components=1).fit_transform(EXPECTED),
+    )
+
+
+def test_dataframes_and_series_are_not_mappings() -> None:
+    pd = optional("pandas")
+    pl = optional("polars")
+    frame = pd.DataFrame(EXPECTED, columns=["a", "b"])
+    np.testing.assert_array_equal(as_f64(frame), EXPECTED)
+    np.testing.assert_array_equal(
+        as_f64([pd.Series(row) for row in EXPECTED]), EXPECTED
+    )
+    polars_frame = pl.DataFrame({"a": EXPECTED[:, 0], "b": EXPECTED[:, 1]})
+    np.testing.assert_array_equal(as_f64(polars_frame), EXPECTED)
+    np.testing.assert_array_equal(
+        as_f64([pl.Series(row) for row in EXPECTED]), EXPECTED
+    )
+
+
+def test_an_xarray_dataset_is_a_mapping_and_a_data_array_is_not() -> None:
+    # xarray is not a test dependency: run where it is installed.
+    xr = pytest.importorskip("xarray")
+    array_ = xr.DataArray(EXPECTED, dims=("row", "col"))
+    np.testing.assert_array_equal(as_f64(array_), EXPECTED)
+    with pytest.raises(ValueError, match="not a mapping \\(Dataset\\)"):
+        as_f64(xr.Dataset({"v": array_}))
+
+
+def test_a_self_referential_object_array_is_a_value_error() -> None:
+    # N2.
+    x = np.empty((1, 1), dtype=object)
+    x[0, 0] = x
+    for value in (x, [[x]]):
+        est = PCA(n_components=1)
+        with pytest.raises(ValueError) as caught:
+            est.fit(value)
+        assert type(caught.value) is ValueError
+        assert not hasattr(est, "n_features_in_")
