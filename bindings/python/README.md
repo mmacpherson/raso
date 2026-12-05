@@ -71,3 +71,13 @@ GaussianMixture hold a native model and do not pickle, so joblib persistence and
 returning these fitted estimators from worker processes do not work for them;
 keep the parameters and refit, or save the result arrays. Persistence for fitted
 models is planned.
+
+## Known limitations
+
+- On CPython 3.11, a `pickle.PickleBuffer` that wraps a `memoryview` crashes the
+  interpreter when the garbage collector frees it as part of a reference cycle,
+  for example through a retained exception traceback. This is a CPython 3.11
+  defect ([gh-122306](https://github.com/python/cpython/issues/122306)), absent
+  from 3.12 on, and happens without raso too. raso refuses such input with a
+  `ValueError`, but if the caller keeps that exception in a cycle, the crash
+  can still follow when it is collected.

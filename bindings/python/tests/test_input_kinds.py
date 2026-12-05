@@ -12,7 +12,7 @@ import subprocess
 import sys
 import textwrap
 from collections import ChainMap, OrderedDict, UserDict, UserList, deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from types import MappingProxyType, ModuleType
 
@@ -561,3 +561,105 @@ def test_a_failing_buffer_exporter_is_a_value_error() -> None:
         ) as caught:
             as_f64(value)
         assert type(caught.value) is ValueError
+
+
+# --- Codex re-review at 183d928: shortcuts admit exact types only ------------------
+# Each shortcut that skips classification (the exact-ndarray path, the scan's
+# whole-sequence type pass, its inline row pass, its per-item skip of plain
+# numbers, strings and NumPy scalars) admits exact types only. A subclass of
+# any of them that is also a registered Mapping is refused.
+
+
+class MappingArray(np.ndarray):
+    pass
+
+
+class MappingFloat64(np.float64):
+    pass
+
+
+class MappingFloat(float):
+    pass
+
+
+class MappingStr(str):
+    pass
+
+
+class MappingList(list[object]):
+    pass
+
+
+class MappingTuple(tuple[object, ...]):
+    pass
+
+
+for _cls in (
+    MappingArray,
+    MappingFloat64,
+    MappingFloat,
+    MappingStr,
+    MappingList,
+    MappingTuple,
+):
+    Mapping.register(_cls)
+
+
+def test_an_ndarray_subclass_that_is_a_mapping_is_refused() -> None:
+    hybrid = EXPECTED.copy().view(MappingArray)
+    with pytest.raises(ValueError, match="not a mapping \\(MappingArray\\)"):
+        as_f64(hybrid)
+    with pytest.raises(ValueError, match="not a mapping \\(MappingArray\\)"):
+        as_f64([hybrid[0], [3.0, 4.0]])
+    # The exact class keeps the identity path.
+    plain = EXPECTED.copy()
+    assert as_f64(plain) is plain
+
+
+@pytest.mark.parametrize(
+    "element",
+    [MappingFloat64(1.0), MappingFloat(1.0), MappingStr("1")],
+    ids=["numpy-scalar", "float", "str"],
+)
+def test_a_scalar_subclass_that_is_a_mapping_is_refused(element: object) -> None:
+    label = type(element).__name__
+    # In a row (the inline row pass and the per-item skip), in a flat list
+    # (the whole-sequence pass) and in an object array (the element rule).
+    for value in (
+        [[element, 2.0], [3.0, 4.0]],
+        [element, 2.0],
+        np.array([[element, 2.0]], dtype=object),
+    ):
+        with pytest.raises(ValueError, match=f"not a mapping \\({label}\\)"):
+            as_f64(value)
+
+
+@pytest.mark.parametrize("cls", [MappingList, MappingTuple], ids=lambda c: c.__name__)
+def test_a_row_subclass_that_is_a_mapping_is_refused(cls: type) -> None:
+    row = cls([1.0, 2.0])
+    with pytest.raises(ValueError, match=f"not a mapping \\({cls.__name__}\\)"):
+        as_f64([row, [3.0, 4.0]])
+    with pytest.raises(ValueError, match=f"not a mapping \\({cls.__name__}\\)"):
+        as_f64(row)
+
+
+def test_plain_scalar_subclasses_still_convert() -> None:
+    class Plain(float):
+        pass
+
+    class PlainScalar(np.float64):
+        pass
+
+    np.testing.assert_array_equal(
+        as_f64([[Plain(1.0), PlainScalar(2.0)], [3.0, 4.0]]), [[1.0, 2.0], [3.0, 4.0]]
+    )
+
+
+def test_an_exporter_that_recurses_is_a_value_error() -> None:
+    class Recurses:
+        def __array__(self, dtype=None, copy=None):
+            return np.asarray(self)
+
+    with pytest.raises(ValueError, match="nested too deeply") as caught:
+        as_f64(Recurses())
+    assert type(caught.value) is ValueError

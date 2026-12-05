@@ -84,6 +84,10 @@ _ARRAY_PROTOCOLS = ("__array__", "__array_interface__", "__array_struct__")
 # Element types a sequence may hold without a per-element look: their kind
 # survives NumPy's conversion and is judged there.
 _PLAIN = frozenset({float, int, bool, str, complex})
+# Element types the scan's per-item check skips: exactly these classes, the
+# plain Python ones and NumPy's own scalar types. A subclass of any of them
+# takes the full classification, where a Mapping is refused first.
+_SKIP = _PLAIN | frozenset(np.sctypeDict.values())
 # SciPy's sparse base classes, in scipy.sparse.
 _SPARSE_BASES = frozenset({"_spbase", "spmatrix", "sparray"})
 
@@ -247,7 +251,7 @@ def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch pe
     # conversion, where they are judged; skip them here. Other numbers (a
     # class registered as numbers.Number may also be a Mapping or convert
     # itself) take the classification below.
-    if type(item) in (float, int, bool, complex) or isinstance(item, (str, np.generic)):
+    if type(item) in _SKIP:
         return
     # Every mapping is refused, whatever protocols it also offers.
     if isinstance(item, Mapping):
@@ -318,11 +322,14 @@ def _base(arr: np.ndarray, name: str) -> np.ndarray:
 
 def _to_array(value: object, name: str) -> np.ndarray:
     """Find what kind of thing ``value`` is, inspect it, return a base ndarray."""
-    if isinstance(value, np.ndarray):
-        return _base(value, name)
+    # The common case, exactly ndarray: no scan, no copy.
+    if type(value) is np.ndarray:
+        return value
     # Every mapping is refused, whatever protocols it also offers.
     if isinstance(value, Mapping):
         raise _mapping_error(value, name)
+    if isinstance(value, np.ndarray):
+        return _base(value, name)
     if _is_sparse(value):
         raise ValueError(_SPARSE + _where(name))
     if isinstance(value, str):
@@ -343,13 +350,7 @@ def _to_array(value: object, name: str) -> np.ndarray:
     if _is_duck_mapping(value):
         raise _mapping_error(value, name)
     if _is_sequence(value):
-        try:
-            _scan(value, name)
-        except RecursionError:
-            raise ValueError(
-                f"{name} is nested too deeply to be an array (a list that "
-                "contains itself?)"
-            ) from None
+        _scan(value, name)
     return _base(_asanyarray(value, name), name)
 
 
@@ -438,6 +439,9 @@ def _real_objects(raw: np.ndarray, name: str) -> NDArray[np.float64]:
     out = np.empty(raw.shape, dtype=np.float64)
     flat = out.reshape(-1)
     for index, element in enumerate(raw.flat):
+        # Every mapping is refused, even one that is also a number.
+        if isinstance(element, Mapping):
+            raise _mapping_error(element, name)
         if _is_real(element):
             try:
                 flat[index] = float(element)
@@ -452,7 +456,14 @@ def _real_objects(raw: np.ndarray, name: str) -> NDArray[np.float64]:
 
 def as_f64(value: object, name: str = "X") -> NDArray[np.float64]:
     """Return ``value`` as a contiguous float64 array, or raise ``ValueError``."""
-    raw = _to_array(value, name)
+    try:
+        raw = _to_array(value, name)
+    except RecursionError:
+        # A container that contains itself, or an exporter that recurses.
+        raise ValueError(
+            f"{name} is nested too deeply to be an array (a container that "
+            "contains itself, or a conversion that recurses without end?)"
+        ) from None
     kind = raw.dtype.kind
     if kind in _NUMERIC_KINDS:
         # A C-contiguous float64 array comes back as it is: no copy, no scan.
