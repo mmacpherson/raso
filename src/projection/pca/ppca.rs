@@ -576,6 +576,7 @@ struct EmUpdate {
     gram: Array2<f64>,
 }
 
+#[inline]
 fn em_update(
     centered: &Array2<f64>,
     w: &Array2<f64>,

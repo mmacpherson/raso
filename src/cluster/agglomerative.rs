@@ -333,6 +333,7 @@ impl Agglomerative {
     /// intermediates stay in range this is SciPy's arithmetic, operation for
     /// operation, so ties resolve the same way; otherwise an overflow-safe
     /// form of the same quantity.
+    #[inline]
     fn update(&self, xi: f64, yi: f64, xy: f64, nx: usize, ny: usize, ni: usize) -> f64 {
         match self.linkage {
             Linkage::Single => xi.min(yi),

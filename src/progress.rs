@@ -284,8 +284,11 @@ impl<O: Observe> Checkpoints<O> {
 
 /// Rows handled between two checkpoints in the observed path's parallel row
 /// phases. A constant, so the event sequence does not depend on the thread
-/// count. Chosen from the block-size benchmark (see the 2D design note).
-pub(crate) const ROW_BLOCK: usize = 256;
+/// count. The smallest block measured whose median overhead is within 3% of
+/// the unobserved path at n = 10,000 for every row kernel (the 2D design
+/// note's rule); cheap two-dimensional pairwise distances set it, at +2-3%
+/// against +4% at 2048.
+pub(crate) const ROW_BLOCK: usize = 4096;
 
 /// Run `per_block(range)` over `0..n` in blocks of [`ROW_BLOCK`] rows,
 /// reporting one unit per block, inside a segment the caller has opened with

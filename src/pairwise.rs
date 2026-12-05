@@ -67,17 +67,29 @@ where
         .as_slice_mut()
         .expect("freshly allocated matrix is contiguous");
 
-    in_row_blocks(checkpoints, n, |rows| {
-        let block = &mut cells[rows.start * n..rows.end * n];
-        let fill = |(k, row): (usize, &mut [f64])| fill_upper((rows.start + k, row));
+    if O::ACTIVE {
+        in_row_blocks(checkpoints, n, |rows| {
+            let block = &mut cells[rows.start * n..rows.end * n];
+            let fill = |(k, row): (usize, &mut [f64])| fill_upper((rows.start + k, row));
+            #[cfg(feature = "parallel")]
+            {
+                use rayon::prelude::*;
+                block.par_chunks_mut(n).enumerate().for_each(fill);
+            }
+            #[cfg(not(feature = "parallel"))]
+            block.chunks_mut(n).enumerate().for_each(fill);
+        })?;
+    } else {
+        // The unobserved path is today's code, verbatim, so that `fit`
+        // compiles to the same loop (an offset closure costs ~3% serially).
         #[cfg(feature = "parallel")]
         {
             use rayon::prelude::*;
-            block.par_chunks_mut(n).enumerate().for_each(fill);
+            cells.par_chunks_mut(n).enumerate().for_each(fill_upper);
         }
         #[cfg(not(feature = "parallel"))]
-        block.chunks_mut(n).enumerate().for_each(fill);
-    })?;
+        cells.chunks_mut(n).enumerate().for_each(fill_upper);
+    }
 
     for i in 0..n {
         for j in (i + 1)..n {

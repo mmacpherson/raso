@@ -486,6 +486,74 @@ fn event_logs_do_not_depend_on_the_thread_count() {
     }
 }
 
+/// The routes whose row phases are blocked and that stay cheap at
+/// `ROW_BLOCK + 3` rows (the eigensolver routes are cubic in `n`), so a
+/// blocked segment has two units: a full block and a three-row tail.
+fn blocked_cases() -> Vec<Case> {
+    let n = super::ROW_BLOCK + 3;
+    let z = noise(17, n * 2);
+    let x = Array2::from_shape_fn((n, 2), |(i, j)| (i % 4) as f64 * 3.0 + z[i * 2 + j]);
+    vec![
+        case!("dbscan", Dbscan::new().eps(0.5), fit, fit_with, x.clone()),
+        case!("hdbscan", Hdbscan::new(), fit, fit_with, x.clone()),
+        case!(
+            "agglomerative.ward",
+            Agglomerative::new().n_clusters(4),
+            fit,
+            fit_with,
+            x.clone()
+        ),
+        case!(
+            "tsne",
+            Tsne::new().perplexity(10.0).n_iter(3),
+            fit,
+            fit_with,
+            x.clone()
+        ),
+        case!(
+            "umap",
+            Umap::new().n_epochs(3).init(UmapInit::Random),
+            fit,
+            fit_with,
+            x.clone()
+        ),
+        case!(
+            "pacmap",
+            Pacmap::new().num_iters([1, 1, 1]).init(PacmapInit::Random),
+            fit,
+            fit_with,
+            x
+        ),
+    ]
+}
+
+#[test]
+fn blocked_row_phases_are_bit_identical_across_a_block_boundary() {
+    let cases = blocked_cases();
+    let logs: Vec<_> = cases.iter().map(record).collect();
+    for (case, (recorded, log)) in cases.iter().zip(&logs) {
+        let plain = (case.plain)();
+        assert!(plain.is_ok(), "{}: {plain:?}", case.name);
+        assert_eq!(&plain, recorded, "{}: blocks changed the result", case.name);
+        assert_segments(case.name, log);
+        assert!(
+            log.iter()
+                .any(|p| p.total == Total::Exact(2) && p.step == 2),
+            "{}: no two-block row segment completed",
+            case.name
+        );
+    }
+    #[cfg(feature = "parallel")]
+    for threads in [1, 3] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("pool");
+        let others = pool.install(|| blocked_cases().iter().map(record).collect::<Vec<_>>());
+        assert_eq!(others, logs, "{threads} threads");
+    }
+}
+
 /// Stop at the `index`-th event; return the outcome and the events seen.
 fn stop_at(case: &Case, index: usize) -> (Outcome, Vec<Progress>) {
     let mut log = Vec::new();
