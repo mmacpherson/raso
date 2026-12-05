@@ -304,7 +304,9 @@ class AgglomerativeClustering(_ClusterEstimator):
             "labels_": labels,
             "children_": children,
             "distances_": distances,
-            "n_clusters_": len(np.unique(labels)),
+            # Not np.unique: its first call imports numpy.ma, and a signal
+            # during that import could leave NumPy half imported.
+            "n_clusters_": len(set(labels.tolist())),
             "n_leaves_": len(x),
             "n_connected_components_": 1,
             "n_features_in_": x.shape[1],

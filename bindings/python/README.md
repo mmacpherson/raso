@@ -33,21 +33,34 @@ raises `raso.Interrupted`; after one, the fit returns it with `stopped_early_`
 true. A fit commits its attributes only if it succeeds, and Ctrl-C stops a fit
 on the main thread at its next checkpoint.
 
-Publication is a fit's last step. Fitted attributes stored in the instance dict
-change in one step: at every point where Python code can run in the fitting
-thread, including a signal handler and a finaliser (`__del__`) of a value the fit
-replaces, they are all old or all new.
-An exception raised inside such a finaliser is unraisable by Python's rules
-(reported through `sys.unraisablehook`) and does not fail the fit. A subclass
-that declares a fitted name as a slot or property receives it through its
-setter; those setters run one at a time, before the dict update. If one raises,
-every name attempted, the failing one included, is restored through the same
-setters and the fit raises that error. Restoration is best effort: if a
-subclass's setter also fails while restoring, the other names are still
-restored and that failure is attached to the error as a note.
+Publication is a fit's last step. For an ordinary estimator, the fitted
+attributes change in one step: at every point where Python code can run in the
+fitting thread, including a signal handler and a finaliser (`__del__`) of a value
+the fit replaces, they are all old or all new. An exception raised inside such a
+finaliser is unraisable by Python's rules (reported through
+`sys.unraisablehook`) and does not fail the fit.
 
-Ctrl-C during `import raso` makes the import raise `KeyboardInterrupt`; importing
-again works. (The import initialises the NumPy C API, so no fit does.)
+A subclass's own hooks are honoured. A fitted name that the subclass declares as
+a slot or property receives its value through the setter, and a subclass that
+overrides `__setattr__` receives every fitted name through it. These run one at
+a time, before the rest is published. If one raises, or a signal arrives, before
+the rest is published, every name already attempted is restored through the same
+setters and the fit raises: the estimator is all old. Restoration is best
+effort: if a subclass's setter also fails while restoring (or a second signal
+arrives during it), the other names are still restored where possible, and each
+such failure is attached to the error as a note.
+
+Another thread that reads fitted attributes one by one while a fit publishes can
+see some old and some new: publication is one step, but a series of reads is
+not. Taking `vars(est).copy()` was never mixed in our tests, on GIL builds and
+free-threaded 3.14 alike; that is an observation, not a guarantee, and it does
+not cover a subclass's slots.
+
+Ctrl-C during `import raso` makes the import raise `KeyboardInterrupt`, and
+importing again usually works. If the interrupt left a dependency (NumPy, or
+part of raso) half imported, importing again fails with a "partially
+initialized module" error, and the remedy is a new interpreter, as for any
+package. (The import initialises the NumPy C API, so no fit does.)
 
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
 method semantics, complexity, feature flags, and the interactive WebAssembly demo.

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -258,6 +259,46 @@ def test_a_failing_restore_does_not_stop_the_rest_and_is_noted() -> None:
     assert getattr(est, last) is old[last]
 
 
+def test_an_overridden_setattr_sees_every_fitted_name() -> None:
+    seen: list[str] = []
+
+    class Recording(raso.KMeans):
+        def __setattr__(self, name: str, value: object) -> None:
+            seen.append(name)
+            super().__setattr__(name, value)
+
+    est = Recording(3, random_state=0)
+    seen.clear()
+    est.fit(X)
+    fitted = {k for k in vars(est) if k.endswith("_") or k == "_model"}
+    assert fitted
+    assert fitted <= set(seen), fitted - set(seen)
+    reference = raso.KMeans(3, random_state=0).fit(X)
+    np.testing.assert_array_equal(est.cluster_centers_, reference.cluster_centers_)
+
+
+@pytest.mark.parametrize("refused", ["_model", "mean_", "components_"])
+def test_an_overridden_setattr_that_raises_leaves_everything_old(refused: str) -> None:
+    armed = [False]
+
+    class Validating(raso.PCA):
+        def __setattr__(self, name: str, value: object) -> None:
+            if armed[0] and name == refused and value is not vars(self).get(name):
+                raise ValueError(f"{name} refused")
+            super().__setattr__(name, value)
+
+    est = Validating(n_components=2).fit(X)
+    before = dict(vars(est))
+    armed[0] = True
+    with pytest.raises(ValueError, match=f"{refused} refused"):
+        est.fit(2.0 * X)
+    assert set(vars(est)) == set(before)
+    assert all(vars(est)[k] is before[k] for k in before)
+    armed[0] = False
+    est.fit(2.0 * X)
+    np.testing.assert_allclose(est.mean_, (2.0 * X).mean(axis=0))
+
+
 def test_an_ordinary_estimator_publishes_by_one_dict_update(monkeypatch) -> None:
     from test_transaction import (  # noqa: PLC0415  # ty: ignore[import-not-found]
         ESTIMATORS,
@@ -267,7 +308,7 @@ def test_an_ordinary_estimator_publishes_by_one_dict_update(monkeypatch) -> None
     def no_setters(*_args: object) -> list[tuple[str, object]]:
         raise AssertionError("an ordinary estimator went through setters")
 
-    monkeypatch.setattr(_dr, "_set_through_descriptors", no_setters)
+    monkeypatch.setattr(_dr, "_set_one_by_one", no_setters)
     for make in ESTIMATORS.values():
         est = make()
         for method in methods(est):
@@ -432,3 +473,25 @@ def test_a_signal_anywhere_in_a_first_fit_is_a_keyboard_interrupt(
     ), lines
     assert lines[-3] in ("state old", "state new"), lines
     assert lines[-1] == "refit", lines
+
+
+def test_no_first_fit_imports_a_numpy_submodule() -> None:
+    # A signal during a lazy import can leave a module half imported, and the
+    # next fit failing; AgglomerativeClustering's np.unique imported numpy.ma.
+    out = run(
+        f"""
+    import sys
+    sys.path.insert(0, {str(Path(__file__).parent)!r})
+    import numpy as np
+    import raso
+    from test_transaction import ESTIMATORS, X, methods
+    before = set(sys.modules)
+    for make in ESTIMATORS.values():
+        est = make()
+        for method in methods(est):
+            getattr(est, method)(X)
+    new = set(sys.modules) - before
+    print(sorted(m for m in new if m.startswith("numpy")))
+    """
+    )
+    assert out.strip() == "[]"

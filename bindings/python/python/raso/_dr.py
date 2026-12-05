@@ -56,44 +56,43 @@ def _data_descriptors(cls: type, fitted: dict[str, object]) -> list[str]:
     return found
 
 
-def _set_through_descriptors(
-    obj: object, values: dict[str, object]
-) -> list[tuple[str, object]]:
-    """Set ``values`` through their setters, in order; return what they replaced.
+def _set_one_by_one(
+    obj: object, values: dict[str, object], done: list[tuple[str, object]]
+) -> None:
+    """Set ``values`` through ``setattr``, in order.
 
-    If a setter raises, every name attempted so far, the failing one
-    included (a setter may store its value and then raise), is restored
-    through the same setters, in reverse order, and the original error
-    propagates. Restoration is best effort: if a setter fails while
-    restoring, the remaining names are still restored, and each such failure
-    is attached to the original error as a note.
+    Each name is recorded in ``done`` with the value it held *before* its
+    setter runs, so a setter that stores and then raises, or a signal that
+    lands just after it, is still rolled back. ``done`` also holds every
+    replaced value until publication is complete.
     """
-    done: list[tuple[str, object]] = []
-    try:
-        for name, value in values.items():
-            try:
-                previous = getattr(obj, name)
-            except Exception:
-                previous = _MISSING
-            # Recorded before the setter runs, so a setter that stores the
-            # value and then raises is rolled back too.
-            done.append((name, previous))
-            setattr(obj, name, value)
-    except BaseException as error:
-        for name, previous in reversed(done):
-            try:
-                if previous is _MISSING:
-                    if hasattr(obj, name):
-                        delattr(obj, name)
-                else:
-                    setattr(obj, name, previous)
-            except Exception as failure:
-                error.add_note(
-                    f"raso: restoring {name!r} after the failed publication also "
-                    f"failed: {type(failure).__name__}: {failure}"
-                )
-        raise
-    return done
+    for name, value in values.items():
+        try:
+            previous = getattr(obj, name)
+        except Exception:
+            previous = _MISSING
+        done.append((name, previous))
+        setattr(obj, name, value)
+
+
+def _restore(obj: object, done: list[tuple[str, object]], error: BaseException) -> None:
+    """Put back every name in ``done``, last first, through ``setattr``.
+
+    Best effort: a restore that raises does not stop the others; each such
+    failure is attached to ``error``, the publication's own error, as a note.
+    """
+    for name, previous in reversed(done):
+        try:
+            if previous is _MISSING:
+                if hasattr(obj, name):
+                    delattr(obj, name)
+            else:
+                setattr(obj, name, previous)
+        except Exception as failure:
+            error.add_note(
+                f"raso: restoring {name!r} after the failed publication also "
+                f"failed: {type(failure).__name__}: {failure}"
+            )
 
 
 class _Estimator:
@@ -127,20 +126,28 @@ class _Estimator:
     def _publish(self, fitted: dict[str, object]) -> None:
         """Commit a fit's attributes; always a fit's last step.
 
-        Attributes stored in the instance dict are published by one
-        ``dict.update`` while this method holds a reference to every value it
-        replaces, so no old value is destroyed during the update: a finaliser
-        (``__del__``) of a replaced value runs only afterwards, when the
-        estimator is entirely new. At every point where Python code can run in
-        the fitting thread, those attributes are all old or all new.
+        For an ordinary estimator every fitted attribute lives in the
+        instance dict and is published by one ``dict.update``, while this
+        method holds a reference to every value it replaces: no old value is
+        destroyed during the update, so a finaliser (``__del__``) of one runs
+        only afterwards, when the estimator is entirely new. At every point
+        where Python code can run in the fitting thread, the estimator is all
+        old or all new.
 
-        A fitted name that a subclass declares as a data descriptor (a slot,
-        a property) is published through its setter, one at a time, before
-        the dict update. If a setter raises, every name attempted is restored
-        through the same setters (best effort; see _set_through_descriptors),
-        nothing else has changed, and the error propagates.
+        A subclass's own hooks are honoured: a fitted name that resolves to a
+        data descriptor on the class (a slot, a property) goes through its
+        setter, and if the class overrides ``__setattr__``, every fitted name
+        goes through ``setattr``. Those run one at a time, before the dict
+        update. If anything raises (a setter, or a signal) before the dict
+        update has happened, every name already attempted is restored through
+        the same setters and the error propagates: the estimator is all old.
+        Once the dict update has happened, the fit is committed. Restoration
+        is best effort; see ``_restore``.
         """
-        own = _data_descriptors(type(self), fitted)
+        if type(self).__setattr__ is not object.__setattr__:
+            own = list(fitted)
+        else:
+            own = _data_descriptors(type(self), fitted)
         plain = {k: v for k, v in fitted.items() if k not in own}
         state = getattr(self, "__dict__", None)
         if plain and state is None:
@@ -149,15 +156,30 @@ class _Estimator:
             msg = f"{type(self).__name__!r} object has no __dict__ to hold {name!r}"
             raise AttributeError(msg)
         # Hold every replaced value until publication is complete, so that no
-        # finaliser can run part way through it and see a mix.
+        # finaliser can run part way through it and see a mix. ``done`` holds
+        # those replaced through setters.
         replaced: list[object] = []
-        if own:
-            replaced.extend(_set_through_descriptors(self, {k: fitted[k] for k in own}))
-        if plain and state is not None:
-            replaced.extend(state[k] for k in plain if k in state)
-            state.update(plain)
+        done: list[tuple[str, object]] = []
+        try:
+            if own:
+                _set_one_by_one(self, {k: fitted[k] for k in own}, done)
+            if plain and state is not None:
+                replaced.extend(state[k] for k in plain if k in state)
+                state.update(plain)
+        except BaseException as error:
+            # Committed once the dict holds every new value (checked by
+            # identity, so a signal just after the update is not mistaken for
+            # one before it); otherwise undo the setters.
+            updated = (
+                bool(plain)
+                and state is not None
+                and all(state.get(k, _MISSING) is v for k, v in plain.items())
+            )
+            if not updated:
+                _restore(self, done, error)
+            raise
         # Finalisers of replaced values run here, when publication is complete.
-        del replaced
+        del replaced, done
 
     def _fitted(self) -> None:
         # With scikit-learn installed this raises its NotFittedError, which
