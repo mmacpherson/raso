@@ -1,12 +1,16 @@
 // The disposal contract shared by every fitted model.
 import { RasoError } from "./errors.js";
-import { call, ensureNotPoisoned, isPoisoned } from "./lifecycle.js";
+import {
+  type Handle,
+  call,
+  deferFree,
+  ensureNotPoisoned,
+  isBusy,
+  isPoisoned,
+} from "./lifecycle.js";
 
 /** Only this module can construct models. */
 export const INTERNAL: unique symbol = Symbol("raso.internal");
-
-/** What a model holds: a handle into WebAssembly memory with a destructor. */
-type Handle = { free(): void };
 
 // The one route by which an abandoned model's memory is released. The
 // generated glue's own finalizers are removed at build time
@@ -19,6 +23,12 @@ const finalizers =
     ? undefined
     : new FinalizationRegistry<Handle>((handle) => {
         if (isPoisoned()) return;
+        // Finalizers run as separate jobs, never inside a synchronous fit;
+        // the check keeps that true if a runtime ever differs.
+        if (isBusy()) {
+          deferFree(handle);
+          return;
+        }
         try {
           call("finalizer", () => handle.free());
         } catch {
@@ -62,7 +72,11 @@ export abstract class Model {
     finalizers?.register(this, raw, this);
   }
 
-  /** Release the model's WebAssembly memory. Safe to call more than once. */
+  /**
+   * Release the model's WebAssembly memory. Safe to call more than once.
+   * Called from a fit's progress callback, it marks the model freed at once
+   * and releases the memory when that fit returns.
+   */
   free(): void {
     const raw = this.#raw;
     if (raw === null) return;
@@ -70,7 +84,12 @@ export abstract class Model {
     finalizers?.unregister(this);
     // After a trap the instance is discarded; running its destructors there
     // could not be trusted to work.
-    if (!isPoisoned()) raw.free();
+    if (isPoisoned()) return;
+    if (isBusy()) {
+      deferFree(raw);
+      return;
+    }
+    raw.free();
   }
 
   /** Whether {@link free} has been called. */

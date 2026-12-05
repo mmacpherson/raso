@@ -9,7 +9,13 @@
  * - `Poisoned`: the WebAssembly instance trapped (a Rust panic). Every later call
  *   throws this; recover with a fresh worker or page. `cause` holds the trap.
  * - `InvalidShape`: data whose length is not `rows * cols`, ragged rows, or bad counts.
- * - `InvalidOption`: an unknown option key, or an option of the wrong type or value.
+ * - `InvalidOption`: an unknown option or hook key, an option of the wrong type
+ *   or value, or an `onProgress` that returned something other than `"stop"`
+ *   or nothing (a promise included).
+ * - `Reentrant`: a raso call from inside a fit's `onProgress` (only `free()`
+ *   is allowed there).
+ * - `Interrupted`: `onProgress` returned `"stop"` before the fit had a usable
+ *   model.
  * - `Unknown`: an error the binding does not classify.
  *
  * Algorithm codes come from the Rust error enums, for example
@@ -24,6 +30,8 @@ export type RasoErrorCode =
   | "Poisoned"
   | "InvalidShape"
   | "InvalidOption"
+  | "Reentrant"
+  | "Interrupted"
   | "Unknown"
   | (string & {});
 

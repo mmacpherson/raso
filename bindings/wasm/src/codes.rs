@@ -44,6 +44,7 @@ impl Coded for PcaError {
             self,
             PcaError,
             [
+                Interrupted,
                 InvalidShape,
                 InvalidComponents,
                 NonFiniteInput,
@@ -67,6 +68,7 @@ impl Coded for SvdError {
             self,
             SvdError,
             [
+                Interrupted,
                 InvalidShape,
                 InvalidComponents,
                 NonFiniteInput,
@@ -90,6 +92,7 @@ impl Coded for KernelPcaError {
             self,
             KernelPcaError,
             [
+                Interrupted,
                 InvalidShape,
                 InvalidComponents,
                 InvalidKernel,
@@ -115,6 +118,7 @@ impl Coded for PpcaError {
             self,
             PpcaError,
             [
+                Interrupted,
                 InvalidShape,
                 InvalidComponents,
                 InvalidOptimization,
@@ -140,6 +144,7 @@ impl Coded for MdsError {
             self,
             MdsError,
             [
+                Interrupted,
                 EmptyInput,
                 ZeroFeatures,
                 InvalidComponents,
@@ -159,6 +164,7 @@ impl Coded for ManifoldError {
             self,
             ManifoldError,
             [
+                Interrupted,
                 InvalidShape,
                 InvalidNeighbors,
                 InvalidComponents,
@@ -186,6 +192,7 @@ impl Coded for PacmapError {
             self,
             PacmapError,
             [
+                Interrupted,
                 InvalidShape,
                 InvalidDimensions,
                 NonFiniteInput,
@@ -205,6 +212,7 @@ impl Coded for TsneError {
             self,
             TsneError,
             [
+                Interrupted,
                 EmptyInput,
                 ZeroFeatures,
                 InvalidComponents,
@@ -227,6 +235,7 @@ impl Coded for UmapError {
             self,
             UmapError,
             [
+                Interrupted,
                 EmptyInput,
                 ZeroFeatures,
                 InvalidNeighbors,
@@ -255,6 +264,7 @@ impl Coded for HdbscanError {
             self,
             HdbscanError,
             [
+                Interrupted,
                 EmptyInput,
                 InvalidMinClusterSize,
                 InvalidMinSamples,
@@ -272,6 +282,7 @@ impl Coded for ClusterError {
             self,
             ClusterError,
             [
+                Interrupted,
                 InvalidInput,
                 NonFiniteInput,
                 InvalidParameter,

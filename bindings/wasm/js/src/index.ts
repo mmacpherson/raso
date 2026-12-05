@@ -14,7 +14,9 @@
  *
  * Imports do nothing; call and await {@link init} before any estimator. Fits
  * are synchronous and block the calling thread, so run large ones in a Web
- * Worker. Every error is a {@link RasoError} with a stable `code`.
+ * Worker. Every fit takes an optional third argument, {@link FitHooks}, whose
+ * `onProgress` reports {@link Progress} and can return `"stop"`. Every error
+ * is a {@link RasoError} with a stable `code`.
  *
  * @packageDocumentation
  */
@@ -23,6 +25,7 @@ import { call } from "./lifecycle.js";
 
 export { init, isReady, isPoisoned, type InitSource } from "./lifecycle.js";
 export { RasoError, type RasoErrorCode } from "./errors.js";
+export type { FitHooks, PhaseName, Progress } from "./progress.js";
 export type { Matrix, IndexMatrix, MatrixInput, PrecisionsInput, Seed, VectorInput } from "./input.js";
 export type { Model } from "./model.js";
 export {

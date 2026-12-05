@@ -1,11 +1,14 @@
 // Type-level tests, compiled by `bun run check` (tsc). Each line marked with
 // an expect-error directive fails the check if it ever compiles.
 import {
+  type FitHooks,
   GaussianMixture,
   type Model,
   Pacmap,
   Pca,
   type PcaModel,
+  type PhaseName,
+  type Progress,
   type UmapModel,
 } from "../../src/index";
 import type { SpecFor } from "../../src/input";
@@ -51,3 +54,19 @@ const narrow: SpecFor<Opts> = { n: "count", flag: "boolean", mode: { a: true } }
 // @ts-expect-error a kind that does not check the declared type.
 const wrong: SpecFor<Opts> = { n: "boolean", flag: "boolean", mode: { a: true, b: true } };
 void [ok, extra, missing, narrow, wrong];
+
+// Stage 2D: the hooks argument. Returning "stop" or nothing type-checks.
+Pca.fit(X, {}, { onProgress: (p) => (p.step > 3 ? "stop" : undefined) });
+Pca.fit(X, undefined, { onProgress: (p: Progress) => void p.totalKind });
+// @ts-expect-error an async callback returns a promise, which cannot stop a fit.
+Pca.fit(X, {}, { onProgress: async () => {} });
+// @ts-expect-error only "stop" stops.
+Pca.fit(X, {}, { onProgress: () => "Stop" });
+// @ts-expect-error hooks are the third argument, not an option.
+Pca.fit(X, { nComponents: 1, onProgress: () => {} });
+// @ts-expect-error a misspelt hook.
+Pca.fit(X, {}, { onprogress: () => {} });
+const hooks: FitHooks = { onProgress: (p) => (p.phase === "tree" ? "stop" : undefined) };
+Pca.fitTransform(X, {}, hooks);
+const phase: PhaseName | (string & {}) = "optimization";
+void phase;

@@ -1,7 +1,7 @@
 // Validation and normalisation of data and options, before anything crosses
 // into WebAssembly.
 import { RasoError } from "./errors.js";
-import { ensureNotPoisoned } from "./lifecycle.js";
+import { ensureIdle, ensureNotPoisoned } from "./lifecycle.js";
 
 /** A row-major matrix: `data[r * cols + c]` is row `r`, column `c`. */
 export interface Matrix {
@@ -178,7 +178,7 @@ export type SpecFor<O> = { readonly [K in keyof O]-?: KindFor<Exclude<O[K], unde
  * symbol key, a non-enumerable property or an accessor is rejected, so no
  * option is ever silently ignored and no user code runs while reading them.
  */
-function ownEntries(estimator: string, where: string, object: object): [string, unknown][] {
+export function ownEntries(estimator: string, where: string, object: object): [string, unknown][] {
   const entries: [string, unknown][] = [];
   for (const key of Reflect.ownKeys(object)) {
     const bad = (why: string) =>
@@ -203,7 +203,7 @@ export function normalize<O extends object>(
   table: NoInfer<SpecFor<O>>,
 ): Record<string, unknown> | undefined {
   const spec = table as unknown as Record<string, OptionKind>;
-  ensureNotPoisoned();
+  ensureIdle(estimator);
   if (options === undefined || options === null) return undefined;
   const proto = typeof options === "object" ? Object.getPrototypeOf(options) : undefined;
   if (typeof options !== "object" || (proto !== Object.prototype && proto !== null)) {
