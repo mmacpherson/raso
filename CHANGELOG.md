@@ -10,9 +10,17 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 
 ### Added
 
-<!-- Progress reporting and early stop: added by its own pull request. -->
+<!-- Progress reporting and early stop in Python: added by its own pull request. -->
+<!-- Progress reporting and early stop in JavaScript: added by its own pull request. -->
 <!-- npm publication: added by its own pull request. -->
 
+- Rust: progress reporting and early stop. Every estimator has `fit_with(x, observer)`, with `fit_predict_with` or
+  `fit_transform_with` where the plain form exists, and `raso` exports `Progress`, `Phase`, `Total` and `Restart`. A
+  stop returns the model reached so far, flagged by `stopped_early()`, from t-SNE, UMAP, PaCMAP, k-means, Gaussian
+  mixtures and EM-solved PPCA once a main-loop unit has completed; otherwise it returns the new `Interrupted` error. A
+  stopped EM fit reports `PpcaStop::Stopped` if EM would have continued. `fit` takes the same path as before, and an
+  observer that always continues gives bit-identical results. UMAP's `transform` cannot be stopped (#33). See
+  [Progress and early stop](docs/methods.md#progress-and-early-stop).
 - The JavaScript and TypeScript package `@mmacpherson/raso`, compiled to WebAssembly, covering every parameter, fitted
   result and out-of-sample method; not yet published to npm (#30).
 - `GaussianMixture::fit_predict` and `Hdbscan::fit_predict` (#27).
