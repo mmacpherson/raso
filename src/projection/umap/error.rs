@@ -4,6 +4,11 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum UmapError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has no rows.
     #[error("input has zero samples")]
     EmptyInput,
@@ -63,4 +68,10 @@ pub enum UmapError {
         /// Number of features in the input.
         got: usize,
     },
+}
+
+impl crate::progress::Interruptible for UmapError {
+    fn interrupted() -> Self {
+        Self::Interrupted
+    }
 }

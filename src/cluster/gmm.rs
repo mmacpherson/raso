@@ -1,7 +1,13 @@
 //! Gaussian mixture maximum-likelihood estimation by expectation maximization.
 use super::common::{validate_data, validate_predict};
 use super::{ClusterError, KMeans};
+use crate::Progress;
+use crate::cluster::kmeans::Role;
+use crate::progress::{
+    Checkpoints, Halt, Inner, Observe, Phase, Restart, Silent, Total, Watch, settle,
+};
 use ndarray::{Array1, Array2, Array3, ArrayView2};
+use std::ops::ControlFlow;
 
 /// Covariance constraints for a Gaussian mixture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,6 +146,18 @@ pub struct GaussianMixture {
 #[derive(Clone, Debug)]
 pub struct GaussianMixtureModel {
     state: State,
+    stopped_early: bool,
+}
+
+/// How one restart's EM ended.
+#[derive(Debug)]
+enum Run {
+    /// EM reached its own end: a candidate.
+    Finished(State),
+    /// A stop ended EM after a completed iteration. The candidate is
+    /// finalized as usual, and a finalization failure is the fit's ordinary
+    /// error: a stopped fit never falls back to another restart.
+    Stopped(Result<State, ClusterError>),
 }
 impl Default for GaussianMixture {
     fn default() -> Self {
@@ -238,11 +256,69 @@ impl GaussianMixture {
     }
     /// Fit the mixture, retaining the best restart.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<GaussianMixtureModel, ClusterError> {
+        settle(self.fit_observed(data, &mut Checkpoints::new(Silent)))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at each
+    /// checkpoint. Each restart (`Progress::restart`, `of` = `n_init`, or 1
+    /// when every initial parameter is given) reports its k-means
+    /// initialisation as `Initialization` segments, then an `Optimization`
+    /// segment of EM iterations, at most `max_iter`. The objective is the
+    /// mean log-likelihood of the parameters *entering* each iteration
+    /// (computed before its M step), so it lags the returned
+    /// [`lower_bound`](GaussianMixtureModel::lower_bound) by one M step.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit returns the
+    /// restart with the highest lower bound among the finished restarts and
+    /// the current one at its last completed EM iteration (an earlier restart
+    /// wins a tie), with [`stopped_early`](GaussianMixtureModel::stopped_early)
+    /// true; [`n_iter`](GaussianMixtureModel::n_iter) and
+    /// [`converged`](GaussianMixtureModel::converged) describe that restart.
+    /// A stop in a restart's initialisation never counts as a failed restart.
+    /// The stopped restart is finalized as usual (its final E step); if that
+    /// fails, the fit returns the ordinary [`ClusterError::NumericalError`],
+    /// not an earlier restart, and starts no further restart.
+    /// With no completed iteration in any restart, it returns
+    /// [`ClusterError::Interrupted`]. With an observer that always continues,
+    /// the result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<GaussianMixtureModel, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        settle(self.fit_observed(data, &mut Checkpoints::new(Watch(observer))))
+    }
+
+    /// [`fit_predict`](Self::fit_predict) with an observer, as
+    /// [`fit_with`](Self::fit_with). The model is discarded, and with it
+    /// [`stopped_early`](GaussianMixtureModel::stopped_early); use `fit_with`
+    /// to read it.
+    pub fn fit_predict_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array1<i32>, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_with(data, observer)?.predict(data)
+    }
+
+    fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<GaussianMixtureModel, Inner<ClusterError>> {
         validate_data(data)?;
         if self.n_components == 0 || self.n_components > data.nrows() {
-            return Err(ClusterError::InvalidParameter(
+            return Err(Inner::Failed(ClusterError::InvalidParameter(
                 "n_components must be in 1..=n_samples",
-            ));
+            )));
         }
         if self.n_init == 0
             || self.max_iter == 0
@@ -251,22 +327,28 @@ impl GaussianMixture {
             || !self.reg_covar.is_finite()
             || self.reg_covar < 0.
         {
-            return Err(ClusterError::InvalidParameter(
+            return Err(Inner::Failed(ClusterError::InvalidParameter(
                 "n_init/max_iter must be positive; tol/reg_covar must be finite and nonnegative",
-            ));
+            )));
         }
         let init = self.validated_init(data.ncols())?;
         let runs = if init.complete() { 1 } else { self.n_init };
         let mut best: Option<State> = None;
         let mut last_error = None;
+        let mut stopped = false;
         for restart in 0..runs {
+            checkpoints.set_restart(Some(Restart {
+                index: restart,
+                of: runs,
+            }));
             match self.fit_once(
                 data,
                 self.random_state
                     .wrapping_add((restart as u64).wrapping_mul(0x9e3779b97f4a7c15)),
                 &init,
+                checkpoints,
             ) {
-                Ok(candidate) => {
+                Ok(Run::Finished(candidate)) => {
                     if best
                         .as_ref()
                         .is_none_or(|b| candidate.lower_bound > b.lower_bound)
@@ -274,13 +356,44 @@ impl GaussianMixture {
                         best = Some(candidate);
                     }
                 }
-                Err(e) => last_error = Some(e),
+                Ok(Run::Stopped(Ok(candidate))) => {
+                    if best
+                        .as_ref()
+                        .is_none_or(|b| candidate.lower_bound > b.lower_bound)
+                    {
+                        best = Some(candidate);
+                    }
+                    stopped = true;
+                    break;
+                }
+                // The stopped candidate's finalization failed: that ordinary
+                // error is the result, with no further restart and no earlier
+                // candidate in its place.
+                Ok(Run::Stopped(Err(error))) => {
+                    checkpoints.set_restart(None);
+                    return Err(Inner::Failed(error));
+                }
+                // A stop is not a failed restart: no later restart runs.
+                Err(Inner::Halt) => {
+                    stopped = true;
+                    break;
+                }
+                Err(Inner::Failed(e)) => last_error = Some(e),
             }
         }
-        let state = best.ok_or_else(|| {
-            last_error.unwrap_or(ClusterError::NumericalError("no valid mixture restart"))
-        })?;
-        Ok(GaussianMixtureModel { state })
+        checkpoints.set_restart(None);
+        let Some(state) = best else {
+            if stopped {
+                return Err(Inner::Halt);
+            }
+            return Err(Inner::Failed(last_error.unwrap_or(
+                ClusterError::NumericalError("no valid mixture restart"),
+            )));
+        };
+        Ok(GaussianMixtureModel {
+            state,
+            stopped_early: stopped,
+        })
     }
     /// Fit the mixture to `data` and return the most likely component of each
     /// training sample: [`fit`](Self::fit) followed by
@@ -332,23 +445,25 @@ impl GaussianMixture {
         Ok(init)
     }
     /// One restart: its initial parameters, then EM.
-    fn fit_once(
+    fn fit_once<O: Observe>(
         &self,
         data: ArrayView2<'_, f64>,
         seed: u64,
         given: &Init,
-    ) -> Result<State, ClusterError> {
-        let state = self.initial_state(data, seed, given)?;
-        self.em(data, state)
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<Run, Inner<ClusterError>> {
+        let state = self.initial_state(data, seed, given, checkpoints)?;
+        self.em(data, state, checkpoints)
     }
     /// A restart's starting parameters: the given ones, with any missing
     /// estimated from the k-means responsibilities for `seed`.
-    fn initial_state(
+    fn initial_state<O: Observe>(
         &self,
         data: ArrayView2<'_, f64>,
         seed: u64,
         given: &Init,
-    ) -> Result<State, ClusterError> {
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<State, Inner<ClusterError>> {
         let state = if let (Some(weights), Some(means), Some(covariances)) =
             (&given.weights, &given.means, &given.covariances)
         {
@@ -361,11 +476,12 @@ impl GaussianMixture {
                 lower_bound: f64::NEG_INFINITY,
             }
         } else {
+            // Nested: a stop inside passes up as a stop, never as a model.
             let init = KMeans::new()
                 .n_clusters(self.n_components)
                 .n_init(1)
                 .random_state(seed)
-                .fit(data)?;
+                .fit_observed(data, checkpoints, Role::Nested)?;
             let mut resp = Array2::zeros((data.nrows(), self.n_components));
             for (i, &label) in init.labels().iter().enumerate() {
                 resp[[
@@ -389,7 +505,12 @@ impl GaussianMixture {
     }
     /// EM iterations from `state` until the stopping rule, then the final
     /// likelihood.
-    fn em(&self, data: ArrayView2<'_, f64>, mut state: State) -> Result<State, ClusterError> {
+    fn em<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        mut state: State,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<Run, Inner<ClusterError>> {
         // scikit-learn 1.9.1 `BaseMixture.fit_predict`: each iteration takes
         // the E step of the current parameters (their mean log likelihood),
         // then the M step, then tests the change in that likelihood. So it
@@ -398,6 +519,11 @@ impl GaussianMixture {
         let mut previous = f64::NEG_INFINITY;
         let mut converged = false;
         let mut iterations = 0;
+        let mut stopped = false;
+        // A stop at the entry leaves this restart without a candidate.
+        checkpoints
+            .enter(Phase::Optimization, Total::AtMost(self.max_iter))
+            .map_err(|Halt| Inner::Halt)?;
         for iteration in 1..=self.max_iter {
             let (responsibilities, scores) = expectation(data, &state)?;
             let lower = mean_score(&scores)?;
@@ -408,23 +534,41 @@ impl GaussianMixture {
                 self.reg_covar,
             )?;
             iterations = iteration;
-            if (lower - previous).abs() < self.tol {
-                converged = true;
+            // The convergence test comes before the checkpoint, so a stop on
+            // the converging iteration keeps `converged`.
+            converged = (lower - previous).abs() < self.tol;
+            if checkpoints.step_with(Some(lower)).is_err() {
+                stopped = true;
+                break;
+            }
+            if converged {
                 break;
             }
             previous = lower;
         }
         // The bound of the returned parameters, one E step past the one
         // scikit-learn reports as `lower_bound_`.
-        let (_, scores) = expectation(data, &state)?;
-        state.lower_bound = mean_score(&scores)?;
-        state.n_iter = iterations;
-        state.converged = converged;
-        Ok(state)
+        let bound = expectation(data, &state).and_then(|(_, scores)| mean_score(&scores));
+        let finalized = bound.map(|bound| {
+            state.lower_bound = bound;
+            state.n_iter = iterations;
+            state.converged = converged;
+            state
+        });
+        if stopped {
+            return Ok(Run::Stopped(finalized));
+        }
+        Ok(Run::Finished(finalized?))
     }
 }
 
 impl GaussianMixtureModel {
+    /// Whether an observer stopped the fit (see [`GaussianMixture::fit_with`]).
+    /// The model is then the best valid restart so far;
+    /// [`n_iter`](Self::n_iter) and [`converged`](Self::converged) describe it.
+    pub fn stopped_early(&self) -> bool {
+        self.stopped_early
+    }
     /// Component weights, summing to one.
     pub fn weights(&self) -> &Array1<f64> {
         &self.state.weights

@@ -6,14 +6,22 @@
 //! The dense algorithm uses O(n²) memory and O(n³) work per Jacobi sweep (bounded
 //! to 100 sweeps). It is intended for small and medium collections of points.
 
-use crate::linalg::symmetric_eigen_descending;
+use crate::Progress;
+use crate::linalg::{solver_error, symmetric_eigen_descending_observed};
+use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, Watch, row_blocks};
 use ndarray::{Array1, Array2, ArrayView2};
+use std::ops::ControlFlow;
 use thiserror::Error;
 
 /// Invalid input or a numerical failure while fitting classical MDS.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum MdsError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has zero samples.
     #[error("input has zero samples")]
     EmptyInput,
@@ -122,6 +130,30 @@ impl Mds {
     /// Computing distances adds O(n² d) work. Noncontiguous ndarray views are
     /// accepted.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<MdsModel, MdsError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: a `Neighbors` segment for the distances, in blocks of rows, then one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`MdsError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(&self, data: ArrayView2<'_, f64>, observer: F) -> Result<MdsModel, MdsError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<MdsModel, MdsError> {
         let (n, d) = data.dim();
         self.validate_size(n)?;
         if d == 0 {
@@ -131,6 +163,10 @@ impl Mds {
             return Err(MdsError::NonFiniteInput);
         }
         let mut distances = Array2::zeros((n, n));
+        let stopped = |_| MdsError::Interrupted;
+        checkpoints
+            .enter(Phase::Neighbors, Total::Exact(row_blocks(n)))
+            .map_err(stopped)?;
         for i in 0..n {
             for j in 0..i {
                 // hypot avoids squaring overflow when the distance itself is representable.
@@ -144,14 +180,30 @@ impl Mds {
                 distances[[i, j]] = distance;
                 distances[[j, i]] = distance;
             }
+            if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+                checkpoints.step().map_err(stopped)?;
+            }
         }
-        self.fit_distances(distances.view())
+        self.fit_distances_observed(distances.view(), checkpoints)
     }
 
     /// Fit and return the embedding: [`fit`](Self::fit) followed by
     /// [`MdsModel::into_embedding`].
     pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, MdsError> {
         Ok(self.fit(data)?.into_embedding())
+    }
+
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, MdsError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_embedding())
     }
 
     /// Fit precomputed distances and return the embedding:
@@ -164,6 +216,21 @@ impl Mds {
         Ok(self.fit_distances(distances)?.into_embedding())
     }
 
+    /// [`fit_transform_distances`](Self::fit_transform_distances) with an observer, as
+    /// [`fit_distances_with`](Self::fit_distances_with).
+    pub fn fit_transform_distances_with<F>(
+        &self,
+        distances: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, MdsError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self
+            .fit_distances_with(distances, observer)?
+            .into_embedding())
+    }
+
     /// Embed a square, symmetric, nonnegative matrix of pairwise distances.
     ///
     /// Symmetry, nonnegativity and zero-diagonal checks allow absolute roundoff
@@ -172,6 +239,34 @@ impl Mds {
     /// whose squares overflow or underflow are rejected. Coordinate truncation
     /// uses a scale-relative threshold, not an absolute distance cutoff.
     pub fn fit_distances(&self, distances: ArrayView2<'_, f64>) -> Result<MdsModel, MdsError> {
+        self.fit_distances_observed(distances, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit_distances`](Self::fit_distances), calling `observer` with [`Progress`] at
+    /// each checkpoint: one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`MdsError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit_distances`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_distances_with<F>(
+        &self,
+        distances: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<MdsModel, MdsError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_distances_observed(distances, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_distances_observed<O: Observe>(
+        &self,
+        distances: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<MdsModel, MdsError> {
         let (n, columns) = distances.dim();
         self.validate_size(n)?;
         if columns != n {
@@ -219,7 +314,8 @@ impl Mds {
             }
         }
         let (normalized_values, vectors) =
-            symmetric_eigen_descending(squared).map_err(|_| MdsError::NoConvergence)?;
+            symmetric_eigen_descending_observed(squared, checkpoints)
+                .map_err(solver_error(MdsError::NoConvergence))?;
         let largest_eigenvalue = normalized_values.iter().copied().fold(0.0_f64, f64::max);
         let cutoff = 64.0 * f64::EPSILON * n as f64 * largest_eigenvalue;
         let mut embedding = Array2::zeros((n, self.n_components));
@@ -244,5 +340,11 @@ impl Mds {
             embedding,
             eigenvalues: values,
         })
+    }
+}
+
+impl crate::progress::Interruptible for MdsError {
+    fn interrupted() -> Self {
+        Self::Interrupted
     }
 }

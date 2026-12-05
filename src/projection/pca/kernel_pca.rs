@@ -1,5 +1,8 @@
-use crate::linalg::symmetric_eigen;
+use crate::Progress;
+use crate::linalg::{solver_error, symmetric_eigen_observed};
+use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, Watch, row_blocks};
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use std::ops::ControlFlow;
 use thiserror::Error;
 
 /// Positive semidefinite kernels supported by kernel PCA.
@@ -33,6 +36,11 @@ impl Default for Kernel {
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum KernelPcaError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has zero samples or zero features.
     #[error("kernel PCA needs at least one sample and one feature")]
     InvalidShape,
@@ -121,6 +129,36 @@ impl KernelPca {
     /// Fit by eigendecomposition of the centered training Gram matrix. The
     /// training rows are stored in the model for `transform`.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<KernelPcaModel, KernelPcaError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: a `Neighbors` segment for the Gram matrix in blocks
+    /// of rows, then one `Eigensolver` segment per Jacobi sweep, whose units
+    /// are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`KernelPcaError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<KernelPcaModel, KernelPcaError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<KernelPcaModel, KernelPcaError> {
         let (n, d) = data.dim();
         if n == 0 || d == 0 {
             return Err(KernelPcaError::InvalidShape);
@@ -131,11 +169,18 @@ impl KernelPca {
         finite(data)?;
         valid_kernel(self.kernel)?;
         let mut gram = Array2::zeros((n, n));
+        let stopped = |_| KernelPcaError::Interrupted;
+        checkpoints
+            .enter(Phase::Neighbors, Total::Exact(row_blocks(n)))
+            .map_err(stopped)?;
         for i in 0..n {
             for j in i..n {
                 let v = kernel_value(self.kernel, data.row(i), data.row(j))?;
                 gram[[i, j]] = v;
                 gram[[j, i]] = v;
+            }
+            if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+                checkpoints.step().map_err(stopped)?;
             }
         }
         let row_mean = Array1::from_iter(gram.rows().into_iter().map(stable_mean));
@@ -148,8 +193,8 @@ impl KernelPca {
         finite_result(&gram)?;
         let scale = gram.iter().fold(0_f64, |a, v| a.max(v.abs()));
         let scale = if scale == 0. { 1. } else { scale };
-        let (values, vectors) =
-            symmetric_eigen(gram / scale).map_err(|_| KernelPcaError::NoConvergence)?;
+        let (values, vectors) = symmetric_eigen_observed(gram / scale, checkpoints)
+            .map_err(solver_error(KernelPcaError::NoConvergence))?;
         let largest = values.iter().fold(0_f64, |a, v| a.max(v.abs()));
         let tolerance = largest * 1e-12;
         if values.iter().any(|&v| v < -tolerance.max(1e-14)) {
@@ -199,6 +244,19 @@ impl KernelPca {
     /// [`KernelPcaModel::into_embedding`].
     pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, KernelPcaError> {
         Ok(self.fit(data)?.into_embedding())
+    }
+
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, KernelPcaError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_embedding())
     }
 }
 
@@ -363,5 +421,11 @@ fn stable_mean(row: ArrayView1<'_, f64>) -> f64 {
         value
     } else {
         row.iter().map(|x| x / row.len() as f64).sum()
+    }
+}
+
+impl crate::progress::Interruptible for KernelPcaError {
+    fn interrupted() -> Self {
+        Self::Interrupted
     }
 }

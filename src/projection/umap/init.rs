@@ -7,7 +7,8 @@ use rand_chacha::ChaCha8Rng;
 
 use super::distance::DistanceMetric;
 use super::graph::FuzzyGraph;
-use super::spectral::{Csr, spectral_layout, uniform};
+use super::spectral::{Csr, spectral_layout_observed, uniform};
+use crate::progress::{Checkpoints, Halt, Observe};
 
 /// How the low-dimensional embedding is initialised before optimisation.
 ///
@@ -106,7 +107,7 @@ fn prune_threshold(graph: &FuzzyGraph, n_epochs: usize, default_epochs: usize) -
     clippy::too_many_arguments,
     reason = "the UMAP initialisation parameters, passed through unchanged"
 )]
-pub(crate) fn initial_embedding(
+pub(crate) fn initial_embedding<O: Observe>(
     init: UmapInit,
     data: ArrayView2<'_, f64>,
     metric: DistanceMetric,
@@ -115,7 +116,8 @@ pub(crate) fn initial_embedding(
     n_epochs: usize,
     default_epochs: usize,
     rng: &mut ChaCha8Rng,
-) -> (Array2<f64>, UmapInit) {
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<(Array2<f64>, UmapInit), Halt> {
     let n = graph.n_vertices;
     let (mut embedding, used) = match init {
         UmapInit::Random => (
@@ -125,13 +127,15 @@ pub(crate) fn initial_embedding(
         UmapInit::Spectral => {
             let csr = Csr::from_graph(graph, prune_threshold(graph, n_epochs, default_epochs));
             let mut fell_back = false;
-            let mut emb = spectral_layout(
+            // A stop propagates: it is never reported as a random start.
+            let mut emb = spectral_layout_observed(
                 Some((data, metric)),
                 &csr,
                 n_components,
                 rng,
                 &mut fell_back,
-            );
+                checkpoints,
+            )?;
             noisy_scale_coords(&mut emb, rng, 10.0, 0.0001);
             let used = if fell_back {
                 UmapInit::Random
@@ -142,7 +146,7 @@ pub(crate) fn initial_embedding(
         }
     };
     rescale_to_box(&mut embedding);
-    (embedding, used)
+    Ok((embedding, used))
 }
 
 #[cfg(test)]

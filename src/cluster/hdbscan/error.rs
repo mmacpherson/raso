@@ -4,6 +4,11 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum HdbscanError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has no rows.
     #[error("input must have at least one sample")]
     EmptyInput,
@@ -33,4 +38,10 @@ pub enum HdbscanError {
     /// Input contains NaN or infinite values.
     #[error("input contains non-finite values (NaN or Inf)")]
     NonFiniteInput,
+}
+
+impl crate::progress::Interruptible for HdbscanError {
+    fn interrupted() -> Self {
+        Self::Interrupted
+    }
 }

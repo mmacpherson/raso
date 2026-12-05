@@ -2,7 +2,10 @@ use ndarray::{Array2, ArrayView2};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-use super::distance::{DistanceMetric, pairwise_distances};
+use super::distance::{DistanceMetric, pairwise_distances_observed};
+use crate::progress::{
+    Checkpoints, Halt, Observe, Phase, Silent, Total, in_row_blocks, row_blocks,
+};
 
 /// The per-point bandwidth search stops once the conditional distribution's
 /// entropy is within this distance (in nats) of `ln(perplexity)`.
@@ -26,12 +29,26 @@ pub fn joint_probabilities(
     perplexity: f64,
     metric: DistanceMetric,
 ) -> Array2<f64> {
+    match joint_probabilities_observed(data, perplexity, metric, &mut Checkpoints::new(Silent)) {
+        Ok(p) => p,
+        Err(Halt) => unreachable!("no observer, no stop"),
+    }
+}
+
+/// [`joint_probabilities`], reporting a `Neighbors` segment (the distances)
+/// and an `Affinities` segment (the bandwidth search), each in blocks of rows.
+pub(crate) fn joint_probabilities_observed<O: Observe>(
+    data: ArrayView2<'_, f64>,
+    perplexity: f64,
+    metric: DistanceMetric,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Array2<f64>, Halt> {
     let n = data.nrows();
     if n <= 1 {
-        return Array2::zeros((n, n));
+        return Ok(Array2::zeros((n, n)));
     }
 
-    let dists = pairwise_distances(data, metric);
+    let dists = pairwise_distances_observed(data, metric, checkpoints)?;
     let target_entropy = perplexity.ln();
 
     let compute_cond_row = |i: usize| -> Vec<f64> {
@@ -129,10 +146,14 @@ pub fn joint_probabilities(
         probs
     };
 
-    #[cfg(feature = "parallel")]
-    let cond_rows: Vec<Vec<f64>> = (0..n).into_par_iter().map(compute_cond_row).collect();
-    #[cfg(not(feature = "parallel"))]
-    let cond_rows: Vec<Vec<f64>> = (0..n).map(compute_cond_row).collect();
+    checkpoints.enter(Phase::Affinities, Total::Exact(row_blocks(n)))?;
+    let mut cond_rows: Vec<Vec<f64>> = Vec::with_capacity(n);
+    in_row_blocks(checkpoints, n, |rows| {
+        #[cfg(feature = "parallel")]
+        cond_rows.par_extend(rows.into_par_iter().map(compute_cond_row));
+        #[cfg(not(feature = "parallel"))]
+        cond_rows.extend(rows.map(compute_cond_row));
+    })?;
 
     let mut p = Array2::zeros((n, n));
     let denom = 2.0 * n as f64;
@@ -148,5 +169,5 @@ pub fn joint_probabilities(
     if total > 0.0 {
         p /= total;
     }
-    p
+    Ok(p)
 }

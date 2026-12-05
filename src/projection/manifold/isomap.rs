@@ -1,7 +1,10 @@
 use super::{KnnGraph, ManifoldError, graph::distance};
+use crate::Progress;
 use crate::pairwise::nearest_first;
-use crate::projection::mds::Mds;
+use crate::progress::{Checkpoints, Observe, Silent, Watch};
+use crate::projection::mds::{Mds, MdsError};
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use std::ops::ControlFlow;
 
 /// Isomap: union kNN distance graph, exact shortest paths, classical MDS.
 ///
@@ -64,17 +67,51 @@ impl Isomap {
     /// Build the neighbour graph, compute geodesic distances and embed them
     /// by classical MDS.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<IsomapModel, ManifoldError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: a `Neighbors` segment for the neighbour graph in blocks
+    /// of rows, a `ShortestPaths` segment whose units are the pivots of the shortest-path sweep, then one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`ManifoldError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<IsomapModel, ManifoldError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<IsomapModel, ManifoldError> {
         if self.n_components == 0 || self.n_components > data.nrows() {
             return Err(ManifoldError::InvalidComponents(self.n_components));
         }
-        let graph = KnnGraph::from_data(data, self.n_neighbors)?;
-        let distances = graph.shortest_paths()?;
+        let graph = KnnGraph::from_data_observed(data, self.n_neighbors, checkpoints)?;
+        let distances = graph.shortest_paths_observed(checkpoints)?;
         let largest = distances.iter().copied().fold(0.0_f64, f64::max);
         let scale = if largest > 0.0 { largest } else { 1.0 };
         let normalized_distances = distances.mapv(|v| v / scale);
+        // A stop inside the nested MDS is this fit's stop, not an MDS error.
         let mds = Mds::new()
             .n_components(self.n_components)
-            .fit_distances(normalized_distances.view())?;
+            .fit_distances_observed(normalized_distances.view(), checkpoints)
+            .map_err(|error| match error {
+                MdsError::Interrupted => ManifoldError::Interrupted,
+                error => ManifoldError::from(error),
+            })?;
         let normalized_eigenvalues = mds.eigenvalues().clone();
         let normalized_embedding = mds.into_embedding();
         let embedding = normalized_embedding.mapv(|v| v * scale);
@@ -110,6 +147,19 @@ impl Isomap {
     /// [`IsomapModel::into_embedding`].
     pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ManifoldError> {
         Ok(self.fit(data)?.into_embedding())
+    }
+
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, ManifoldError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_embedding())
     }
 }
 

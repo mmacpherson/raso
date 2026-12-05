@@ -1,11 +1,19 @@
-use crate::linalg::symmetric_eigen;
+use crate::Progress;
+use crate::linalg::{solver_error, symmetric_eigen_observed};
+use crate::progress::{Checkpoints, Observe, Silent, Watch};
 use ndarray::{Array1, Array2, ArrayView2};
+use std::ops::ControlFlow;
 use thiserror::Error;
 
 /// Errors from fitting or applying principal component analysis.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum PcaError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has fewer than two samples or zero features.
     #[error("PCA needs at least two samples and one feature")]
     InvalidShape,
@@ -80,6 +88,30 @@ impl Pca {
 
     /// Fit the mean and orthonormal axes without changing the input.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<PcaModel, PcaError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`PcaError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(&self, data: ArrayView2<'_, f64>, observer: F) -> Result<PcaModel, PcaError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<PcaModel, PcaError> {
         let (n, d) = data.dim();
         if n < 2 || d == 0 {
             return Err(PcaError::InvalidShape);
@@ -125,7 +157,8 @@ impl Pca {
         let centered = centered.mapv(|x| x / scale);
         let covariance = centered.t().dot(&centered) / (n - 1) as f64;
         let total_variance = covariance.diag().sum();
-        let (values, vectors) = symmetric_eigen(covariance).map_err(|_| PcaError::NoConvergence)?;
+        let (values, vectors) = symmetric_eigen_observed(covariance, checkpoints)
+            .map_err(solver_error(PcaError::NoConvergence))?;
         let mut order: Vec<usize> = (0..d).collect();
         order.sort_by(|&i, &j| values[j].total_cmp(&values[i]));
         let k = self.n_components;
@@ -169,6 +202,19 @@ impl Pca {
     /// [`fit`](Self::fit) followed by [`PcaModel::transform`] on the same rows.
     pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PcaError> {
         self.fit(data)?.transform(data)
+    }
+
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, PcaError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_with(data, observer)?.transform(data)
     }
 }
 
@@ -234,5 +280,11 @@ fn check_result(result: Array2<f64>) -> Result<Array2<f64>, PcaError> {
         Err(PcaError::NumericalOverflow)
     } else {
         Ok(result)
+    }
+}
+
+impl crate::progress::Interruptible for PcaError {
+    fn interrupted() -> Self {
+        Self::Interrupted
     }
 }

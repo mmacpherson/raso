@@ -7,12 +7,15 @@
 //! Preprocessing and the default PCA start follow pacmap 0.9.1 (see
 //! [`Pacmap`]). Exact pair search costs O(n² d) time and O(n²) storage;
 //! optimization costs O(n k q) per iteration.
-use crate::linalg::symmetric_eigen;
-use crate::pairwise::{euclidean_hypot, nearest_first, symmetric_matrix};
+use crate::Progress;
+use crate::linalg::{solver_error, symmetric_eigen_observed};
+use crate::pairwise::{euclidean_hypot, nearest_first, symmetric_matrix_observed};
+use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, Watch, row_blocks};
 use crate::projection::pca::{Pca, PcaError, SvdError, TruncatedSvd};
-use ndarray::{Array2, ArrayView2};
+use ndarray::{Array2, ArrayView2, ArrayViewMut2};
 use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
+use std::ops::ControlFlow;
 use thiserror::Error;
 
 pub(crate) mod objective;
@@ -22,6 +25,11 @@ use objective::{PairKind, pair_objective_gradient, phase_weights};
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum PacmapError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has fewer than two samples or zero features.
     #[error("PaCMAP requires at least two samples and one feature")]
     InvalidShape,
@@ -157,6 +165,8 @@ pub struct Pacmap {
 pub struct PacmapModel {
     embedding: Array2<f64>,
     pairs: PairSet,
+    n_iter: usize,
+    stopped_early: bool,
 }
 
 impl PacmapModel {
@@ -167,6 +177,18 @@ impl PacmapModel {
     /// Pairs sampled by the fit.
     pub fn pairs(&self) -> &PairSet {
         &self.pairs
+    }
+    /// Adam iterations run: the sum of `num_iters`, fewer if the fit was
+    /// stopped early.
+    pub fn n_iter(&self) -> usize {
+        self.n_iter
+    }
+    /// Whether an observer stopped the fit (see [`Pacmap::fit_with`]). The
+    /// layout is then the state after [`n_iter`](Self::n_iter) iterations of
+    /// the original three-phase schedule: a stopped state, not what a fit with
+    /// shorter phases would give.
+    pub fn stopped_early(&self) -> bool {
+        self.stopped_early
     }
     /// The layout, consuming the model.
     pub fn into_embedding(self) -> Array2<f64> {
@@ -261,21 +283,73 @@ impl Pacmap {
     }
     /// Sample pairs and optimise the layout.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<PacmapModel, PacmapError> {
-        let (pairs, start, total) = self.prepare(data)?;
-        let embedding = self.optimize(&pairs, start, total)?;
-        Ok(PacmapModel { embedding, pairs })
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at each
+    /// checkpoint: `Eigensolver` segments when the input is reduced (above 100
+    /// features), a `Neighbors` segment for the distances and an `Affinities`
+    /// segment for the pair sampling, each in blocks of rows, `Eigensolver`
+    /// segments for a PCA start, then one `Optimization` segment of all Adam
+    /// iterations.
+    ///
+    /// If the observer returns `ControlFlow::Break(())` before the first
+    /// iteration completes, the fit returns [`PacmapError::Interrupted`]; a
+    /// stop in the PCA start never falls back to a random start. After that,
+    /// it returns the model at the last completed iteration, with
+    /// [`stopped_early`](PacmapModel::stopped_early) true. With an observer
+    /// that always continues, the result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<PacmapModel, PacmapError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+    fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<PacmapModel, PacmapError> {
+        let (pairs, start, total) = self.prepare(data, checkpoints)?;
+        let (embedding, n_iter, stopped_early) =
+            self.optimize(&pairs, start, total, checkpoints)?;
+        Ok(PacmapModel {
+            embedding,
+            pairs,
+            n_iter,
+            stopped_early,
+        })
     }
     /// Fit the model and return the embedding: [`fit`](Self::fit) followed by
     /// [`PacmapModel::into_embedding`].
     pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
         Ok(self.fit(data)?.into_embedding())
     }
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with). The model is discarded, and with it
+    /// [`stopped_early`](PacmapModel::stopped_early); use `fit_with` to read it.
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, PacmapError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_embedding())
+    }
     /// Validate, reduce, sample pairs and build the start layout: everything
     /// before the Adam phases. Returns the pairs, the start and the total
     /// iteration count.
-    fn prepare(
+    fn prepare<O: Observe>(
         &self,
         data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
     ) -> Result<(PairSet, Array2<f64>, usize), PacmapError> {
         let (n, d) = data.dim();
         if n < 2 || d == 0 {
@@ -303,7 +377,7 @@ impl Pacmap {
             return Err(PacmapError::NonFiniteInput);
         }
         let reduced = if self.apply_pca && d > SVD_THRESHOLD {
-            Some(svd_reduce(data)?)
+            Some(svd_reduce(data, checkpoints)?)
         } else {
             None
         };
@@ -318,9 +392,12 @@ impl Pacmap {
             self.mn_ratio,
             self.fp_ratio,
             &mut rng,
+            checkpoints,
         )?;
         let start = match self.init {
-            PacmapInit::Pca => pca_start(data, reduced.as_ref(), self.n_components)?,
+            // A stop in the PCA start is an error here, never `Ok(None)`, so
+            // it cannot become a random start.
+            PacmapInit::Pca => pca_start(data, reduced.as_ref(), self.n_components, checkpoints)?,
             PacmapInit::Random => None,
         };
         let y = start.unwrap_or_else(|| {
@@ -331,56 +408,91 @@ impl Pacmap {
         });
         Ok((pairs, y, total))
     }
+    /// One Adam iteration: the pair gradients, the step and the re-centring.
+    /// Not generic over the observer, so `fit` and `fit_with` run the same
+    /// compiled loop (a per-observer copy compiled ~25% more instructions).
+    fn iteration(
+        &self,
+        pairs: &PairSet,
+        y: &mut Array2<f64>,
+        grad: &mut Array2<f64>,
+        adam: &mut Adam,
+        iter: usize,
+    ) -> Result<(), PacmapError> {
+        let n = y.nrows();
+        let weights = phase_weights(iter, self.num_iters);
+        grad.fill(0.0);
+        self.gradient(pairs, y.view(), grad.view_mut(), weights)?;
+        adam.step(y, grad.view(), self.learning_rate)?;
+        for mut column in y.columns_mut() {
+            let mean = column.iter().map(|v| v / n as f64).sum::<f64>();
+            for value in &mut column {
+                *value -= mean;
+            }
+        }
+        if !y.iter().all(|v| v.is_finite()) {
+            return Err(PacmapError::NumericalOverflow);
+        }
+        Ok(())
+    }
+    /// Accumulate the weighted pair gradients into `grad`. The views come by
+    /// value, so their shapes and strides stay in registers through the
+    /// stores into `grad`.
+    fn gradient(
+        &self,
+        pairs: &PairSet,
+        y: ArrayView2<'_, f64>,
+        mut grad: ArrayViewMut2<'_, f64>,
+        weights: [f64; 3],
+    ) -> Result<(), PacmapError> {
+        for (edges, kind, weight) in [
+            (&pairs.neighbors, PairKind::Neighbor, weights[0]),
+            (&pairs.mid_near, PairKind::MidNear, weights[1]),
+            (&pairs.further, PairKind::Further, weights[2]),
+        ] {
+            if weight == 0.0 {
+                continue;
+            }
+            for pair in edges.rows() {
+                let (i, j) = (pair[0], pair[1]);
+                let sq = (0..self.n_components)
+                    .map(|k| (y[[i, k]] - y[[j, k]]).powi(2))
+                    .sum::<f64>();
+                if !sq.is_finite() {
+                    return Err(PacmapError::NumericalOverflow);
+                }
+                let (_, mult) = pair_objective_gradient(sq, kind, weight);
+                for k in 0..self.n_components {
+                    let g = mult * (y[[i, k]] - y[[j, k]]);
+                    grad[[i, k]] += g;
+                    grad[[j, k]] -= g;
+                }
+            }
+        }
+        Ok(())
+    }
     /// The three Adam phases over `total` iterations from the start layout
     /// `y`, re-centring the columns after each step.
-    fn optimize(
+    fn optimize<O: Observe>(
         &self,
         pairs: &PairSet,
         mut y: Array2<f64>,
         total: usize,
-    ) -> Result<Array2<f64>, PacmapError> {
-        let n = y.nrows();
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<(Array2<f64>, usize, bool), PacmapError> {
         let mut adam = Adam::new(y.dim());
         let mut grad = Array2::<f64>::zeros(y.dim());
+        checkpoints
+            .enter(Phase::Optimization, Total::Exact(total))
+            .map_err(|_| PacmapError::Interrupted)?;
         for iter in 0..total {
-            let weights = phase_weights(iter, self.num_iters);
-            grad.fill(0.0);
-            for (edges, kind, weight) in [
-                (&pairs.neighbors, PairKind::Neighbor, weights[0]),
-                (&pairs.mid_near, PairKind::MidNear, weights[1]),
-                (&pairs.further, PairKind::Further, weights[2]),
-            ] {
-                if weight == 0.0 {
-                    continue;
-                }
-                for pair in edges.rows() {
-                    let (i, j) = (pair[0], pair[1]);
-                    let sq = (0..self.n_components)
-                        .map(|k| (y[[i, k]] - y[[j, k]]).powi(2))
-                        .sum::<f64>();
-                    if !sq.is_finite() {
-                        return Err(PacmapError::NumericalOverflow);
-                    }
-                    let (_, mult) = pair_objective_gradient(sq, kind, weight);
-                    for k in 0..self.n_components {
-                        let g = mult * (y[[i, k]] - y[[j, k]]);
-                        grad[[i, k]] += g;
-                        grad[[j, k]] -= g;
-                    }
-                }
-            }
-            adam.step(&mut y, grad.view(), self.learning_rate)?;
-            for mut column in y.columns_mut() {
-                let mean = column.iter().map(|v| v / n as f64).sum::<f64>();
-                for value in &mut column {
-                    *value -= mean;
-                }
-            }
-            if !y.iter().all(|v| v.is_finite()) {
-                return Err(PacmapError::NumericalOverflow);
+            self.iteration(pairs, &mut y, &mut grad, &mut adam, iter)?;
+            // A stop here keeps this iteration's recentred, finite layout.
+            if checkpoints.step().is_err() {
+                return Ok((y, iter + 1, true));
             }
         }
-        Ok(y)
+        Ok((y, total, false))
     }
 }
 
@@ -430,20 +542,26 @@ impl Adam {
 /// [`TruncatedSvd`] (`XᵀX`, d×d) when `d <= n` and the n×n Gram matrix
 /// otherwise, with the same sign rule: each axis's largest-magnitude feature
 /// loading is positive.
-fn svd_reduce(data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError> {
+fn svd_reduce<O: Observe>(
+    data: ArrayView2<'_, f64>,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Array2<f64>, PacmapError> {
     let (n, d) = data.dim();
     let centred = centre_columns(data)?;
     let k = SVD_COMPONENTS.min(n).min(d);
     if d <= n {
         return TruncatedSvd::new()
             .n_components(k)
-            .fit_transform(centred.view())
+            .fit_observed(centred.view(), checkpoints)
+            .and_then(|svd| svd.transform(centred.view()))
             .map_err(|e| match e {
+                // A stop stays a stop; it is not a numerical failure.
+                SvdError::Interrupted => PacmapError::Interrupted,
                 SvdError::NoConvergence => PacmapError::NoConvergence,
                 _ => PacmapError::NumericalOverflow,
             });
     }
-    gram_scores(&centred, k)
+    gram_scores(&centred, k, checkpoints)
 }
 
 /// Columns minus their means; the mean of scaled values keeps sums finite.
@@ -465,13 +583,17 @@ fn centre_columns(data: ArrayView2<'_, f64>) -> Result<Array2<f64>, PacmapError>
 }
 
 /// Leading `k` SVD scores `U Σ` from the eigenvectors of `X Xᵀ`, for wide input.
-fn gram_scores(centred: &Array2<f64>, k: usize) -> Result<Array2<f64>, PacmapError> {
+fn gram_scores<O: Observe>(
+    centred: &Array2<f64>,
+    k: usize,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Array2<f64>, PacmapError> {
     let (n, d) = centred.dim();
     let scale = centred.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
     let scale = if scale == 0.0 { 1.0 } else { scale };
     let x = centred.mapv(|v| v / scale);
-    let (values, vectors) =
-        symmetric_eigen(x.dot(&x.t())).map_err(|_| PacmapError::NoConvergence)?;
+    let (values, vectors) = symmetric_eigen_observed(x.dot(&x.t()), checkpoints)
+        .map_err(solver_error(PacmapError::NoConvergence))?;
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| values[b].total_cmp(&values[a]));
     let mut scores = Array2::zeros((n, k));
@@ -499,10 +621,11 @@ fn gram_scores(centred: &Array2<f64>, k: usize) -> Result<Array2<f64>, PacmapErr
 /// After the SVD reduction: 0.01 times its first `n_components` columns.
 /// Otherwise: 0.01 times PCA scores of `(x - min) / (max - min)`, the global
 /// min-max scaling of `preprocess_X` (its column centring is PCA's own).
-fn pca_start(
+fn pca_start<O: Observe>(
     data: ArrayView2<'_, f64>,
     reduced: Option<&Array2<f64>>,
     n_components: usize,
+    checkpoints: &mut Checkpoints<O>,
 ) -> Result<Option<Array2<f64>>, PacmapError> {
     let scores = if let Some(reduced) = reduced {
         if n_components > reduced.ncols() {
@@ -526,9 +649,12 @@ fn pca_start(
         let scaled = data.mapv(|v| (v * 0.5 - min * 0.5) / range);
         match Pca::new()
             .n_components(n_components)
-            .fit_transform(scaled.view())
+            .fit_observed(scaled.view(), checkpoints)
+            .and_then(|pca| pca.transform(scaled.view()))
         {
             Ok(scores) => scores,
+            // A stop stays a stop: never a numerical failure or `Ok(None)`.
+            Err(PcaError::Interrupted) => return Err(PacmapError::Interrupted),
             Err(PcaError::NoConvergence) => return Err(PacmapError::NoConvergence),
             Err(_) => return Err(PacmapError::NumericalOverflow),
         }
@@ -607,19 +733,25 @@ fn pair_counts(
     (k, candidates, mn, fp.min(n - 1 - k))
 }
 
-fn sample_pairs(
+fn sample_pairs<O: Observe>(
     data: ArrayView2<'_, f64>,
     requested: usize,
     mn_ratio: f64,
     fp_ratio: f64,
     rng: &mut ChaCha8Rng,
+    checkpoints: &mut Checkpoints<O>,
 ) -> Result<PairSet, PacmapError> {
     let n = data.nrows();
     let (k, candidate_count, mn_count, fp_count) = pair_counts(n, requested, mn_ratio, fp_ratio);
     // Compute differences per pair before scaling. A shared origin can erase
     // local geometry if that origin is a very distant outlier; scaling raw
     // coordinates can also erase variation beside a huge constant column.
-    let mut distance = symmetric_matrix(n, |i, j| euclidean_hypot(data.row(i), data.row(j)));
+    let mut distance = symmetric_matrix_observed(
+        n,
+        |i, j| euclidean_hypot(data.row(i), data.row(j)),
+        checkpoints,
+    )
+    .map_err(|_| PacmapError::Interrupted)?;
     if distance.iter().any(|d| !d.is_finite()) {
         return Err(PacmapError::NumericalOverflow);
     }
@@ -633,6 +765,41 @@ fn sample_pairs(
             *value = normalized;
         }
     }
+    let ranked = rank_neighbors(&distance);
+    let mut sampler = PairSampler::default();
+    let stopped = |_| PacmapError::Interrupted;
+    checkpoints
+        .enter(Phase::Affinities, Total::Exact(row_blocks(n)))
+        .map_err(stopped)?;
+    for i in 0..n {
+        sampler.row(
+            i,
+            &distance,
+            &ranked,
+            (k, candidate_count, mn_count, fp_count),
+            rng,
+        );
+        if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+            checkpoints.step().map_err(stopped)?;
+        }
+    }
+    Ok(PairSet {
+        neighbors: pair_array(&sampler.neighbors),
+        mid_near: pair_array(&sampler.mid_near),
+        further: pair_array(&sampler.further),
+    })
+}
+
+/// Each sample's other samples nearest first, and its scale `sigma`.
+struct Ranked {
+    sorted: Vec<Vec<usize>>,
+    sigma: Vec<f64>,
+}
+
+/// The neighbour ranking behind PaCMAP's pairs. Not generic over the
+/// observer, so `fit` and `fit_with` run the same compiled sorts.
+fn rank_neighbors(distance: &Array2<f64>) -> Ranked {
+    let n = distance.nrows();
     let sorted: Vec<Vec<usize>> = (0..n)
         .map(|i| {
             let mut row: Vec<_> = (0..n).filter(|&j| j != i).collect();
@@ -653,17 +820,37 @@ fn sample_pairs(
                 .max(1e-10)
         })
         .collect();
-    let mut neighbor_pairs = Vec::new();
-    let mut mid_near_pairs = Vec::new();
-    let mut further_pairs = Vec::new();
-    for i in 0..n {
+    Ranked { sorted, sigma }
+}
+
+/// The pairs sampled so far, one row at a time.
+#[derive(Default)]
+struct PairSampler {
+    neighbors: Vec<[usize; 2]>,
+    mid_near: Vec<[usize; 2]>,
+    further: Vec<[usize; 2]>,
+}
+
+impl PairSampler {
+    /// Sample row `i`'s neighbour, mid-near and further pairs. Not generic
+    /// over the observer, for the same reason as [`rank_neighbors`].
+    fn row(
+        &mut self,
+        i: usize,
+        distance: &Array2<f64>,
+        ranked: &Ranked,
+        (k, candidate_count, mn_count, fp_count): (usize, usize, usize, usize),
+        rng: &mut ChaCha8Rng,
+    ) {
+        let n = distance.nrows();
+        let Ranked { sorted, sigma } = ranked;
         let mut candidates = sorted[i][..candidate_count].to_vec();
         candidates.sort_by(|&a, &b| {
             let score = |j| distance[[i, j]] / sigma[i].sqrt() / sigma[j].sqrt();
             nearest_first((score(a), a), (score(b), b))
         });
         let neighbors = &candidates[..k];
-        neighbor_pairs.extend(neighbors.iter().map(|&j| [i, j]));
+        self.neighbors.extend(neighbors.iter().map(|&j| [i, j]));
         let mut remaining: Vec<_> = (0..n).filter(|&j| j != i).collect();
         for _ in 0..mn_count {
             remaining.shuffle(rng);
@@ -671,20 +858,16 @@ fn sample_pairs(
             let mut drawn = remaining[..count].to_vec();
             drawn.sort_by(|&a, &b| nearest_first((distance[[i, a]], a), (distance[[i, b]], b)));
             let picked = drawn[1.min(count - 1)];
-            mid_near_pairs.push([i, picked]);
+            self.mid_near.push([i, picked]);
             remaining.retain(|&j| j != picked);
         }
         let mut further: Vec<_> = (0..n)
             .filter(|&j| j != i && !neighbors.contains(&j))
             .collect();
         further.shuffle(rng);
-        further_pairs.extend(further[..fp_count].iter().map(|&j| [i, j]));
+        self.further
+            .extend(further[..fp_count].iter().map(|&j| [i, j]));
     }
-    Ok(PairSet {
-        neighbors: pair_array(&neighbor_pairs),
-        mid_near: pair_array(&mid_near_pairs),
-        further: pair_array(&further_pairs),
-    })
 }
 
 #[cfg(test)]
@@ -761,8 +944,11 @@ mod tests {
     fn pca_start_matches_the_reference_start() {
         for fixture in HIGHDIM {
             let (f, x) = highdim(fixture);
-            let reduced = (x.ncols() > SVD_THRESHOLD).then(|| svd_reduce(x.view()).unwrap());
-            let start = pca_start(x.view(), reduced.as_ref(), 2).unwrap().unwrap();
+            let reduced = (x.ncols() > SVD_THRESHOLD)
+                .then(|| svd_reduce(x.view(), &mut Checkpoints::new(Silent)).unwrap());
+            let start = pca_start(x.view(), reduced.as_ref(), 2, &mut Checkpoints::new(Silent))
+                .unwrap()
+                .unwrap();
             let expected = table(&f["exact_default_start"]);
             for c in 0..2 {
                 let sign = if start[[0, c]] * expected[0][c] < 0.0 {
@@ -807,7 +993,7 @@ mod tests {
         let mut rng = ChaCha8Rng::seed_from_u64(5);
         let x = Array2::from_shape_fn((12, 130), |_| rng.random::<f64>());
         let centred = centre_columns(x.view()).unwrap();
-        let wide = svd_reduce(x.view()).unwrap();
+        let wide = svd_reduce(x.view(), &mut Checkpoints::new(Silent)).unwrap();
         let exact = TruncatedSvd::new()
             .n_components(12)
             .fit_transform(centred.view())
@@ -886,7 +1072,15 @@ mod step_tests {
             .collect();
         for seed in 0..5 {
             let mut rng = ChaCha8Rng::seed_from_u64(seed);
-            let pairs = sample_pairs(x.view(), 2, 1.0, 0.5, &mut rng).unwrap();
+            let pairs = sample_pairs(
+                x.view(),
+                2,
+                1.0,
+                0.5,
+                &mut rng,
+                &mut Checkpoints::new(Silent),
+            )
+            .unwrap();
             assert_eq!(pairs.neighbors().list().len(), 7 * 2);
             assert_eq!(pairs.mid_near().list().len(), 7 * 2);
             assert_eq!(pairs.further().list().len(), 7);
@@ -949,5 +1143,11 @@ mod step_tests {
         let mut adam = Adam::new(position.dim());
         let outcome = adam.step(&mut position, array![[f64::INFINITY]].view(), 0.1);
         assert!(matches!(outcome, Err(PacmapError::NumericalOverflow)));
+    }
+}
+
+impl crate::progress::Interruptible for PacmapError {
+    fn interrupted() -> Self {
+        Self::Interrupted
     }
 }

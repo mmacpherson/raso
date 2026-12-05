@@ -1714,3 +1714,266 @@ let _ = &model.pairs().neighbors;
 # Ok(())
 # }
 ```
+
+## Progress observers
+
+An observer must say whether to go on. A closure that returns nothing cannot be written, so a stop
+request cannot be forgotten.
+
+An observer returns `ControlFlow`:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |_| ControlFlow::Continue(()));
+# Ok(())
+# }
+```
+
+One that returns `()`, rejected:
+
+```compile_fail,E0308
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |_| ());
+# Ok(())
+# }
+```
+
+One that returns `ControlFlow`, from a condition:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| if p.step > 3 { ControlFlow::Break(()) } else { ControlFlow::Continue(()) });
+# Ok(())
+# }
+```
+
+One that returns the condition as a `bool`, rejected:
+
+```compile_fail,E0308
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| p.step > 3);
+# Ok(())
+# }
+```
+
+`Progress` can be read and copied:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| {
+    let _copy: Progress = *p;
+    ControlFlow::Continue(())
+});
+# Ok(())
+# }
+```
+
+It cannot be built outside the crate, so fields can be added:
+
+```compile_fail,E0639
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| {
+    let _copy: Progress = Progress { step: 0, ..*p };
+    ControlFlow::Continue(())
+});
+# Ok(())
+# }
+```
+
+A match on `Phase` needs a wildcard:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| {
+    let _: u8 = match p.phase {
+        Phase::Neighbors => 0,
+        Phase::Affinities => 0,
+        Phase::Initialization => 0,
+        Phase::Optimization => 0,
+        Phase::Eigensolver => 0,
+        Phase::ShortestPaths => 0,
+        Phase::Tree => 0,
+        Phase::Expansion => 0,
+        _ => 1,
+    };
+    ControlFlow::Continue(())
+});
+# Ok(())
+# }
+```
+
+Naming every phase of today is not enough:
+
+```compile_fail,E0004
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| {
+    let _: u8 = match p.phase {
+        Phase::Neighbors => 0,
+        Phase::Affinities => 0,
+        Phase::Initialization => 0,
+        Phase::Optimization => 0,
+        Phase::Eigensolver => 0,
+        Phase::ShortestPaths => 0,
+        Phase::Tree => 0,
+        Phase::Expansion => 0,
+    };
+    ControlFlow::Continue(())
+});
+# Ok(())
+# }
+```
+
+So does a match on `Total`:
+
+```no_run
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| {
+    let _: u8 = match p.total {
+        Total::Exact(_) => 0,
+        Total::AtMost(_) => 0,
+        Total::Unknown => 0,
+        _ => 1,
+    };
+    ControlFlow::Continue(())
+});
+# Ok(())
+# }
+```
+
+Naming every kind of today is not enough:
+
+```compile_fail,E0004
+# use ndarray::array;
+# use raso::cluster::*;
+# use raso::projection::*;
+# use raso::{Phase, Progress, Total};
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let _ = Pca::new().fit_with(x.view(), |p| {
+    let _: u8 = match p.total {
+        Total::Exact(_) => 0,
+        Total::AtMost(_) => 0,
+        Total::Unknown => 0,
+    };
+    ControlFlow::Continue(())
+});
+# Ok(())
+# }
+```
+
+The observer needs neither `Send` nor `'static`: it runs on the calling thread and is not kept.
+
+```no_run
+# use ndarray::array;
+# use raso::projection::*;
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+let inside = std::rc::Rc::clone(&seen);
+Pca::new().fit_with(x.view(), move |_| {
+    inside.set(inside.get() + 1);
+    ControlFlow::Continue(())
+})?;
+let mut events = Vec::new();
+Pca::new().fit_with(x.view(), |p| {
+    events.push(p.step);
+    ControlFlow::Continue(())
+})?;
+println!("{} {}", seen.get(), events.len());
+# Ok(())
+# }
+```
+
+While the observer holds its captures mutably, the caller cannot also read them:
+
+```no_run
+# use ndarray::array;
+# use raso::projection::*;
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let mut events = 0;
+let before = events;
+Pca::new().fit_with(x.view(), |_| {
+    events += 1;
+    ControlFlow::Continue(())
+})?;
+println!("{before} {events}");
+# Ok(())
+# }
+```
+
+Reading the count inside the same call, rejected:
+
+```compile_fail,E0502
+# use ndarray::array;
+# use raso::projection::*;
+# use std::ops::ControlFlow;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let x = array![[0.0, 1.0], [1.0, 0.0], [2.0, 2.0], [3.0, 1.0]];
+let mut events = 0;
+let before = &events;
+Pca::new().fit_with(x.view(), |_| {
+    events += 1;
+    ControlFlow::Continue(())
+})?;
+println!("{before} {events}");
+# Ok(())
+# }
+```

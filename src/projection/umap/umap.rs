@@ -6,8 +6,11 @@ use super::distance::DistanceMetric;
 use super::error::UmapError;
 use super::graph::{FuzzyGraph, find_sigma_from_dists, fuzzy_simplicial_set};
 use super::init::{UmapInit, initial_embedding};
-use super::layout::{find_ab_params, optimize_layout_from};
-use super::nn::knn_search;
+use super::layout::{Layout, find_ab_params, optimize_layout_from};
+use super::nn::knn_search_observed;
+use crate::Progress;
+use crate::progress::{Checkpoints, Halt, Inner, Observe, Silent, Watch, halting, settle};
+use std::ops::ControlFlow;
 
 /// A fitted UMAP, returned by [`Umap::fit`]: the embedding, the
 /// initialisation used, and what [`transform`](Self::transform) needs (the
@@ -25,6 +28,8 @@ pub struct UmapModel {
     metric: DistanceMetric,
     random_state: u64,
     negative_sample_rate: usize,
+    n_epochs_run: usize,
+    stopped_early: bool,
 }
 
 /// Everything [`Umap::fit`] computes before the SGD epochs.
@@ -226,6 +231,53 @@ impl Umap {
 
     /// Fit the model to data.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<UmapModel, UmapError> {
+        settle(self.fit_observed(data, &mut Checkpoints::new(Silent)))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at each
+    /// checkpoint: a `Neighbors` segment in blocks of rows, `Eigensolver`
+    /// segments for the spectral initialisation (one per Jacobi sweep or per
+    /// block-solver run, and one per disconnected component), then one
+    /// `Optimization` segment of `n_epochs` epochs.
+    ///
+    /// If the observer returns `ControlFlow::Break(())` before the first
+    /// epoch completes, the fit returns [`UmapError::Interrupted`]; a stop in
+    /// the spectral initialisation never falls back to a random start. After
+    /// that, it returns the model at the last completed epoch, with
+    /// [`stopped_early`](UmapModel::stopped_early) true. With an observer that
+    /// always continues, the result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<UmapModel, UmapError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        settle(self.fit_observed(data, &mut Checkpoints::new(Watch(observer))))
+    }
+
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with). The model is discarded, and with it
+    /// [`stopped_early`](UmapModel::stopped_early); use `fit_with` to read it.
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, UmapError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_embedding())
+    }
+
+    fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<UmapModel, Inner<UmapError>> {
         let Prepared {
             graph,
             init,
@@ -234,8 +286,12 @@ impl Umap {
             b,
             n_epochs,
             mut rng,
-        } = self.prepare(data)?;
-        let embedding = optimize_layout_from(
+        } = self.prepare(data, checkpoints)?;
+        let Layout {
+            embedding,
+            epochs,
+            stopped_early,
+        } = halting(optimize_layout_from(
             init,
             &graph,
             n_epochs,
@@ -244,8 +300,11 @@ impl Umap {
             self.learning_rate,
             self.negative_sample_rate,
             &mut rng,
-        );
+            checkpoints,
+        ))?;
         Ok(UmapModel {
+            n_epochs_run: epochs,
+            stopped_early,
             embedding,
             init_used,
             training_data: data.to_owned(),
@@ -261,13 +320,22 @@ impl Umap {
 
     /// Validate, search neighbours, build the fuzzy graph, fit `a` and `b`
     /// and initialise the layout: everything before the SGD epochs.
-    fn prepare(&self, data: ArrayView2<'_, f64>) -> Result<Prepared, UmapError> {
+    fn prepare<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<Prepared, Inner<UmapError>> {
         self.validate(data)?;
 
         let n_samples = data.nrows();
         let seed = self.random_state;
 
-        let nn = knn_search(data, self.n_neighbors, self.metric);
+        let nn = halting(knn_search_observed(
+            data,
+            self.n_neighbors,
+            self.metric,
+            checkpoints,
+        ))?;
         let graph = fuzzy_simplicial_set(&nn, self.n_neighbors);
         let (a, b) = find_ab_params(self.spread, self.min_dist);
         let n_epochs = self.default_epochs(n_samples);
@@ -285,7 +353,9 @@ impl Umap {
             n_epochs,
             legacy_default_epochs(n_samples),
             &mut rng,
-        );
+            checkpoints,
+        )
+        .map_err(|Halt| Inner::Halt)?;
         Ok(Prepared {
             graph,
             init,
@@ -427,6 +497,21 @@ impl UmapModel {
     /// spectral layout and does not change this value.
     pub fn init_used(&self) -> UmapInit {
         self.init_used
+    }
+
+    /// Epochs of SGD run: the configured or default `n_epochs`, fewer if the
+    /// fit was stopped early, and 0 when the graph had no edges.
+    pub fn n_epochs_run(&self) -> usize {
+        self.n_epochs_run
+    }
+
+    /// Whether an observer stopped the fit (see [`Umap::fit_with`]). The
+    /// embedding is then the layout after [`n_epochs_run`](Self::n_epochs_run)
+    /// epochs of a schedule planned for the full `n_epochs`: a stopped state,
+    /// not what a fit with fewer epochs would give. It can still
+    /// [`transform`](Self::transform).
+    pub fn stopped_early(&self) -> bool {
+        self.stopped_early
     }
 
     /// The embedding, shape `(n_samples, n_components)`.

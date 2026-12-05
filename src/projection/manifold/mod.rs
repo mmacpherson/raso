@@ -21,6 +21,11 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum ManifoldError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has fewer than two samples or zero features.
     #[error("input must have at least two samples and one feature")]
     InvalidShape,
@@ -69,4 +74,10 @@ fn validate_data(data: ArrayView2<'_, f64>) -> Result<(), ManifoldError> {
         return Err(ManifoldError::NonFiniteInput);
     }
     Ok(())
+}
+
+impl crate::progress::Interruptible for ManifoldError {
+    fn interrupted() -> Self {
+        Self::Interrupted
+    }
 }
