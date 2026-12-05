@@ -935,6 +935,7 @@ fn zero_work_fits_send_entry_events_only() {
 fn a_panicking_observer_unwinds_and_the_next_fit_works() {
     let x = blobs();
     let tsne = Tsne::new().perplexity(5.0).n_iter(20);
+    let before = format!("{:#?}", tsne.fit(x.view()).expect("fit"));
     let caught = std::panic::catch_unwind(|| {
         tsne.fit_with(x.view(), |p| {
             if p.phase == Phase::Optimization && p.step == 3 {
@@ -944,9 +945,20 @@ fn a_panicking_observer_unwinds_and_the_next_fit_works() {
         })
     });
     assert!(caught.is_err());
+    // The fit after the panic equals one made before it: nothing persisted.
+    assert_eq!(format!("{:#?}", tsne.fit(x.view()).expect("fit")), before);
+    let mut log = Vec::new();
+    let watched = tsne
+        .fit_with(x.view(), |p| {
+            log.push(*p);
+            ControlFlow::Continue(())
+        })
+        .expect("fit");
+    assert_eq!(format!("{watched:#?}"), before);
     assert_eq!(
-        format!("{:#?}", tsne.fit(x.view()).expect("fit")),
-        format!("{:#?}", tsne.fit(x.view()).expect("fit"))
+        log.first().map(|p| p.segment),
+        Some(0),
+        "segments restart at 0"
     );
 }
 
@@ -1069,4 +1081,132 @@ fn a_nested_kmeans_stop_after_an_iteration_is_a_halt_not_a_model() {
         .expect("a completed iteration is a model");
     assert!(model.stopped_early());
     assert_eq!(model.n_iter(), 1);
+}
+
+/// Codex's PR #33 case: restart 1's first EM step leaves a covariance that is
+/// not positive definite (reg_covar = 0), so its finalization fails after a
+/// stop there.
+fn singular_restart() -> (Array2<f64>, GaussianMixture) {
+    let x = ndarray::array![
+        [6., 2.],
+        [1., 5.],
+        [0., 3.],
+        [1., 5.],
+        [1., 1.],
+        [5., 5.],
+        [3., 0.],
+        [6., 5.],
+        [5., 3.],
+        [0., 4.],
+        [3., 0.],
+        [0., 1.],
+        [4., 1.],
+        [2., 5.],
+        [2., 6.],
+        [6., 6.]
+    ];
+    let gmm = GaussianMixture::new()
+        .n_components(4)
+        .covariance_type(CovarianceType::Full)
+        .max_iter(10)
+        .tol(0.)
+        .reg_covar(0.)
+        .random_state(6);
+    (x, gmm)
+}
+
+#[test]
+fn a_failed_finalization_after_a_stop_is_the_error_and_starts_no_restart() {
+    use crate::cluster::ClusterError;
+    let (x, gmm) = singular_restart();
+    for n_init in [2, 3] {
+        let mut log = Vec::new();
+        let result = gmm.clone().n_init(n_init).fit_with(x.view(), |p| {
+            log.push(*p);
+            if p.phase == Phase::Optimization
+                && p.restart.map(|r| r.index) == Some(1)
+                && p.step == 1
+            {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert!(
+            matches!(result, Err(ClusterError::NumericalError(_))),
+            "n_init = {n_init}: {result:?}"
+        );
+        // Restart 0 finished; the stop came in restart 1; nothing later began.
+        assert_eq!(
+            log.iter().filter_map(|p| p.restart.map(|r| r.index)).max(),
+            Some(1),
+            "n_init = {n_init}"
+        );
+        assert_eq!(
+            log.last().map(|p| (p.phase, p.step)),
+            Some((Phase::Optimization, 1))
+        );
+    }
+    // The same stop without a later restart: the ordinary error as well.
+    let alone = gmm
+        .clone()
+        .random_state(6u64.wrapping_add(0x9e37_79b9_7f4a_7c15))
+        .n_init(1)
+        .fit_with(x.view(), stop_after_units(Phase::Optimization, 1));
+    assert!(
+        matches!(alone, Err(ClusterError::NumericalError(_))),
+        "{alone:?}"
+    );
+    // Without the stop, restart 1 is an ordinary failed restart, and the fit
+    // keeps restart 0's candidate.
+    let unstopped = gmm.n_init(2).fit(x.view()).expect("restart 0 succeeds");
+    assert!(!unstopped.stopped_early());
+}
+
+#[test]
+fn some_fits_send_no_events_and_ceilings_need_not_be_reached() {
+    // HDBSCAN with fewer rows than min_cluster_size, and MDS given all-zero
+    // distances, return without a checkpoint: no event at all.
+    let few = blobs().slice(ndarray::s![..4, ..]).to_owned();
+    let (_, log) = record(&case!(
+        "h",
+        Hdbscan::new().min_cluster_size(5),
+        fit,
+        fit_with,
+        few
+    ));
+    assert!(log.is_empty(), "{log:?}");
+    let zero = Array2::<f64>::zeros((10, 10));
+    let (outcome, log) = record(&case!(
+        "m",
+        Mds::new(),
+        fit_distances,
+        fit_distances_with,
+        zero
+    ));
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert!(log.is_empty(), "{log:?}");
+    // From the points themselves, MDS still reports its distances, and then
+    // no eigensolver segment.
+    let same = Array2::from_elem((10, 3), 1.5);
+    let (_, log) = record(&case!("m", Mds::new(), fit, fit_with, same));
+    assert!(log.iter().all(|p| p.phase == Phase::Neighbors), "{log:?}");
+    // UMAP's block eigensolver on 101 identical points converges with only
+    // its entry event: an AtMost segment that never reaches its ceiling.
+    let identical = Array2::from_elem((101, 3), 0.25);
+    let (outcome, log) = record(&case!(
+        "u",
+        Umap::new().n_neighbors(100).n_epochs(5),
+        fit,
+        fit_with,
+        identical
+    ));
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let solver: Vec<&Progress> = log
+        .iter()
+        .filter(|p| p.phase == Phase::Eigensolver)
+        .collect();
+    assert_eq!(solver.len(), 1, "{solver:?}");
+    assert_eq!(solver[0].step, 0);
+    assert!(matches!(solver[0].total, Total::AtMost(_)));
 }

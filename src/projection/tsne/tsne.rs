@@ -247,7 +247,8 @@ impl Tsne {
     /// iteration completes, the fit returns [`TsneError::Interrupted`]. After
     /// that, it returns the model at the last completed iteration, with the
     /// final KL divergence computed for it and
-    /// [`stopped_early`](TsneModel::stopped_early) true. With an observer
+    /// [`stopped_early`](TsneModel::stopped_early) true; computing that
+    /// divergence may still fail with its ordinary error. With an observer
     /// that always continues, the result is bit-identical to `fit`.
     ///
     /// [`Progress`]: crate::Progress

@@ -133,7 +133,9 @@ impl KernelPca {
     }
 
     /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
-    /// each checkpoint: one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    /// each checkpoint: a `Neighbors` segment for the Gram matrix in blocks
+    /// of rows, then one `Eigensolver` segment per Jacobi sweep, whose units
+    /// are the sweep's pivot rows.
     ///
     /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
     /// checkpoint and returns [`KernelPcaError::Interrupted`]: this estimator has no

@@ -149,11 +149,15 @@ pub struct GaussianMixtureModel {
     stopped_early: bool,
 }
 
-/// One restart's result: its state, and whether a stop ended its EM early.
+/// How one restart's EM ended.
 #[derive(Debug)]
-struct Run {
-    state: State,
-    stopped: bool,
+enum Run {
+    /// EM reached its own end: a candidate.
+    Finished(State),
+    /// A stop ended EM after a completed iteration. The candidate is
+    /// finalized as usual, and a finalization failure is the fit's ordinary
+    /// error: a stopped fit never falls back to another restart.
+    Stopped(Result<State, ClusterError>),
 }
 impl Default for GaussianMixture {
     fn default() -> Self {
@@ -271,6 +275,9 @@ impl GaussianMixture {
     /// true; [`n_iter`](GaussianMixtureModel::n_iter) and
     /// [`converged`](GaussianMixtureModel::converged) describe that restart.
     /// A stop in a restart's initialisation never counts as a failed restart.
+    /// The stopped restart is finalized as usual (its final E step); if that
+    /// fails, the fit returns the ordinary [`ClusterError::NumericalError`],
+    /// not an earlier restart, and starts no further restart.
     /// With no completed iteration in any restart, it returns
     /// [`ClusterError::Interrupted`]. With an observer that always continues,
     /// the result is bit-identical to `fit`.
@@ -341,20 +348,30 @@ impl GaussianMixture {
                 &init,
                 checkpoints,
             ) {
-                Ok(Run {
-                    state: candidate,
-                    stopped: halted,
-                }) => {
+                Ok(Run::Finished(candidate)) => {
                     if best
                         .as_ref()
                         .is_none_or(|b| candidate.lower_bound > b.lower_bound)
                     {
                         best = Some(candidate);
                     }
-                    if halted {
-                        stopped = true;
-                        break;
+                }
+                Ok(Run::Stopped(Ok(candidate))) => {
+                    if best
+                        .as_ref()
+                        .is_none_or(|b| candidate.lower_bound > b.lower_bound)
+                    {
+                        best = Some(candidate);
                     }
+                    stopped = true;
+                    break;
+                }
+                // The stopped candidate's finalization failed: that ordinary
+                // error is the result, with no further restart and no earlier
+                // candidate in its place.
+                Ok(Run::Stopped(Err(error))) => {
+                    checkpoints.set_restart(None);
+                    return Err(Inner::Failed(error));
                 }
                 // A stop is not a failed restart: no later restart runs.
                 Err(Inner::Halt) => {
@@ -531,11 +548,17 @@ impl GaussianMixture {
         }
         // The bound of the returned parameters, one E step past the one
         // scikit-learn reports as `lower_bound_`.
-        let (_, scores) = expectation(data, &state)?;
-        state.lower_bound = mean_score(&scores)?;
-        state.n_iter = iterations;
-        state.converged = converged;
-        Ok(Run { state, stopped })
+        let bound = expectation(data, &state).and_then(|(_, scores)| mean_score(&scores));
+        let finalized = bound.map(|bound| {
+            state.lower_bound = bound;
+            state.n_iter = iterations;
+            state.converged = converged;
+            state
+        });
+        if stopped {
+            return Ok(Run::Stopped(finalized));
+        }
+        Ok(Run::Finished(finalized?))
     }
 }
 

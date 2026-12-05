@@ -363,6 +363,11 @@ impl KMeans {
                     break;
                 }
             }
+            // A nested fit hands a stop straight to its caller, so the
+            // stopped run's assignment and objective are not computed.
+            if stopped && role == Role::Nested {
+                return Err(Inner::Halt);
+            }
             let (_, distances) = assign(x, &centers);
             let objective = distances.iter().sum::<f64>();
             if best.as_ref().is_none_or(|b| objective < b.1) {
@@ -375,6 +380,7 @@ impl KMeans {
         if role == Role::Fit {
             checkpoints.set_restart(None);
         }
+        // A nested stop during seeding leaves the loop here.
         if stopped && role == Role::Nested {
             return Err(Inner::Halt);
         }

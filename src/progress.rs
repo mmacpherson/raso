@@ -6,8 +6,10 @@
 //! checkpoints between units of work. Returning `ControlFlow::Break(())`
 //! asks the fit to stop: before the first usable model the fit returns its
 //! error type's `Interrupted` variant; once an iterative main loop has
-//! completed a unit, the fit returns a model from the last completed unit,
-//! whose `stopped_early()` is true.
+//! completed a unit, the fit finalizes the candidate from the last completed
+//! unit as usual and returns it, with `stopped_early()` true. Finalization
+//! may still fail with the estimator's ordinary numerical error; a stop never
+//! starts another restart or falls back to another candidate.
 //!
 //! # The segment contract
 //!
@@ -17,7 +19,10 @@
 //!   of work; each completed unit then raises `step` by exactly one.
 //! - `total` is fixed for the life of a segment. A segment with no work sends
 //!   its entry event only.
-//! - There is no "finished" event: the fit returning is the end.
+//! - There is no "finished" event: the fit returning is the end. An `AtMost`
+//!   segment may end below its ceiling, and a fit may send no events at all
+//!   (HDBSCAN with fewer rows than `min_cluster_size`, MDS given all-zero
+//!   distances).
 //!
 //! Which phases an estimator reports, their order, and the size of a unit may
 //! change in a minor release. Draw progress from a segment's own `step` and
@@ -30,6 +35,18 @@ use std::fmt;
 use std::ops::ControlFlow;
 
 /// One progress event, passed by reference to a fit's observer.
+///
+/// Each entry into a phase opens a segment, numbered 0, 1, 2, ... in order,
+/// with a `step == 0` event before its first unit of work; each completed
+/// unit then raises `step` by one, and `total` is fixed for the segment. A
+/// segment with no work sends its entry event only.
+///
+/// There is no "finished" event: the return of `fit_with` is completion. An
+/// [`Total::AtMost`] segment may end below its ceiling (UMAP's block
+/// eigensolver can converge with only its entry event), and a fit may send
+/// no events at all, for example HDBSCAN with fewer rows than
+/// `min_cluster_size`, or MDS given all-zero distances. Which phases an estimator
+/// reports, and how fine its units are, may change in a minor release.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Progress {
