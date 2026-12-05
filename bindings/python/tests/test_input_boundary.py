@@ -6,6 +6,8 @@ estimator is left exactly as it was. Valid numeric input converts as before.
 from __future__ import annotations
 
 import datetime
+import importlib
+import os
 
 import numpy as np
 import pytest
@@ -217,6 +219,13 @@ def test_initial_arrays_reject_and_name_the_parameter(
 # --- Valid input converts exactly as before -----------------------------------------
 
 
+def _pandas():
+    """pandas, or a skip; with RASO_REQUIRE_PANDAS set (CI), missing pandas fails."""
+    if os.environ.get("RASO_REQUIRE_PANDAS") == "1":
+        return importlib.import_module("pandas")
+    return pytest.importorskip("pandas")
+
+
 def test_valid_numeric_kinds_convert_as_float64() -> None:
     ints = np.arange(30 * 3).reshape(30, 3) % 7
     reference = PCA().fit_transform(ints.astype(np.float64))
@@ -236,7 +245,7 @@ def test_valid_numeric_kinds_convert_as_float64() -> None:
 
 
 def test_a_numeric_dataframe_converts_as_its_values() -> None:
-    pd = pytest.importorskip("pandas")
+    pd = _pandas()
     frame = pd.DataFrame(X, columns=["a", "b", "c"])
     np.testing.assert_array_equal(PCA().fit_transform(frame), PCA().fit_transform(X))
 
@@ -246,7 +255,7 @@ def test_missing_values_are_a_value_error() -> None:
     with_none[0, 0] = None
     with pytest.raises(ValueError):
         PCA().fit(with_none)
-    pd = pytest.importorskip("pandas")
+    pd = _pandas()
     frame = pd.DataFrame(
         {"a": pd.array([1, None, 3] * 10, dtype="Int64"), "b": X[:, 0]}
     )
