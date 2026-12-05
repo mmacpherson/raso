@@ -313,13 +313,15 @@ def test_async_callbacks_are_rejected_before_any_work() -> None:
 
     for callback in (async_callback, AsyncCallable()):
         est = raso.KMeans(3)
-        with pytest.raises(TypeError, match="async"):
+        with pytest.raises(
+            TypeError, match="callback must be a plain function: an async callback"
+        ):
             est.fit(X, callback=callback)  # ty: ignore[invalid-argument-type]
         assert not hasattr(est, "labels_")
 
 
 def test_a_non_callable_callback_is_a_type_error() -> None:
-    with pytest.raises(TypeError, match="callable"):
+    with pytest.raises(TypeError, match="callback must be callable or None, got str"):
         raso.PCA().fit(X, callback="stop")  # ty: ignore[invalid-argument-type]
 
 
