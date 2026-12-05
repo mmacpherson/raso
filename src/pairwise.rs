@@ -8,6 +8,10 @@ use ndarray::Array2;
 use ndarray::ArrayView1;
 use std::cmp::Ordering;
 
+#[cfg(test)]
+use crate::progress::Silent;
+use crate::progress::{Checkpoints, Halt, Observe, Phase, Total, in_row_blocks, row_blocks};
+
 /// Euclidean distance accumulated with `hypot`, which cannot overflow or
 /// underflow in intermediate squares for any finite coordinates.
 pub(crate) fn euclidean_hypot(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
@@ -25,13 +29,34 @@ pub(crate) fn euclidean_hypot(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) ->
 ///
 /// Callers must pass a distance that is bitwise symmetric in its arguments;
 /// every metric in this crate is.
+#[cfg(test)]
 pub(crate) fn symmetric_matrix<F>(n: usize, distance: F) -> Array2<f64>
 where
     F: Fn(usize, usize) -> f64 + Sync,
 {
+    match symmetric_matrix_observed(n, distance, &mut Checkpoints::new(Silent)) {
+        Ok(matrix) => matrix,
+        Err(Halt) => unreachable!("no observer, no stop"),
+    }
+}
+
+/// [`symmetric_matrix`], reporting a `Neighbors` segment whose units are
+/// blocks of rows. With an observer the rows are filled block by block (each
+/// block in parallel under `parallel`), so the observer is called between
+/// blocks on this thread; each row's arithmetic is unchanged, so the result
+/// is bit-identical. Without one, all rows are filled in one pass, as before.
+pub(crate) fn symmetric_matrix_observed<F, O: Observe>(
+    n: usize,
+    distance: F,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Array2<f64>, Halt>
+where
+    F: Fn(usize, usize) -> f64 + Sync,
+{
+    checkpoints.enter(Phase::Neighbors, Total::Exact(row_blocks(n)))?;
     let mut matrix = Array2::<f64>::zeros((n, n));
     if n == 0 {
-        return matrix;
+        return Ok(matrix);
     }
     let fill_upper = |(i, row): (usize, &mut [f64])| {
         for (j, slot) in row.iter_mut().enumerate().skip(i + 1) {
@@ -42,20 +67,24 @@ where
         .as_slice_mut()
         .expect("freshly allocated matrix is contiguous");
 
-    #[cfg(feature = "parallel")]
-    {
-        use rayon::prelude::*;
-        cells.par_chunks_mut(n).enumerate().for_each(fill_upper);
-    }
-    #[cfg(not(feature = "parallel"))]
-    cells.chunks_mut(n).enumerate().for_each(fill_upper);
+    in_row_blocks(checkpoints, n, |rows| {
+        let block = &mut cells[rows.start * n..rows.end * n];
+        let fill = |(k, row): (usize, &mut [f64])| fill_upper((rows.start + k, row));
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            block.par_chunks_mut(n).enumerate().for_each(fill);
+        }
+        #[cfg(not(feature = "parallel"))]
+        block.chunks_mut(n).enumerate().for_each(fill);
+    })?;
 
     for i in 0..n {
         for j in (i + 1)..n {
             matrix[[j, i]] = matrix[[i, j]];
         }
     }
-    matrix
+    Ok(matrix)
 }
 
 /// Total order for `(distance, index)` neighbor candidates: nearer first,

@@ -1,6 +1,9 @@
 use super::{KnnGraph, ManifoldError, graph::connected};
-use crate::linalg::symmetric_eigen_descending;
+use crate::Progress;
+use crate::linalg::{solver_error, symmetric_eigen_descending_observed};
+use crate::progress::{Checkpoints, Observe, Silent, Watch};
 use ndarray::{Array1, Array2, ArrayView2};
+use std::ops::ControlFlow;
 
 /// Largest accepted asymmetry `|a[i][j] - a[j][i]|` in an affinity matrix,
 /// relative to its largest entry. Matches scikit-learn's absolute `1e-10`
@@ -88,13 +91,54 @@ impl SpectralEmbedding {
     }
     /// Embed the k-nearest-neighbour affinity of the rows (see [`KnnGraph`]).
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<SpectralEmbeddingModel, ManifoldError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: the neighbour graph, then one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`ManifoldError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<SpectralEmbeddingModel, ManifoldError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<SpectralEmbeddingModel, ManifoldError> {
         let graph = KnnGraph::from_data(data, self.n_neighbors)?;
-        self.fit_affinity(graph.affinity().view())
+        self.fit_affinity_observed(graph.affinity().view(), checkpoints)
     }
     /// Fit and return the embedding: [`fit`](Self::fit) followed by
     /// [`SpectralEmbeddingModel::into_embedding`].
     pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, ManifoldError> {
         Ok(self.fit(data)?.into_embedding())
+    }
+
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, ManifoldError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_embedding())
     }
     /// Fit an affinity matrix and return the embedding:
     /// [`fit_affinity`](Self::fit_affinity) followed by
@@ -104,6 +148,19 @@ impl SpectralEmbedding {
         a: ArrayView2<'_, f64>,
     ) -> Result<Array2<f64>, ManifoldError> {
         Ok(self.fit_affinity(a)?.into_embedding())
+    }
+
+    /// [`fit_transform_affinity`](Self::fit_transform_affinity) with an observer, as
+    /// [`fit_affinity_with`](Self::fit_affinity_with).
+    pub fn fit_transform_affinity_with<F>(
+        &self,
+        a: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, ManifoldError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_affinity_with(a, observer)?.into_embedding())
     }
     /// Embed a nonnegative, zero-diagonal, symmetric affinity matrix.
     ///
@@ -117,6 +174,35 @@ impl SpectralEmbedding {
     pub fn fit_affinity(
         &self,
         a: ArrayView2<'_, f64>,
+    ) -> Result<SpectralEmbeddingModel, ManifoldError> {
+        self.fit_affinity_observed(a, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit_affinity`](Self::fit_affinity), calling `observer` with
+    /// [`Progress`] at each checkpoint: one `Eigensolver` segment per Jacobi
+    /// sweep, whose units are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`ManifoldError::Interrupted`]: spectral
+    /// embedding has no usable partial result. With an observer that always
+    /// continues, the result is bit-identical to `fit_affinity`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_affinity_with<F>(
+        &self,
+        a: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<SpectralEmbeddingModel, ManifoldError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_affinity_observed(a, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_affinity_observed<O: Observe>(
+        &self,
+        a: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
     ) -> Result<SpectralEmbeddingModel, ManifoldError> {
         let n = a.nrows();
         if n < 2 || a.ncols() != n {
@@ -163,8 +249,8 @@ impl SpectralEmbedding {
                 -a[[i, j]] / degrees[i].sqrt() / degrees[j].sqrt()
             }
         });
-        let (values, vectors) = symmetric_eigen_descending(laplacian.clone())
-            .map_err(|_| ManifoldError::NoConvergence)?;
+        let (values, vectors) = symmetric_eigen_descending_observed(laplacian.clone(), checkpoints)
+            .map_err(solver_error(ManifoldError::NoConvergence))?;
         // Solver sorts descending, whereas Laplacian eigenmaps need ascending.
         let eigenvalues = Array1::from_shape_fn(self.n_components, |k| values[n - 2 - k]);
         let embedding = Array2::from_shape_fn((n, self.n_components), |(i, k)| {

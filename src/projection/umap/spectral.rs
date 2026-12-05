@@ -15,7 +15,10 @@ use rand_chacha::ChaCha8Rng;
 
 use super::distance::{DistanceMetric, euclidean, metric_distance};
 use super::graph::FuzzyGraph;
-use crate::linalg::symmetric_eigen;
+use crate::linalg::{NoConvergence, symmetric_eigen, symmetric_eigen_observed};
+#[cfg(test)]
+use crate::progress::Silent;
+use crate::progress::{Checkpoints, Halt, Inner, Observe, Phase, Total};
 
 /// Graphs (and component-centroid affinities) with at most this many vertices
 /// are solved densely with Jacobi; above it the sparse block solver is used.
@@ -157,6 +160,7 @@ pub(crate) fn uniform(rng: &mut ChaCha8Rng, low: f64, high: f64) -> f64 {
 /// `fell_back` is set when any part of the layout had to use uniform random
 /// coordinates because an eigensolver failed or the graph was too small for
 /// `dim` eigenvectors (umap-learn warns and does the same, spectral.py:720).
+#[cfg(test)]
 pub(crate) fn spectral_layout(
     data: Option<(ArrayView2<'_, f64>, DistanceMetric)>,
     graph: &Csr,
@@ -164,9 +168,60 @@ pub(crate) fn spectral_layout(
     rng: &mut ChaCha8Rng,
     fell_back: &mut bool,
 ) -> Array2<f64> {
+    silent(spectral_layout_observed(
+        data,
+        graph,
+        dim,
+        rng,
+        fell_back,
+        &mut Checkpoints::new(Silent),
+    ))
+}
+
+/// An unobserved computation cannot have been stopped.
+#[cfg(test)]
+fn silent<T>(result: Result<T, Halt>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(Halt) => unreachable!("no observer, no stop"),
+    }
+}
+
+/// Eigenvalues with their eigenvectors as columns.
+type Eigenpairs = (Vec<f64>, Array2<f64>);
+
+/// A Jacobi solve as this module's `Option` (no convergence is `None`), with
+/// a stop kept apart as `Err(Halt)`: a stop never becomes a fallback.
+fn solved<T>(result: Result<T, Inner<NoConvergence>>) -> Result<Option<T>, Halt> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(Inner::Failed(NoConvergence)) => Ok(None),
+        Err(Inner::Halt) => Err(Halt),
+    }
+}
+
+/// [`spectral_layout`] with progress: each eigensolver reports its own
+/// `Eigensolver` segments. A stop is `Err(Halt)`, never a random fallback.
+pub(crate) fn spectral_layout_observed<O: Observe>(
+    data: Option<(ArrayView2<'_, f64>, DistanceMetric)>,
+    graph: &Csr,
+    dim: usize,
+    rng: &mut ChaCha8Rng,
+    fell_back: &mut bool,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Array2<f64>, Halt> {
     let (n_components, labels) = connected_components(graph);
     if n_components > 1 {
-        return multi_component_layout(data, graph, n_components, &labels, dim, rng, fell_back);
+        return multi_component_layout(
+            data,
+            graph,
+            n_components,
+            &labels,
+            dim,
+            rng,
+            fell_back,
+            checkpoints,
+        );
     }
     let n = graph.n;
     let k = dim + 1;
@@ -175,40 +230,57 @@ pub(crate) fn spectral_layout(
         |rng: &mut ChaCha8Rng| Array2::from_shape_simple_fn((n, dim), || uniform(rng, -10.0, 10.0));
     if n < k {
         *fell_back = true;
-        return random_fallback(rng);
+        return Ok(random_fallback(rng));
     }
-    let solved = if n <= DENSE_LIMIT.max(k) {
-        dense_smallest_nontrivial(graph, dim)
+    let solution = if n <= DENSE_LIMIT.max(k) {
+        dense_smallest_nontrivial_observed(graph, dim, checkpoints)?
     } else {
-        lanczos_smallest_nontrivial(graph, dim)
+        lanczos_smallest_nontrivial_observed(graph, dim, checkpoints)?
     };
-    match solved {
+    Ok(match solution {
         Some((_, vectors)) => vectors,
         None => {
             *fell_back = true;
             random_fallback(rng)
         }
-    }
+    })
 }
 
 /// Normalized Laplacian eigenvectors `order[1:k]` by the dense Jacobi solver
 /// (mirrors spectral.py:669-672 and 716).
+#[cfg(test)]
 fn dense_smallest_nontrivial(graph: &Csr, dim: usize) -> Option<(Vec<f64>, Array2<f64>)> {
+    silent(dense_smallest_nontrivial_observed(
+        graph,
+        dim,
+        &mut Checkpoints::new(Silent),
+    ))
+}
+
+fn dense_smallest_nontrivial_observed<O: Observe>(
+    graph: &Csr,
+    dim: usize,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Option<Eigenpairs>, Halt> {
     let n = graph.n;
-    let inv_sqrt = inv_sqrt_degrees(graph)?;
+    let Some(inv_sqrt) = inv_sqrt_degrees(graph) else {
+        return Ok(None);
+    };
     let mut lap = Array2::<f64>::eye(n);
     for i in 0..n {
         for (j, w) in graph.row(i) {
             lap[[i, j]] -= inv_sqrt[i] * w * inv_sqrt[j];
         }
     }
-    let (values, vectors) = symmetric_eigen(lap).ok()?;
+    let Some((values, vectors)) = solved(symmetric_eigen_observed(lap, checkpoints))? else {
+        return Ok(None);
+    };
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
-    Some((
+    Ok(Some((
         (0..dim).map(|c| values[order[c + 1]]).collect(),
         Array2::from_shape_fn((n, dim), |(r, c)| vectors[[r, order[c + 1]]]),
-    ))
+    )))
 }
 
 fn inv_sqrt_degrees(graph: &Csr) -> Option<Vec<f64>> {
@@ -237,9 +309,24 @@ fn norm(a: &[f64]) -> f64 {
 /// graph, by [`block_largest`] on `A = D^-1/2 W D^-1/2` with the trivial
 /// eigenvector `sqrt(d)` deflated. Returns the Laplacian eigenvalues
 /// (ascending) with the eigenvectors as columns.
+#[cfg(test)]
 fn lanczos_smallest_nontrivial(graph: &Csr, dim: usize) -> Option<(Vec<f64>, Array2<f64>)> {
+    silent(lanczos_smallest_nontrivial_observed(
+        graph,
+        dim,
+        &mut Checkpoints::new(Silent),
+    ))
+}
+
+fn lanczos_smallest_nontrivial_observed<O: Observe>(
+    graph: &Csr,
+    dim: usize,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Option<Eigenpairs>, Halt> {
     let n = graph.n;
-    let inv_sqrt = inv_sqrt_degrees(graph)?;
+    let Some(inv_sqrt) = inv_sqrt_degrees(graph) else {
+        return Ok(None);
+    };
     let trivial: Vec<f64> = inv_sqrt.iter().map(|s| 1.0 / s).collect();
     let apply = |x: &[f64], y: &mut [f64]| {
         for (i, yi) in y.iter_mut().enumerate() {
@@ -249,8 +336,18 @@ fn lanczos_smallest_nontrivial(graph: &Csr, dim: usize) -> Option<(Vec<f64>, Arr
     };
     // umap-learn starts ARPACK from all ones (spectral.py:683); it is the
     // first vector of the starting block.
-    let (theta, vectors) = block_largest(n, &apply, Some(&trivial), dim, Some(vec![1.0; n]))?;
-    Some((theta.iter().map(|t| 1.0 - t).collect(), vectors))
+    let Some((theta, vectors)) = block_largest(
+        n,
+        &apply,
+        Some(&trivial),
+        dim,
+        Some(vec![1.0; n]),
+        checkpoints,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((theta.iter().map(|t| 1.0 - t).collect(), vectors)))
 }
 
 /// Largest `count` eigenpairs of the symmetric operator `apply` on `R^n`,
@@ -292,20 +389,26 @@ fn lanczos_smallest_nontrivial(graph: &Csr, dim: usize) -> Option<(Vec<f64>, Arr
 ///
 /// Gives up (`None`) after `5 n` restarts, ARPACK's `maxiter` (spectral.py:684).
 /// Deterministic: the random vectors come from a fixed seed.
-fn block_largest(
+///
+/// Reports one `Eigensolver` segment whose units are restart cycles, at most
+/// `5 n`. A stop is `Err(Halt)`, kept apart from giving up (`Ok(None)`). The
+/// small Rayleigh-Ritz solves inside are not observed: they are cheap, and a
+/// segment of their own would interleave with this one.
+fn block_largest<O: Observe>(
     n: usize,
     apply: &dyn Fn(&[f64], &mut [f64]),
     deflate: Option<&[f64]>,
     count: usize,
     start: Option<Vec<f64>>,
-) -> Option<(Vec<f64>, Array2<f64>)> {
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Option<Eigenpairs>, Halt> {
     let deflate: Option<Vec<f64>> = deflate.map(|t| {
         let tn = norm(t);
         t.iter().map(|v| v / tn).collect()
     });
     let available = n - usize::from(deflate.is_some());
     if count == 0 || count > available {
-        return None;
+        return Ok(None);
     }
     let block = (count + 2).min(available);
     let mut m = (2 * (count + 1) + 1)
@@ -405,6 +508,7 @@ fn block_largest(
         }
     }
 
+    checkpoints.enter(Phase::Eigensolver, Total::AtMost(max_restarts))?;
     for _ in 0..max_restarts {
         // Expand block by block until the basis holds m vectors. `stalled`
         // records an expansion that found no new direction before the basis
@@ -435,12 +539,14 @@ fn block_largest(
         // Rayleigh-Ritz exact; anything else must pass the residual test.
         let full = size >= available;
         if size < count {
-            return None;
+            return Ok(None);
         }
 
         // Rayleigh-Ritz on the stored products.
         let projected = h.slice(ndarray::s![..size, ..size]).to_owned();
-        let (theta, y) = symmetric_eigen(projected).ok()?;
+        let Ok((theta, y)) = symmetric_eigen(projected) else {
+            return Ok(None);
+        };
         let mut order: Vec<usize> = (0..size).collect();
         order.sort_by(|&a, &b| theta[b].total_cmp(&theta[a]));
         let combine = |source: &[Vec<f64>], c: usize| {
@@ -476,11 +582,13 @@ fn block_largest(
         if converged {
             let values = wanted.iter().map(|w| w.0).collect();
             let vectors = Array2::from_shape_fn((n, count), |(r, c)| wanted[c].1[r]);
-            return Some((values, vectors));
+            return Ok(Some((values, vectors)));
         }
         if full || stalled {
-            return None;
+            return Ok(None);
         }
+        // A restart cycle ended without convergence: one unit.
+        checkpoints.step()?;
 
         // Grow the basis when the residuals have stalled: the fast path keeps
         // its size, and clustered eigenvalues get a wider Krylov space.
@@ -511,11 +619,15 @@ fn block_largest(
         }
         frontier = (0..block.min(kept.len())).collect();
     }
-    None
+    Ok(None)
 }
 
 /// `multi_component_layout` (spectral.py:194-349, the `if True:` branch).
-fn multi_component_layout(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the spectral.py signature plus progress"
+)]
+fn multi_component_layout<O: Observe>(
     data: Option<(ArrayView2<'_, f64>, DistanceMetric)>,
     graph: &Csr,
     n_components: usize,
@@ -523,9 +635,10 @@ fn multi_component_layout(
     dim: usize,
     rng: &mut ChaCha8Rng,
     fell_back: &mut bool,
-) -> Array2<f64> {
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Array2<f64>, Halt> {
     let meta = if n_components > 2 * dim {
-        component_layout(data, n_components, labels, dim, rng, fell_back)
+        component_layout_observed(data, n_components, labels, dim, rng, fell_back, checkpoints)?
     } else {
         // spectral.py:287-289: +/- unit vectors.
         let k = n_components.div_ceil(2);
@@ -562,7 +675,9 @@ fn multi_component_layout(
             }
         } else {
             let sub = graph.subgraph(verts);
-            let emb = spectral_layout(None, &sub, dim, rng, fell_back);
+            // A stop in one component ends the whole layout: no later
+            // component is laid out, and nothing falls back.
+            let emb = spectral_layout_observed(None, &sub, dim, rng, fell_back, checkpoints)?;
             let max_abs = emb.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
             let expansion = if max_abs > 0.0 {
                 data_range / max_abs
@@ -576,12 +691,13 @@ fn multi_component_layout(
             }
         }
     }
-    result
+    Ok(result)
 }
 
 /// `component_layout` (spectral.py:20-191): spectral embedding of component
 /// centroids with affinity `exp(-d^2)`, as sklearn's `SpectralEmbedding`
 /// (`affinity="precomputed"`) computes it, divided by its maximum entry.
+#[cfg(test)]
 fn component_layout(
     data: Option<(ArrayView2<'_, f64>, DistanceMetric)>,
     n_components: usize,
@@ -590,9 +706,31 @@ fn component_layout(
     rng: &mut ChaCha8Rng,
     fell_back: &mut bool,
 ) -> Array2<f64> {
+    silent(component_layout_observed(
+        data,
+        n_components,
+        labels,
+        dim,
+        rng,
+        fell_back,
+        &mut Checkpoints::new(Silent),
+    ))
+}
+
+fn component_layout_observed<O: Observe>(
+    data: Option<(ArrayView2<'_, f64>, DistanceMetric)>,
+    n_components: usize,
+    labels: &[usize],
+    dim: usize,
+    rng: &mut ChaCha8Rng,
+    fell_back: &mut bool,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Array2<f64>, Halt> {
     let Some((data, metric)) = data else {
         // spectral.py:75-77.
-        return Array2::from_shape_simple_fn((n_components, dim), || rng.random::<f64>() * 10.0);
+        return Ok(Array2::from_shape_simple_fn((n_components, dim), || {
+            rng.random::<f64>() * 10.0
+        }));
     };
     let n_features = data.ncols();
     let mut centroids = Array2::<f64>::zeros((n_components, n_features));
@@ -612,15 +750,18 @@ fn component_layout(
             affinity[[i, j]] = (-(d * d)).exp();
         }
     }
-    let mut emb = sklearn_spectral_embedding(&affinity, dim).unwrap_or_else(|| {
-        *fell_back = true;
-        Array2::from_shape_simple_fn((n_components, dim), || rng.random())
-    });
+    let mut emb = match sklearn_spectral_embedding_observed(&affinity, dim, checkpoints)? {
+        Some(emb) => emb,
+        None => {
+            *fell_back = true;
+            Array2::from_shape_simple_fn((n_components, dim), || rng.random())
+        }
+    };
     let max = emb.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if max.is_finite() && max != 0.0 {
         emb /= max;
     }
-    emb
+    Ok(emb)
 }
 
 /// sklearn `spectral_embedding(affinity, n_components=dim, drop_first=True,
@@ -632,7 +773,20 @@ fn component_layout(
 /// Up to [`DENSE_LIMIT`] components the Laplacian is diagonalized densely;
 /// above it [`block_largest`] finds the `dim + 1` largest eigenpairs of
 /// `I - L` with `O(c^2)` work per product, instead of `O(c^3)` per Jacobi sweep.
+#[cfg(test)]
 fn sklearn_spectral_embedding(affinity: &Array2<f64>, dim: usize) -> Option<Array2<f64>> {
+    silent(sklearn_spectral_embedding_observed(
+        affinity,
+        dim,
+        &mut Checkpoints::new(Silent),
+    ))
+}
+
+fn sklearn_spectral_embedding_observed<O: Observe>(
+    affinity: &Array2<f64>,
+    dim: usize,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Option<Array2<f64>>, Halt> {
     let n = affinity.nrows();
     let dd: Vec<f64> = (0..n)
         .map(|i| {
@@ -641,7 +795,7 @@ fn sklearn_spectral_embedding(affinity: &Array2<f64>, dim: usize) -> Option<Arra
         })
         .collect();
     if n <= dim {
-        return None;
+        return Ok(None);
     }
     // Columns are the dim + 1 smallest Laplacian eigenvectors, ascending.
     let smallest: Array2<f64> = if n <= DENSE_LIMIT {
@@ -652,7 +806,9 @@ fn sklearn_spectral_embedding(affinity: &Array2<f64>, dim: usize) -> Option<Arra
                 -affinity[[i, j]] / (dd[i] * dd[j])
             }
         });
-        let (values, vectors) = symmetric_eigen(lap).ok()?;
+        let Some((values, vectors)) = solved(symmetric_eigen_observed(lap, checkpoints))? else {
+            return Ok(None);
+        };
         let mut order: Vec<usize> = (0..n).collect();
         order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
         Array2::from_shape_fn((n, dim + 1), |(r, c)| vectors[[r, order[c]]])
@@ -680,9 +836,12 @@ fn sklearn_spectral_embedding(affinity: &Array2<f64>, dim: usize) -> Option<Arra
             .collect();
         let tn = norm(&trivial);
         if tn == 0.0 || !tn.is_finite() {
-            return None;
+            return Ok(None);
         }
-        let rest = block_largest(n, &apply, Some(&trivial), dim, None)?.1;
+        let Some((_, rest)) = block_largest(n, &apply, Some(&trivial), dim, None, checkpoints)?
+        else {
+            return Ok(None);
+        };
         Array2::from_shape_fn((n, dim + 1), |(r, c)| {
             if c == 0 {
                 trivial[r] / tn
@@ -706,7 +865,7 @@ fn sklearn_spectral_embedding(affinity: &Array2<f64>, dim: usize) -> Option<Arra
             out[[r, c]] = sign * v;
         }
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 /// Test-only fault injection for the block solver.

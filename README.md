@@ -146,6 +146,28 @@ From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `K
 
 Models with an embedding or labels also have a consuming `into_embedding()` or `into_labels()`, so the result can be taken without a copy.
 
+### Progress and early stop
+
+Every fit route has a `_with` twin that takes an observer, called on the calling thread between units of work:
+
+```rust
+use std::ops::ControlFlow;
+use raso::{Phase, Progress, Total};
+
+let model = Umap::new().n_epochs(500).fit_with(x.view(), |p: &Progress| {
+    if p.phase == Phase::Optimization {
+        if let Total::Exact(total) = p.total {
+            eprintln!("epoch {} of {total}", p.step);
+        }
+    }
+    ControlFlow::Continue(()) // or ControlFlow::Break(()) to stop
+})?;
+```
+
+- **Events:** each entry into a phase opens a numbered segment with a `step == 0` event; each completed unit then raises `step` by one, and `total` (`Exact`, `AtMost` for convergence loops, or `Unknown`) is fixed for the segment. Which phases an estimator reports, and how fine its units are, may change in a minor release.
+- **Stopping:** before a usable model exists, `Break` returns the estimator's `Interrupted` error. Once t-SNE, UMAP, PaCMAP, k-means, Gaussian mixtures or EM-solved PPCA have completed a main-loop unit, `Break` returns the model at the last completed unit, with `stopped_early()` true; k-means and Gaussian mixtures return the best run so far. The other nine estimators always return `Interrupted`. A stop never turns into a fallback, such as UMAP's random start.
+- **No cost when unused:** `fit` takes the same path as before, and `fit_with` with an observer that always continues gives bit-identical results.
+
 Python changes in 0.4:
 
 - **`GaussianMixture` seeds with 0 by default** (`random_state=None` meant seed 42 in 0.3.0), matching the Rust default. Pass `random_state=42` to reproduce a 0.3.0 fit. `KMeans` still uses 42.

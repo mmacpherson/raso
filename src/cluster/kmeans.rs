@@ -1,10 +1,13 @@
 //! Lloyd k-means clustering with k-means++ initialization.
 use super::ClusterError;
 use super::common::{validate_data, validate_predict};
+use crate::Progress;
 use crate::pairwise::euclidean_hypot;
+use crate::progress::{Checkpoints, Inner, Observe, Phase, Restart, Silent, Total, Watch, settle};
 use ndarray::{Array1, Array2, ArrayView2};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+use std::ops::ControlFlow;
 
 /// Lloyd k-means with deterministic D-squared (k-means++) initialization.
 ///
@@ -34,6 +37,18 @@ pub struct KMeansModel {
     centers: Array2<f64>,
     inertia: f64,
     n_iter: usize,
+    stopped_early: bool,
+}
+
+/// How a k-means fit runs: on its own, or as another fit's initialisation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// Report each run as a restart; a stop returns the best valid run.
+    Fit,
+    /// Inside a Gaussian mixture's restart: report under the caller's
+    /// restart, as `Initialization`, and pass a stop up instead of returning
+    /// a model, so the caller's own stop rule applies.
+    Nested,
 }
 
 /// The data in the normalized coordinates the restarts run in.
@@ -115,15 +130,66 @@ impl KMeans {
     }
     /// Fit the centres to `data`, keeping the run with the lowest inertia.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<KMeansModel, ClusterError> {
+        settle(self.fit_observed(data, &mut Checkpoints::new(Silent), Role::Fit))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at each
+    /// checkpoint. Each run (`Progress::restart`, `of` = `n_init`, or 1 with
+    /// [`init_centers`](Self::init_centers)) reports an `Initialization`
+    /// segment for its k-means++ seeding, then an `Optimization` segment of
+    /// Lloyd iterations, at most `max_iter`.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit returns the
+    /// run with the lowest inertia among the runs that finished and the
+    /// current run at its last completed Lloyd iteration (an earlier run wins
+    /// a tie), with [`stopped_early`](KMeansModel::stopped_early) true and
+    /// [`n_iter`](KMeansModel::n_iter) describing that run. With no completed
+    /// iteration in any run, it returns [`ClusterError::Interrupted`]. With a
+    /// single run, a stop after `k` iterations gives the model of a fit with
+    /// `max_iter = k`. With an observer that always continues, the result is
+    /// bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<KMeansModel, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        settle(self.fit_observed(data, &mut Checkpoints::new(Watch(observer)), Role::Fit))
+    }
+
+    /// [`fit_predict`](Self::fit_predict) with an observer, as
+    /// [`fit_with`](Self::fit_with). The model is discarded, and with it
+    /// [`stopped_early`](KMeansModel::stopped_early); use `fit_with` to read it.
+    pub fn fit_predict_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array1<i32>, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_labels())
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+        role: Role,
+    ) -> Result<KMeansModel, Inner<ClusterError>> {
         let normalized = self.prepare(data)?;
-        let (centers, iterations) = self.restarts(&normalized);
+        let (centers, iterations, stopped_early) = self.restarts(&normalized, checkpoints, role)?;
         let Normalized { origin, scale, .. } = normalized;
         let mut centers = centers.mapv(|v| v * scale);
         for mut row in centers.rows_mut() {
             row += &origin;
         }
         if !centers.iter().all(|v| v.is_finite()) {
-            return Err(ClusterError::NumericalOverflow);
+            return Err(Inner::Failed(ClusterError::NumericalOverflow));
         }
         // Recompute in original coordinates: rounding restored centers can change
         // assignments, especially near the precision limit of a large offset.
@@ -134,13 +200,14 @@ impl KMeans {
             inertia += distances[[i, usize::try_from(c).expect("labels are nonnegative")]].powi(2);
         }
         if !inertia.is_finite() {
-            return Err(ClusterError::NumericalOverflow);
+            return Err(Inner::Failed(ClusterError::NumericalOverflow));
         }
         Ok(KMeansModel {
             labels,
             centers,
             inertia,
             n_iter: iterations,
+            stopped_early,
         })
     }
     /// Validate and move the data (and any fixed centres) into normalized
@@ -226,8 +293,17 @@ impl KMeans {
     }
     /// The k-means++ restarts (or the one run from fixed centres) in
     /// normalized coordinates; returns the centres and iteration count of the
-    /// run with the lowest inertia.
-    fn restarts(&self, normalized: &Normalized) -> (Array2<f64>, usize) {
+    /// run with the lowest inertia, and whether a stop cut the fit short.
+    ///
+    /// A run is a valid candidate once one Lloyd iteration has completed. On a
+    /// stop, [`Role::Fit`] returns the best valid candidate (or `Halt` if there
+    /// is none) and [`Role::Nested`] returns `Halt`.
+    fn restarts<O: Observe>(
+        &self,
+        normalized: &Normalized,
+        checkpoints: &mut Checkpoints<O>,
+        role: Role,
+    ) -> Result<(Array2<f64>, usize, bool), Inner<ClusterError>> {
         let Normalized {
             x,
             threshold,
@@ -238,10 +314,37 @@ impl KMeans {
         let runs = if fixed.is_some() { 1 } else { self.n_init };
         let mut rng = ChaCha8Rng::seed_from_u64(self.random_state);
         let mut best: Option<(Array2<f64>, f64, usize)> = None;
-        for _ in 0..runs {
-            let mut centers = match &fixed {
-                Some(c) => c.clone(),
-                None => initialize(x, self.n_clusters, &mut rng),
+        let loop_phase = match role {
+            Role::Fit => Phase::Optimization,
+            Role::Nested => Phase::Initialization,
+        };
+        let mut stopped = false;
+        for run in 0..runs {
+            if role == Role::Fit {
+                checkpoints.set_restart(Some(Restart {
+                    index: run,
+                    of: runs,
+                }));
+            }
+            // Seeding is one unit; a stop in it leaves this run without a
+            // candidate.
+            let seeded = checkpoints
+                .enter(Phase::Initialization, Total::Exact(1))
+                .and_then(|()| {
+                    let centers = match &fixed {
+                        Some(c) => c.clone(),
+                        None => initialize(x, self.n_clusters, &mut rng),
+                    };
+                    checkpoints.step().map(|()| centers)
+                })
+                .and_then(|centers| {
+                    checkpoints
+                        .enter(loop_phase, Total::AtMost(self.max_iter))
+                        .map(|()| centers)
+                });
+            let Ok(mut centers) = seeded else {
+                stopped = true;
+                break;
             };
             let mut iterations = 0;
             for iteration in 0..self.max_iter {
@@ -249,7 +352,14 @@ impl KMeans {
                 let shift = (&next - &centers).iter().map(|v| v * v).sum::<f64>();
                 centers = next;
                 iterations = iteration + 1;
-                if shift <= threshold {
+                // The convergence test comes before the checkpoint, so a stop
+                // on the converging iteration keeps a converged run.
+                let converged = shift <= threshold;
+                if checkpoints.step().is_err() {
+                    stopped = true;
+                    break;
+                }
+                if converged {
                     break;
                 }
             }
@@ -258,9 +368,21 @@ impl KMeans {
             if best.as_ref().is_none_or(|b| objective < b.1) {
                 best = Some((centers, objective, iterations));
             }
+            if stopped {
+                break;
+            }
         }
-        let (centers, _, iterations) = best.expect("positive n_init validated");
-        (centers, iterations)
+        if role == Role::Fit {
+            checkpoints.set_restart(None);
+        }
+        if stopped && role == Role::Nested {
+            return Err(Inner::Halt);
+        }
+        let Some((centers, _, iterations)) = best else {
+            // Only a stop can leave no candidate: n_init is positive.
+            return Err(Inner::Halt);
+        };
+        Ok((centers, iterations, stopped))
     }
     /// Fit to `data` and return the cluster index of each sample:
     /// [`fit`](Self::fit) followed by [`KMeansModel::into_labels`].
@@ -286,6 +408,12 @@ impl KMeansModel {
     /// Number of Lloyd iterations in the kept run.
     pub fn n_iter(&self) -> usize {
         self.n_iter
+    }
+    /// Whether an observer stopped the fit (see [`KMeans::fit_with`]). The
+    /// model is then the best valid run so far; [`n_iter`](Self::n_iter)
+    /// describes that run.
+    pub fn stopped_early(&self) -> bool {
+        self.stopped_early
     }
     /// The training labels, consuming the model.
     pub fn into_labels(self) -> Array1<i32> {

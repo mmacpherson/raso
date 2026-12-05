@@ -1,12 +1,20 @@
+use crate::Progress;
+use crate::progress::{Checkpoints, Observe, Silent, Watch};
 use ndarray::{Array1, Array2, ArrayView2};
+use std::ops::ControlFlow;
 use thiserror::Error;
 
-use crate::linalg::symmetric_eigen;
+use crate::linalg::{solver_error, symmetric_eigen_observed};
 
 /// Errors from dense uncentered truncated SVD.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum SvdError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has zero samples or zero features.
     #[error("SVD needs at least one sample and one feature")]
     InvalidShape,
@@ -79,6 +87,34 @@ impl TruncatedSvd {
 
     /// Fit the leading right singular vectors of the uncentered input.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<TruncatedSvdModel, SvdError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`SvdError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<TruncatedSvdModel, SvdError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<TruncatedSvdModel, SvdError> {
         let (n, d) = data.dim();
         if n == 0 || d == 0 {
             return Err(SvdError::InvalidShape);
@@ -90,8 +126,9 @@ impl TruncatedSvd {
         let scale = data.iter().fold(0_f64, |a, x| a.max(x.abs()));
         let scale = if scale == 0. { 1. } else { scale };
         let normalized = data.mapv(|x| x / scale);
-        let (values, vectors) = symmetric_eigen(normalized.t().dot(&normalized))
-            .map_err(|_| SvdError::NoConvergence)?;
+        let (values, vectors) =
+            symmetric_eigen_observed(normalized.t().dot(&normalized), checkpoints)
+                .map_err(solver_error(SvdError::NoConvergence))?;
         let mut order: Vec<usize> = (0..d).collect();
         order.sort_by(|&a, &b| values[b].total_cmp(&values[a]));
         let k = self.n_components;
@@ -161,6 +198,19 @@ impl TruncatedSvd {
     pub fn fit_transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, SvdError> {
         self.fit(data)?.transform(data)
     }
+
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, SvdError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_with(data, observer)?.transform(data)
+    }
 }
 
 impl TruncatedSvdModel {
@@ -224,5 +274,11 @@ fn result(data: Array2<f64>) -> Result<Array2<f64>, SvdError> {
         Ok(data)
     } else {
         Err(SvdError::NumericalOverflow)
+    }
+}
+
+impl crate::progress::Interruptible for SvdError {
+    fn interrupted() -> Self {
+        Self::Interrupted
     }
 }

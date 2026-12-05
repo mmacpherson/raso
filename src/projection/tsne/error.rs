@@ -5,6 +5,11 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum TsneError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has no rows.
     #[error("input has zero samples")]
     EmptyInput,
@@ -60,4 +65,10 @@ pub enum TsneError {
     /// The initial embedding contains NaN or infinite values.
     #[error("initial embedding contains non-finite values")]
     NonFiniteInitialEmbedding,
+}
+
+impl crate::progress::Interruptible for TsneError {
+    fn interrupted() -> Self {
+        Self::Interrupted
+    }
 }

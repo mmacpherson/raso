@@ -1,16 +1,24 @@
 //! Probabilistic PCA (Tipping & Bishop 1999): closed-form maximum likelihood
 //! by default, expectation maximization on request.
 
-use crate::linalg::{symmetric_eigen, symmetric_eigen_descending};
+use crate::Progress;
+use crate::linalg::{solver_error, symmetric_eigen, symmetric_eigen_descending_observed};
+use crate::progress::{Checkpoints, Observe, Phase, Silent, Total, Watch};
 use ndarray::{Array1, Array2, ArrayView2};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+use std::ops::ControlFlow;
 use thiserror::Error;
 
 /// Invalid inputs or numerical failure in probabilistic PCA.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum PpcaError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has fewer than two samples or zero features.
     #[error("PPCA requires at least two samples and one feature")]
     InvalidShape,
@@ -80,6 +88,10 @@ pub enum PpcaStop {
     Stalled,
     /// `max_iter` EM iterations ran without reaching `tol`.
     MaxIter,
+    /// An observer stopped EM (see [`Ppca::fit_with`]) while it would have
+    /// continued. A stop on an update that converged, stalled or used the
+    /// last allowed iteration keeps that reason instead.
+    Stopped,
 }
 
 /// A fitted probabilistic PCA, returned by [`Ppca::fit`]: the mean, loadings
@@ -97,6 +109,7 @@ pub struct PpcaModel {
     solver: PpcaSolver,
     stop: PpcaStop,
     n_iter: usize,
+    stopped_early: bool,
 }
 
 /// Probabilistic PCA with an isotropic Gaussian observation-noise model.
@@ -216,8 +229,57 @@ impl Ppca {
         self.fit(data)?.transform(data)
     }
 
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, PpcaError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_with(data, observer)?.transform(data)
+    }
+
     /// Fit the model with the configured solver.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<PpcaModel, PpcaError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: for the closed form, one `Eigensolver` segment per Jacobi sweep; for EM, one `Optimization` segment whose units are accepted updates, at most `max_iter`, with the log-likelihood (as in [`log_likelihood_history`](PpcaModel::log_likelihood_history)) as the objective.
+    ///
+    /// If the observer returns `ControlFlow::Break(())` before a model exists
+    /// (the closed form, or EM before its first accepted update), the fit
+    /// returns [`PpcaError::Interrupted`]. During EM it returns the model at
+    /// the last accepted update, with [`stopped_early`](PpcaModel::stopped_early)
+    /// true. Its [`stop_reason`](PpcaModel::stop_reason) is what EM had
+    /// reached at that update (`Converged`, `Stalled`, or `MaxIter` on the
+    /// last allowed update), and [`PpcaStop::Stopped`] only if EM would have
+    /// continued; so [`converged`](PpcaModel::converged) keeps its meaning. A
+    /// stopped EM fit equals a fit with `max_iter` set to its
+    /// [`n_iter`](PpcaModel::n_iter), apart from these two diagnostics. With
+    /// an observer that always continues, the result is bit-identical to
+    /// `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<PpcaModel, PpcaError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<PpcaModel, PpcaError> {
         let (n, d) = data.dim();
         let k = self.n_components;
         if n < 2 || d == 0 {
@@ -236,7 +298,7 @@ impl Ppca {
         let jacobian = n as f64 * d as f64 * scale.ln();
         let fit = match self.solver {
             PpcaSolver::ClosedForm => {
-                let (w, noise) = closed_form(&centered, k, floor)?;
+                let (w, noise) = closed_form(&centered, k, floor, checkpoints)?;
                 let value = likelihood(&centered, &w, noise)?;
                 EmFit {
                     w,
@@ -244,16 +306,20 @@ impl Ppca {
                     history: vec![value],
                     stop: PpcaStop::Converged,
                     n_iter: 0,
+                    stopped_early: false,
                 }
             }
-            PpcaSolver::Em => self.em(&centered, floor)?,
+            PpcaSolver::Em => self.em(&centered, floor, jacobian, checkpoints)?,
         };
+        // Finalisation from here on is unobserved: after a stop it must still
+        // run, and an observed solver would stop again at once.
         let EmFit {
             w,
             noise,
             history,
             stop,
             n_iter,
+            stopped_early,
         } = fit;
         let history: Array1<f64> = history.into_iter().map(|v| v - jacobian).collect();
         // One noise-level rule for every method: the largest variance is the
@@ -296,11 +362,18 @@ impl Ppca {
             solver: self.solver,
             stop,
             n_iter,
+            stopped_early,
         })
     }
 
     /// EM on scale-normalized centered data; history is in normalized units.
-    fn em(&self, centered: &Array2<f64>, floor: f64) -> Result<EmFit, PpcaError> {
+    fn em<O: Observe>(
+        &self,
+        centered: &Array2<f64>,
+        floor: f64,
+        jacobian: f64,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<EmFit, PpcaError> {
         let (n, d) = centered.dim();
         let k = self.n_components;
         let total: f64 = centered.iter().map(|v| v * v).sum();
@@ -315,6 +388,11 @@ impl Ppca {
         let mut previous_step = f64::NAN;
         let mut smallest_step = f64::INFINITY;
         let mut without_progress = 0;
+        let mut stopped_early = false;
+        // A stop at the entry comes before any accepted update: no model.
+        checkpoints
+            .enter(Phase::Optimization, Total::AtMost(self.max_iter))
+            .map_err(|_| PpcaError::Interrupted)?;
         for _ in 0..self.max_iter {
             let EmUpdate {
                 w: next_w,
@@ -341,21 +419,34 @@ impl Ppca {
             // first step has no predecessor and cannot converge on its own.
             let rate = step / previous_step;
             previous_step = step;
+            // This update's own termination test comes first, so a stop at
+            // its checkpoint keeps the reason EM had reached.
+            let mut ending = None;
             if step == 0.0
                 || (n_iter > 1 && rate < 1.0 && step * (rate / (1.0 - rate)).max(1.0) <= self.tol)
             {
-                stop = PpcaStop::Converged;
-                break;
-            }
-            if step < smallest_step {
+                ending = Some(PpcaStop::Converged);
+            } else if step < smallest_step {
                 smallest_step = step;
                 without_progress = 0;
             } else if smallest_step <= STALL_STEP {
                 without_progress += 1;
                 if without_progress >= STALL_WINDOW {
-                    stop = PpcaStop::Stalled;
-                    break;
+                    ending = Some(PpcaStop::Stalled);
                 }
+            }
+            if let Some(reason) = ending {
+                stop = reason;
+            }
+            if checkpoints.step_with(Some(current - jacobian)).is_err() {
+                stopped_early = true;
+                if ending.is_none() && n_iter < self.max_iter {
+                    stop = PpcaStop::Stopped;
+                }
+                break;
+            }
+            if ending.is_some() {
+                break;
             }
         }
         if history.len() == 1 {
@@ -367,6 +458,7 @@ impl Ppca {
             history,
             stop,
             n_iter,
+            stopped_early,
         })
     }
 }
@@ -416,6 +508,12 @@ impl PpcaModel {
     /// Accepted EM updates; zero for the closed form.
     pub fn n_iter(&self) -> usize {
         self.n_iter
+    }
+
+    /// Whether an observer stopped the EM fit (see [`Ppca::fit_with`]);
+    /// always false for the closed form.
+    pub fn stopped_early(&self) -> bool {
+        self.stopped_early
     }
 
     /// Posterior latent means `M^-1 W'(x - mean)`, shape
@@ -735,6 +833,7 @@ struct EmFit {
     history: Vec<f64>,
     stop: PpcaStop,
     n_iter: usize,
+    stopped_early: bool,
 }
 
 /// Tipping & Bishop (1999) equations 7–8 with divisor `n` on centered data:
@@ -742,7 +841,12 @@ struct EmFit {
 /// `W = U_k (L_k - noise I)^(1/2)`, with columns whose eigenvalue does not
 /// exceed the noise set to zero. When `n < d` the nonzero spectrum comes from
 /// the `n × n` Gram matrix and `U` from `X' V`.
-fn closed_form(x: &Array2<f64>, k: usize, floor: f64) -> Result<(Array2<f64>, f64), PpcaError> {
+fn closed_form<O: Observe>(
+    x: &Array2<f64>,
+    k: usize,
+    floor: f64,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<(Array2<f64>, f64), PpcaError> {
     let (n, d) = x.dim();
     let use_gram = n < d;
     let square = if use_gram {
@@ -750,8 +854,8 @@ fn closed_form(x: &Array2<f64>, k: usize, floor: f64) -> Result<(Array2<f64>, f6
     } else {
         x.t().dot(x)
     } / n as f64;
-    let (values, vectors) =
-        symmetric_eigen_descending(square).map_err(|_| PpcaError::NoConvergence)?;
+    let (values, vectors) = symmetric_eigen_descending_observed(square, checkpoints)
+        .map_err(solver_error(PpcaError::NoConvergence))?;
     // Eigenvalues of a Gram matrix are nonnegative; clip rounding below zero.
     // With the Gram matrix the d - n remaining covariance eigenvalues are zero.
     let discarded: f64 = values.iter().skip(k).map(|v| v.max(0.0)).sum();
@@ -916,5 +1020,11 @@ mod step_tests {
             120.0 * f64::EPSILON * 9.0
         );
         assert_eq!(noise_level_tolerance(7, 7, 0.0), 0.0);
+    }
+}
+
+impl crate::progress::Interruptible for PpcaError {
+    fn interrupted() -> Self {
+        Self::Interrupted
     }
 }

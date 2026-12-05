@@ -3,6 +3,7 @@ use rand::prelude::*;
 use rand_chacha::ChaCha8Rng;
 
 use super::graph::FuzzyGraph;
+use crate::progress::{Checkpoints, Halt, Observe, Phase, Total};
 
 /// Optimize the low-dimensional embedding via stochastic gradient descent,
 /// from the starting `embedding` (`n_vertices` rows), drawing negative
@@ -14,7 +15,7 @@ use super::graph::FuzzyGraph;
     clippy::too_many_arguments,
     reason = "the UMAP layout parameters, passed through unchanged"
 )]
-pub(crate) fn optimize_layout_from(
+pub(crate) fn optimize_layout_from<O: Observe>(
     mut embedding: Array2<f64>,
     graph: &FuzzyGraph,
     n_epochs: usize,
@@ -23,7 +24,8 @@ pub(crate) fn optimize_layout_from(
     initial_alpha: f64,
     negative_sample_rate: usize,
     rng: &mut ChaCha8Rng,
-) -> Array2<f64> {
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<Layout, Halt> {
     let n = graph.n_vertices;
     let n_components = embedding.ncols();
     assert_eq!(
@@ -32,8 +34,17 @@ pub(crate) fn optimize_layout_from(
         "embedding rows must match graph vertices"
     );
 
-    if graph.edges.is_empty() || n_epochs == 0 {
-        return embedding;
+    // One `Optimization` segment of `n_epochs` epochs; with no edges there is
+    // no work, so the segment is entry-only. A stop at the entry comes before
+    // any valid layout, so it is a `Halt`.
+    let epochs = if graph.edges.is_empty() { 0 } else { n_epochs };
+    checkpoints.enter(Phase::Optimization, Total::Exact(epochs))?;
+    if epochs == 0 {
+        return Ok(Layout {
+            embedding,
+            epochs: 0,
+            stopped_early: false,
+        });
     }
 
     let max_weight = graph
@@ -99,9 +110,31 @@ pub(crate) fn optimize_layout_from(
                 }
             }
         }
+        // A stop after a completed epoch keeps its layout; the learning-rate
+        // schedule above kept the full `n_epochs`.
+        if checkpoints.step().is_err() {
+            return Ok(Layout {
+                embedding,
+                epochs: epoch + 1,
+                stopped_early: true,
+            });
+        }
     }
 
-    embedding
+    Ok(Layout {
+        embedding,
+        epochs: n_epochs,
+        stopped_early: false,
+    })
+}
+
+/// The optimised layout and how far the epochs went.
+#[derive(Debug)]
+pub(crate) struct Layout {
+    pub(crate) embedding: Array2<f64>,
+    /// Epochs run: `n_epochs`, fewer if stopped, 0 with no edges.
+    pub(crate) epochs: usize,
+    pub(crate) stopped_early: bool,
 }
 
 /// Compute the a, b curve parameters from min_dist and spread.

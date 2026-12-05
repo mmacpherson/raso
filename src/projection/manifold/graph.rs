@@ -1,5 +1,6 @@
 use super::{ManifoldError, validate_data};
 use crate::pairwise::{euclidean_hypot, nearest_first};
+use crate::progress::{Checkpoints, Observe, Phase, Silent, Total};
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
 /// Exact Euclidean k-nearest-neighbor graph shared by Isomap and spectral embedding.
@@ -80,11 +81,25 @@ impl KnnGraph {
 
     /// Floyd–Warshall shortest paths. Disconnected or unrepresentable results error.
     pub fn shortest_paths(&self) -> Result<Array2<f64>, ManifoldError> {
+        self.shortest_paths_observed(&mut Checkpoints::new(Silent))
+    }
+
+    /// [`shortest_paths`](Self::shortest_paths), reporting a `ShortestPaths`
+    /// segment whose units are the `n` pivots of the Floyd-Warshall sweep. A
+    /// stop is [`ManifoldError::Interrupted`].
+    pub(crate) fn shortest_paths_observed<O: Observe>(
+        &self,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<Array2<f64>, ManifoldError> {
         if !connected(&self.affinity) {
             return Err(ManifoldError::DisconnectedGraph);
         }
         let n = self.edges.nrows();
         let mut d = self.edges.clone();
+        let stopped = |_| ManifoldError::Interrupted;
+        checkpoints
+            .enter(Phase::ShortestPaths, Total::Exact(n))
+            .map_err(stopped)?;
         for k in 0..n {
             for i in 0..n {
                 for j in 0..n {
@@ -94,6 +109,7 @@ impl KnnGraph {
                     }
                 }
             }
+            checkpoints.step().map_err(stopped)?;
         }
         if d.iter().any(|v| !v.is_finite()) {
             return Err(ManifoldError::NumericalOverflow);

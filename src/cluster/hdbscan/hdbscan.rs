@@ -7,6 +7,9 @@ use super::error::HdbscanError;
 use super::extraction::{ClusterSelectionMethod, extract_clusters};
 use super::membership::membership_probabilities;
 use super::mst::minimum_spanning_tree;
+use crate::Progress;
+use crate::progress::{Checkpoints, Observe, Phase, Silent, Total, Watch};
+use std::ops::ControlFlow;
 
 /// A fitted HDBSCAN clustering, returned by [`Hdbscan::fit`]: the labels,
 /// membership probabilities and cluster persistence.
@@ -184,6 +187,34 @@ impl Hdbscan {
     /// Cluster `data` and return the labels, membership probabilities and
     /// cluster persistence.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<HdbscanModel, HdbscanError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: a `Neighbors` segment for the distances in blocks of rows, then a `Tree` segment (spanning tree, condensed tree and extraction) with no units.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`HdbscanError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<HdbscanModel, HdbscanError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<HdbscanModel, HdbscanError> {
         let n = data.nrows();
         if n == 0 {
             return Err(HdbscanError::EmptyInput);
@@ -218,7 +249,11 @@ impl Hdbscan {
         }
 
         // Stage 1: pairwise distances + core distances
-        let dist_matrix = pairwise_distances(data, self.metric);
+        let stopped = |_| HdbscanError::Interrupted;
+        let dist_matrix = pairwise_distances(data, self.metric, checkpoints).map_err(stopped)?;
+        checkpoints
+            .enter(Phase::Tree, Total::Unknown)
+            .map_err(stopped)?;
         let core_dist = core_distances(&dist_matrix, ms);
 
         // Stage 2: MST over mutual reachability graph
@@ -250,5 +285,18 @@ impl Hdbscan {
     /// [`fit`](Self::fit) followed by [`HdbscanModel::into_labels`].
     pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, HdbscanError> {
         Ok(self.fit(data)?.into_labels())
+    }
+
+    /// [`fit_predict`](Self::fit_predict) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_predict_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array1<i32>, HdbscanError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_labels())
     }
 }
