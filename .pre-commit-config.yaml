@@ -55,8 +55,9 @@ repos:
   hooks:
   - id: ty
     # The Python project is not at the repository root. Isolated, so the hook
-    # leaves no lockfile or environment behind.
-    args: [--project, bindings/python, --isolated, --no-install-project]
+    # leaves no lockfile or environment behind. Python 3.11, the lowest
+    # supported version, as make lint and CI use: stubs differ by version.
+    args: [--project, bindings/python, --isolated, --no-install-project, --python, '3.11']
 - repo: local
   hooks:
   - id: cargo-fmt

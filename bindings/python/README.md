@@ -18,7 +18,27 @@ kpca = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
 pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
 
-Inputs are dense array-like matrices. All fifteen estimators follow
+Inputs are dense array-like matrices of booleans, integers or floats, converted
+to float64 (integers above 2**53 round to the nearest float64). Object arrays
+are accepted only if every element is a real number (`numbers.Real` or a NumPy
+bool, integer or float) or missing (`None`, `pd.NA`, then rejected as
+non-finite). `decimal.Decimal` values are accepted and round to float64.
+Every mapping is refused: a `dict`, `UserDict` or other `Mapping`, even one
+that also offers `__array__` or a buffer, and any other object NumPy would
+read by key. A list or other sequence with a `keys` method is still read by
+its values. Buffers and `memoryview`s are accepted in numeric formats only;
+bytes, `bytearray`s and views of them are refused, not read as byte codes.
+Everything else raises `ValueError` rather than being converted with a loss:
+complex numbers, masked arrays (anywhere, masked values or not), datetimes and
+timedeltas, strings, nested arrays, SciPy sparse matrices, and non-numeric
+polars or Arrow columns. pandas sparse columns are densified by pandas itself
+and accepted, like any numeric column.
+
+raso inspects everything it can see before and after NumPy's conversion,
+including inside lists and other sequences and the owners of buffers. An
+object that converts its own contents (through `__array__`, the array
+interface or a buffer it exports) is taken at its word: raso checks what it
+hands over, but cannot see what it did before. All fifteen estimators follow
 scikit-learn's estimator protocol (`fit`, `get_params`, `set_params`,
 `sklearn.base.clone`, `__sklearn_tags__`, fitted attributes that exist only
 after fitting); projections add `fit_transform`, and `PCA`, `PPCA`,
@@ -88,3 +108,17 @@ GaussianMixture hold a native model and do not pickle, so joblib persistence and
 returning these fitted estimators from worker processes do not work for them;
 keep the parameters and refit, or save the result arrays. Persistence for fitted
 models is planned.
+
+## Known limitations
+
+- On CPython 3.11, a `pickle.PickleBuffer` that wraps a `memoryview` crashes the
+  interpreter when the garbage collector frees it as part of a reference cycle,
+  for example through a retained exception traceback. This happens without raso:
+  `c = [pickle.PickleBuffer(memoryview(b"12"))]; c.append(c); del c;
+  gc.collect()` crashed CPython 3.11.14 (and the same crash appeared in CI on
+  3.11.18), and did not crash the 3.12.12, 3.13.11, 3.14.3 or 3.15.0 builds we
+  tested. A related CPython report is
+  [gh-122306](https://github.com/python/cpython/issues/122306). Whether raso
+  accepts or refuses the buffer does not matter: raso accepts one over numeric
+  memory and refuses one over bytes, and a refusal's `ValueError`, if the caller
+  keeps it in a cycle, can itself be what holds the buffer when the crash comes.

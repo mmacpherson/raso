@@ -48,7 +48,7 @@ lint-msrv:
 # the package's annotations, which ruff's ANN rules require. ty needs the
 # third-party packages, so it is pointed at the throwaway environment's
 # site-packages.
-PY_TYPES = uv run --isolated --no-project --with ty==1.0.0 --with numpy --with pytest --with scikit-learn
+PY_TYPES = uv run --python 3.11 --isolated --no-project --with ty==1.0.0 --with numpy --with pytest --with scikit-learn
 lint-python:
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .
@@ -99,15 +99,22 @@ SCREENSHOT_DIR ?= $(CURDIR)/web/test-results
 test-browser: test-web
 	cd web && SCREENSHOT_DIR="$(SCREENSHOT_DIR)" bun run test:browser
 
+# The Python tests run on the lowest and the newest supported Python: the
+# interpreters, NumPy and the optional libraries differ between them.
+PYTHON_TEST_VERSIONS ?= 3.11 3.15
+
 test-python:
 	cd bindings/python && uvx maturin build --release --locked --out wheels
-	cd bindings/python && uv run --isolated --no-project --with wheels/*.whl --with pytest --with scikit-learn pytest tests/
+	cd bindings/python && for py in $(PYTHON_TEST_VERSIONS); do \
+		echo "=== Python $$py"; \
+		RASO_REQUIRE_OPTIONAL=1 uv run --python $$py --isolated --no-project --with wheels/*.whl --with pytest --with scikit-learn --with pandas --with polars --with pyarrow pytest tests/ || exit 1; \
+	done
 
 check-dist:
 	rm -rf bindings/python/dist
 	cd bindings/python && uvx maturin sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
-	uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn pytest bindings/python/tests/
+	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas --with polars --with pyarrow pytest bindings/python/tests/
 
 # Pre-release check: run the full CI matrix (including macOS and all wheels)
 # on main (or REF=<branch>) and wait for it to pass before tagging.

@@ -857,7 +857,7 @@ class TSNE(_Transformer):
                 )
             init = None
         else:
-            init = as_2d_f64(self.init)
+            init = as_2d_f64(self.init, "init")
         emb, kl, n_iter, stopped = _tsne_fit_transform(
             arr,
             n_components=self.n_components,

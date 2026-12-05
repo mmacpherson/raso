@@ -15,7 +15,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ._dr import _Estimator
-from ._input import fitted_value
+from ._input import as_f64, fitted_value
 from ._progress import ProgressCallback, fitting
 from ._raso import (
     _AgglomerativeModel,
@@ -37,11 +37,6 @@ _SelectionMethod = Literal["eom", "leaf"]
 class _ClusterEstimator(_Estimator):
     _estimator_type = "clusterer"
     labels_: NDArray[np.int32]
-
-    def _input(self, X: ArrayLike) -> NDArray[np.float64]:
-        if np.iscomplexobj(X):
-            raise ValueError("Complex data is not supported")
-        return super()._input(X)
 
     def _validate_counts(self, *names: str) -> None:
         for name in names:
@@ -68,12 +63,7 @@ class _ClusterEstimator(_Estimator):
 
         Shape checks beyond ``ndim`` are made in Rust.
         """
-        if np.iscomplexobj(value):
-            raise ValueError(f"Complex {name} is not supported")
-        try:
-            arr = np.ascontiguousarray(value, dtype=np.float64)
-        except (TypeError, ValueError) as e:
-            raise ValueError(f"{name} must be a numeric array") from e
+        arr = as_f64(value, name)
         if ndim is not None and arr.ndim != ndim:
             raise ValueError(
                 f"{name} must be {ndim}-dimensional, got {arr.ndim} dimensions"
