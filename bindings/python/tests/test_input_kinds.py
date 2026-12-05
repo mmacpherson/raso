@@ -323,3 +323,27 @@ def test_a_conversion_during_numpy_mas_first_import_succeeds() -> None:
         "during [[1.0, 2.0]]",
         "after Masked arrays are not supported",
     ]
+
+
+def test_library_date_rows_beside_float_rows_are_refused() -> None:
+    # NumPy would merge nanosecond dates with floats into plain integers.
+    pd = optional("pandas")
+    pa = optional("pyarrow")
+    dates = pd.Series(pd.to_datetime(["2020-01-01", "2020-01-02"]))
+    rejected([dates, [1.0, 2.0]], DATES)
+    stamps = pa.chunked_array([pa.array([1, 2], type=pa.timestamp("ns"))])
+    rejected([stamps, [1.0, 2.0]], DATES)
+
+
+def test_mmap_rows_and_an_mmap_agree() -> None:
+    import mmap  # noqa: PLC0415 only this test
+
+    def region() -> mmap.mmap:
+        memory = mmap.mmap(-1, 2)
+        memory.write(bytes([1, 2]))
+        return memory
+
+    # A memory map exports unsigned bytes ("B") and is not bytes: its values
+    # are numbers, at the top level and as rows alike.
+    np.testing.assert_array_equal(as_f64(region()), [1.0, 2.0])
+    np.testing.assert_array_equal(as_f64([region(), region()]), [[1.0, 2.0]] * 2)

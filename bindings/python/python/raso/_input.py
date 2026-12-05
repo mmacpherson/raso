@@ -44,8 +44,8 @@ from __future__ import annotations
 import datetime
 import numbers
 import sys
-from collections.abc import Mapping, Sequence
-from typing import TypeVar
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TypeVar, cast
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -75,6 +75,9 @@ _COMPLEX_FORMATS = frozenset({"Zf", "Zd", "Zg"})
 _TEXT_FORMATS = frozenset({"c", "s", "p", "u", "w"})
 # The protocols by which an object converts itself to an array.
 _ARRAY_PROTOCOLS = ("__array__", "__array_interface__", "__array_struct__")
+# Element types a sequence may hold without a per-element look: their kind
+# survives NumPy's conversion and is judged there.
+_PLAIN = frozenset({float, int, bool, str, complex})
 # SciPy's sparse base classes, in scipy.sparse.
 _SPARSE_BASES = frozenset({"_spbase", "spmatrix", "sparray"})
 
@@ -115,7 +118,18 @@ def _is_sparse(value: object) -> bool:
 
 
 def _converts_itself(value: object) -> bool:
-    return any(hasattr(type(value), protocol) for protocol in _ARRAY_PROTOCOLS)
+    """Whether ``value`` has an array protocol, on its class or itself."""
+    return any(hasattr(value, protocol) for protocol in _ARRAY_PROTOCOLS)
+
+
+def _check_kind(arr: np.ndarray, name: str) -> None:
+    """Refuse an array whose kind would be lost in a merge with others.
+
+    NumPy merges a nanosecond datetime row with float rows into plain
+    integers, so a nested array's kind is checked before that happens.
+    """
+    if arr.dtype.kind not in _NUMERIC_KINDS + "O":
+        raise _kind_error(arr.dtype.kind, name)
 
 
 def _is_sequence(value: object) -> bool:
@@ -173,32 +187,62 @@ def _check_polars(value: object, name: str) -> None:
 def _scan(sequence: object, name: str) -> None:
     """Refuse what NumPy would flatten out of a sequence without a trace."""
     try:
-        items = list(sequence)  # ty: ignore[invalid-argument-type]
+        items: Sequence[object] = (
+            cast("Sequence[object]", sequence)
+            if type(sequence) in (list, tuple)
+            else list(cast("Iterable[object]", sequence))
+        )
+        # Rows of plain numbers (or strings, judged by their dtype later) are
+        # the common case: one pass at C speed, no per-element Python.
+        if set(map(type, items)) <= _PLAIN:
+            return
     except Exception as e:
         raise ValueError(
             f"{name}: cannot inspect a {type(sequence).__name__} container: {e}"
         ) from e
     for item in items:
-        # Numbers, NumPy scalars and strings keep their kind through the
-        # conversion, where they are judged; skip them here.
-        if isinstance(item, (numbers.Number, str, np.generic)):
+        # A row of plain numbers needs nothing more: checked here, inline.
+        if type(item) in (list, tuple) and (
+            set(map(type, cast("Sequence[object]", item))) <= _PLAIN
+        ):
             continue
-        if isinstance(item, (bytes, bytearray)):
-            raise ValueError(_BYTES + _where(name))
-        if _is_masked(item):
-            raise ValueError(_MASKED + _where(name))
-        if _is_sparse(item):
-            raise ValueError(_SPARSE + _where(name))
-        if isinstance(item, memoryview):
-            _check_view(item, name)
-        elif isinstance(item, np.ndarray):
-            continue
-        elif _library(item) == "polars":
-            _check_polars(item, name)
-        elif _converts_itself(item):
-            _base(_asanyarray(item, name), name)
-        elif _is_sequence(item):
+        _check_item(item, name)
+
+
+def _check_item(item: object, name: str) -> None:
+    """Refuse an element that NumPy would merge into its neighbours silently."""
+    # Rows: the common case, scanned without the classification below.
+    if type(item) in (list, tuple):
+        _scan(item, name)
+        return
+    # Numbers, NumPy scalars and strings keep their kind through the
+    # conversion, where they are judged; skip them here.
+    if isinstance(item, (numbers.Number, str, np.generic)):
+        return
+    if isinstance(item, (bytes, bytearray)):
+        raise ValueError(_BYTES + _where(name))
+    if _is_masked(item):
+        raise ValueError(_MASKED + _where(name))
+    if _is_sparse(item):
+        raise ValueError(_SPARSE + _where(name))
+    if isinstance(item, memoryview):
+        _check_view(item, name)
+        return
+    if isinstance(item, np.ndarray):
+        _check_kind(_base(item, name), name)
+        return
+    if _library(item) == "polars":
+        _check_polars(item, name)
+    if _converts_itself(item):
+        _check_kind(_base(_asanyarray(item, name), name), name)
+        return
+    try:
+        view = memoryview(item)  # ty: ignore[invalid-argument-type]
+    except TypeError:
+        if _is_sequence(item):
             _scan(item, name)
+    else:
+        _check_view(view, name)
 
 
 def _asanyarray(value: object, name: str) -> np.ndarray:
@@ -248,7 +292,13 @@ def _to_array(value: object, name: str) -> np.ndarray:
         _check_view(view, name)
         return _base(_asanyarray(view, name), name)
     if _is_sequence(value):
-        _scan(value, name)
+        try:
+            _scan(value, name)
+        except RecursionError:
+            raise ValueError(
+                f"{name} is nested too deeply to be an array (a list that "
+                "contains itself?)"
+            ) from None
     return _base(_asanyarray(value, name), name)
 
 
