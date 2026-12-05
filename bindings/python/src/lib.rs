@@ -146,6 +146,11 @@ impl PyUmapModel {
         self.model.as_ref().map(RustUmapModel::stopped_early)
     }
 
+    /// Epochs of SGD run: n_epochs, fewer if stopped, 0 with no edges.
+    fn n_epochs_run(&self) -> Option<usize> {
+        self.model.as_ref().map(RustUmapModel::n_epochs_run)
+    }
+
     fn transform<'py>(
         &self,
         py: Python<'py>,

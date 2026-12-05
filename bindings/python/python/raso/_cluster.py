@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numbers
 import warnings
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Literal, Self, cast
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -87,8 +87,10 @@ class _ClusterEstimator(_Estimator):
 
         return Tags(estimator_type="clusterer", target_tags=TargetTags(required=False))
 
-    def _fit(self, x: NDArray[np.float64], callback: ProgressCallback | None) -> None:
-        """Fit and commit the fitted attributes; implemented by each estimator."""
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
+        """Fit and return the new fitted attributes; implemented by each estimator."""
         raise NotImplementedError
 
     def fit(
@@ -104,7 +106,7 @@ class _ClusterEstimator(_Estimator):
         of the fit; see :mod:`raso` for the contract.
         """
         with fitting(self, callback):
-            self._fit(self._input(X), callback)
+            self._publish(self._fit(self._input(X), callback))
         return self
 
     def fit_predict(
@@ -114,9 +116,12 @@ class _ClusterEstimator(_Estimator):
         *,
         callback: ProgressCallback | None = None,
     ) -> NDArray[np.int32]:
-        """Cluster ``X`` and return the labels."""
-        self.fit(X, y, callback=callback)
-        return self.labels_
+        """Cluster ``X`` and return the labels, published with the fit."""
+        with fitting(self, callback):
+            fitted = self._fit(self._input(X), callback)
+            labels = cast("NDArray[np.int32]", fitted["labels_"])
+            self._publish(fitted)
+        return labels
 
 
 class KMeans(_ClusterEstimator):
@@ -149,7 +154,9 @@ class KMeans(_ClusterEstimator):
         self.tol = tol
         self.random_state = random_state
 
-    def _fit(self, x: NDArray[np.float64], callback: ProgressCallback | None) -> None:
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("n_clusters", "n_init", "max_iter")
         centers = None
         if isinstance(self.init, str):
@@ -180,13 +187,15 @@ class KMeans(_ClusterEstimator):
         inertia = fitted_value(m.inertia())
         n_iter = fitted_value(m.n_iter())
         stopped = fitted_value(m.stopped_early())
-        self._model = m
-        self.labels_ = labels
-        self.cluster_centers_ = centers_
-        self.inertia_ = inertia
-        self.n_iter_ = n_iter
-        self.stopped_early_ = stopped
-        self.n_features_in_ = x.shape[1]
+        return {
+            "_model": m,
+            "labels_": labels,
+            "cluster_centers_": centers_,
+            "inertia_": inertia,
+            "n_iter_": n_iter,
+            "stopped_early_": stopped,
+            "n_features_in_": x.shape[1],
+        }
 
     def predict(self, X: ArrayLike) -> NDArray[np.int32]:
         """Return the nearest centre of each row of ``X``."""
@@ -205,8 +214,17 @@ class KMeans(_ClusterEstimator):
         *,
         callback: ProgressCallback | None = None,
     ) -> NDArray[np.float64]:
-        """Cluster ``X`` and return its distances to the centres."""
-        return self.fit(X, y, callback=callback).transform(X)
+        """Cluster ``X`` and return its distances to the centres.
+
+        The distances come from the new model before it is published, so if
+        computing them fails, nothing is committed.
+        """
+        with fitting(self, callback):
+            x = self._input(X)
+            fitted = self._fit(x, callback)
+            distances = fitted["_model"].transform(x)  # ty: ignore[missing-attribute]
+            self._publish(fitted)
+        return distances
 
     def score(self, X: ArrayLike, y: object = None) -> float:
         """Return the negative inertia of ``X``."""
@@ -232,17 +250,21 @@ class DBSCAN(_ClusterEstimator):
         self.min_samples = min_samples
         self.metric = metric
 
-    def _fit(self, x: NDArray[np.float64], callback: ProgressCallback | None) -> None:
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("min_samples")
         m = _DbscanModel(self.eps, self.min_samples, self.metric)
         m.fit(x, callback)
         labels = fitted_value(m.labels())
         core = fitted_value(m.core_sample_indices())
         components = x[core].copy()
-        self.labels_ = labels
-        self.core_sample_indices_ = core
-        self.components_ = components
-        self.n_features_in_ = x.shape[1]
+        return {
+            "labels_": labels,
+            "core_sample_indices_": core,
+            "components_": components,
+            "n_features_in_": x.shape[1],
+        }
 
 
 class AgglomerativeClustering(_ClusterEstimator):
@@ -269,20 +291,24 @@ class AgglomerativeClustering(_ClusterEstimator):
         self.linkage = linkage
         self.metric = metric
 
-    def _fit(self, x: NDArray[np.float64], callback: ProgressCallback | None) -> None:
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("n_clusters")
         m = _AgglomerativeModel(self.n_clusters, self.linkage, self.metric)
         m.fit(x, callback)
         labels = fitted_value(m.labels())
         children = fitted_value(m.children())
         distances = fitted_value(m.distances())
-        self.labels_ = labels
-        self.children_ = children
-        self.distances_ = distances
-        self.n_clusters_ = len(np.unique(labels))
-        self.n_leaves_ = len(x)
-        self.n_connected_components_ = 1
-        self.n_features_in_ = x.shape[1]
+        return {
+            "labels_": labels,
+            "children_": children,
+            "distances_": distances,
+            "n_clusters_": len(np.unique(labels)),
+            "n_leaves_": len(x),
+            "n_connected_components_": 1,
+            "n_features_in_": x.shape[1],
+        }
 
 
 class GaussianMixture(_ClusterEstimator):
@@ -342,7 +368,9 @@ class GaussianMixture(_ClusterEstimator):
         self.means_init = means_init
         self.precisions_init = precisions_init
 
-    def _fit(self, x: NDArray[np.float64], callback: ProgressCallback | None) -> None:
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("n_components", "n_init", "max_iter")
         weights = (
             None
@@ -382,10 +410,7 @@ class GaussianMixture(_ClusterEstimator):
             "stopped_early_": fitted_value(m.stopped_early()),
             "labels_": m.predict(x),
         }
-        self._model = m
-        for name, value in fitted.items():
-            setattr(self, name, value)
-        self.n_features_in_ = x.shape[1]
+        return {**fitted, "_model": m, "n_features_in_": x.shape[1]}
 
     def predict(self, X: ArrayLike) -> NDArray[np.int32]:
         """Return the most probable component of each row of ``X``."""
@@ -474,7 +499,9 @@ class HDBSCAN(_ClusterEstimator):
         self.cluster_selection_method = cluster_selection_method
         self.allow_single_cluster = allow_single_cluster
 
-    def _fit(self, x: NDArray[np.float64], callback: ProgressCallback | None) -> None:
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         """Populate ``labels_``, ``probabilities_`` and ``cluster_persistence_``."""
         labels, probs, persistence = _hdbscan_fit(
             x,
@@ -486,7 +513,9 @@ class HDBSCAN(_ClusterEstimator):
             allow_single_cluster=self.allow_single_cluster,
             callback=callback,
         )
-        self.labels_ = labels
-        self.probabilities_ = probs
-        self.cluster_persistence_ = persistence
-        self.n_features_in_ = x.shape[1]
+        return {
+            "labels_": labels,
+            "probabilities_": probs,
+            "cluster_persistence_": persistence,
+            "n_features_in_": x.shape[1],
+        }

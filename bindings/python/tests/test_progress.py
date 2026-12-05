@@ -1,5 +1,10 @@
 """Progress callbacks, stops, Ctrl-C and the fitted-state transaction.
 
+Signals are sent with ``signal.raise_signal``, which delivers through the C
+runtime's signal machinery on every platform, as a console Ctrl-C does. Not
+``os.kill``: on Windows, ``os.kill`` with ``SIGINT`` terminates the process
+with exit code 2 instead of delivering a signal.
+
 Every test asserts values and orderings. A process-level watchdog fails any
 test that hangs (a stop that never lands); no test asserts wall-clock speed.
 """
@@ -8,7 +13,6 @@ from __future__ import annotations
 
 import faulthandler
 import gc
-import os
 import signal
 import threading
 import typing
@@ -422,7 +426,7 @@ def test_ctrl_c_on_the_main_thread_stops_at_the_next_poll() -> None:
     def callback(p: Progress) -> None:
         log.append(p)
         if p.phase == "optimization" and p.step == 3:
-            os.kill(os.getpid(), signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
 
     est = raso.KMeans(8, n_init=1, random_state=0, tol=0.0, max_iter=50)
     with pytest.raises(KeyboardInterrupt):
@@ -463,7 +467,7 @@ def test_ctrl_c_without_a_callback_stops_an_endless_fit() -> None:
         raise raised
 
     previous = signal.signal(signal.SIGINT, handler)
-    timer = threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGINT))
+    timer = threading.Timer(0.5, lambda: signal.raise_signal(signal.SIGINT))
     try:
         est = raso.UMAP(n_neighbors=5, n_epochs=10**9, random_state=0)
         timer.start()
@@ -507,7 +511,7 @@ def test_ctrl_c_does_not_stop_a_fit_in_a_worker_thread() -> None:
     try:
         worker.start()
         assert started.wait(WATCHDOG_SECONDS)
-        os.kill(os.getpid(), signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
         while not handled.wait(0.01):
             pass
         signalled.set()

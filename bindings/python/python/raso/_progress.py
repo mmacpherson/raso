@@ -18,12 +18,11 @@ interrupted by Ctrl-C: return ``"stop"`` from a callback when a
 from __future__ import annotations
 
 import inspect
-import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Literal, TypeAlias
 
-from ._raso import Interrupted, Progress
+from ._raso import Interrupted, Progress, _FitGuard
 
 __all__ = ["Interrupted", "PhaseName", "Progress", "ProgressCallback"]
 
@@ -41,9 +40,6 @@ PhaseName: TypeAlias = Literal[
 
 ProgressCallback: TypeAlias = Callable[[Progress], Literal["stop"] | None]
 """A fit's ``callback``: ``None`` continues, ``"stop"`` stops."""
-
-_lock = threading.Lock()
-_fitting_now: set[int] = set()
 
 
 def check_callback(callback: object) -> None:
@@ -67,19 +63,19 @@ def fitting(estimator: object, callback: object) -> Generator[None]:
     """Validate ``callback`` and hold the estimator's in-progress flag.
 
     A second fit of the same estimator while one runs (from a callback, a
-    signal handler or another thread) raises ``RuntimeError``.
+    signal handler or another thread) raises ``RuntimeError``; independent
+    estimators are unaffected.
+
+    The flag is a native guard object: creating it registers the estimator,
+    and ``release()`` or the guard's destruction unregisters it. If a signal
+    unwinds the fit anywhere, even before ``release()`` runs, the guard is
+    destroyed with this frame and the estimator is released without any
+    Python code having to run. No lock is held while Python runs, so a
+    signal handler that fits another estimator cannot deadlock.
     """
     check_callback(callback)
-    key = id(estimator)
-    with _lock:
-        if key in _fitting_now:
-            raise RuntimeError(
-                f"this {type(estimator).__name__} is already fitting; "
-                "it cannot be refitted until that fit returns"
-            )
-        _fitting_now.add(key)
+    guard = _FitGuard(estimator)
     try:
         yield
     finally:
-        with _lock:
-            _fitting_now.discard(key)
+        guard.release()

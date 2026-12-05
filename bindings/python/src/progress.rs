@@ -12,7 +12,10 @@ use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 use raso::{Phase, Progress, Total};
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pyo3::create_exception!(
@@ -171,7 +174,17 @@ fn stop_requested(returned: &Bound<'_, PyAny>) -> PyResult<bool> {
     if is_coroutine {
         returned.call_method0("close")?;
     }
-    let shown = returned.repr()?;
+    // A __repr__ that raises must not replace the promised TypeError: fall
+    // back to the type's name.
+    let shown = returned.repr().map_or_else(
+        |_| {
+            returned.get_type().name().map_or_else(
+                |_| "an object".to_owned(),
+                |name| format!("a {name} object"),
+            )
+        },
+        |text| text.to_string(),
+    );
     Err(PyTypeError::new_err(format!(
         "a progress callback must return None or \"stop\", got {shown}"
     )))
@@ -240,8 +253,74 @@ where
     result.map_err(fit_error)
 }
 
+/// The estimators fitting now, by address. A set behind a mutex that is
+/// never held while Python runs, so a signal handler that fits another
+/// estimator cannot deadlock on it, and it is safe without the GIL
+/// (free-threaded builds).
+static FITTING: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+
+fn fitting_set() -> std::sync::MutexGuard<'static, BTreeSet<usize>> {
+    // A poisoned set only means a panic elsewhere; its data stays valid.
+    FITTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An estimator's in-progress flag, held for the length of a fit.
+///
+/// Creating it registers the estimator, or raises `RuntimeError` if a fit of
+/// the same estimator is running. `release()` unregisters it; so does the
+/// guard's destruction, which runs in native code when the last reference
+/// goes. A signal that unwinds the fit before `release()` runs therefore
+/// cannot leave the estimator registered: no Python bytecode has to run for
+/// the release. Only the guard that registered an estimator can release it.
+#[pyclass(frozen, name = "_FitGuard", module = "raso")]
+pub struct FitGuard {
+    key: usize,
+    held: AtomicBool,
+}
+
+impl FitGuard {
+    fn release_once(&self) {
+        if self.held.swap(false, Ordering::AcqRel) {
+            fitting_set().remove(&self.key);
+        }
+    }
+}
+
+#[pymethods]
+impl FitGuard {
+    #[new]
+    fn new(estimator: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let key = estimator.as_ptr() as usize;
+        if !fitting_set().insert(key) {
+            let name = estimator
+                .get_type()
+                .name()
+                .map_or_else(|_| "estimator".to_owned(), |name| name.to_string());
+            return Err(PyRuntimeError::new_err(format!(
+                "this {name} is already fitting; it cannot be refitted until that fit returns"
+            )));
+        }
+        Ok(Self {
+            key,
+            held: AtomicBool::new(true),
+        })
+    }
+
+    /// Unregister the estimator; later calls do nothing.
+    fn release(&self) {
+        self.release_once();
+    }
+}
+
+impl Drop for FitGuard {
+    fn drop(&mut self) {
+        self.release_once();
+    }
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyProgress>()?;
     m.add("Interrupted", m.py().get_type::<Interrupted>())?;
+    m.add_class::<FitGuard>()?;
     Ok(())
 }

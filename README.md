@@ -186,8 +186,8 @@ model = raso.UMAP(n_epochs=500).fit(X, callback=on_progress)
 
 - **Return values are strict:** `None` continues, exactly `"stop"` stops, and anything else raises `TypeError` (so `lambda p: bar.update(1)`, which returns `True`, is an error rather than a silent stop). An `async def` callback is rejected before the fit starts.
 - **A stop before a usable model raises `raso.Interrupted`** (a `RuntimeError`); a stop after one returns it with `stopped_early_` true on `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA`. An exception raised in the callback propagates as itself.
-- **A fit commits only when it succeeds:** after any error, including a stop before a model, the estimator is exactly as it was. Parameters are read once at the start, so `set_params` during a fit affects the next one. Refitting an estimator from inside its own fit raises `RuntimeError`.
-- **Ctrl-C** stops a fit on the main thread at its next checkpoint: signals are polled at most every 100 ms, which is a throttle, not a latency bound, since nothing is polled between checkpoints. A fit in another thread is not cancelled by Ctrl-C; return `"stop"` from a callback when a `threading.Event` is set instead.
+- **A fit commits only when it succeeds:** after any error, including a stop before a model, a callback or signal exception, or a failure computing `fit_transform`'s or `fit_predict`'s result, the estimator is exactly as it was. The new state is published in one step at the end, so a signal never leaves a mix of old and new attributes. Parameters are read once at the start, so `set_params` during a fit affects the next one. Refitting an estimator from inside its own fit raises `RuntimeError`.
+- **Ctrl-C** stops a fit on the main thread at its next checkpoint: signals are polled at most every 100 ms, which is a throttle, not a latency bound, since nothing is polled between checkpoints. A fit in another thread is not cancelled by Ctrl-C; return `"stop"` from a callback when a `threading.Event` is set instead. On Windows a console Ctrl-C reaches the fit the same way (Python's `SIGINT` handler, polled at checkpoints); the tests deliver it with `signal.raise_signal`, since a console Ctrl-C event cannot be sent to one process alone in CI.
 
 Python changes in 0.4:
 
@@ -209,6 +209,7 @@ Python changes in 0.4:
   - `Isomap`: `dist_matrix_`;
   - `PaCMAP`: `pair_neighbors_`, `pair_mid_near_`, `pair_further_`, `n_iter_`;
   - `TSNE`: `n_iter_`;
+  - `UMAP`: `n_epochs_run_` (epochs run: `n_epochs`, fewer if a callback stopped the fit, 0 when the graph has no edges);
   - `stopped_early_` on `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA` (whose `stop_reason_` is then `"stopped"` if EM would have continued).
 
 ## Browser playground
