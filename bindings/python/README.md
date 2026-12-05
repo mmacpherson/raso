@@ -18,7 +18,10 @@ kpca = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
 pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
 
-Inputs are dense array-like matrices. All fifteen estimators follow
+Inputs are dense array-like matrices of booleans, integers or floats, converted
+to float64 (integers above 2**53 round to the nearest float64). Complex,
+masked, datetime, timedelta, string and sparse inputs raise `ValueError`
+rather than being converted with a loss. All fifteen estimators follow
 scikit-learn's estimator protocol (`fit`, `get_params`, `set_params`,
 `sklearn.base.clone`, `__sklearn_tags__`, fitted attributes that exist only
 after fitting); projections add `fit_transform`, and `PCA`, `PPCA`,
