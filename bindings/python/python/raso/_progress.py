@@ -18,8 +18,7 @@ interrupted by Ctrl-C: return ``"stop"`` from a callback when a
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
 from typing import Literal, TypeAlias
 
 from ._raso import Interrupted, Progress, _FitGuard
@@ -58,24 +57,20 @@ def check_callback(callback: object) -> None:
         )
 
 
-@contextmanager
-def fitting(estimator: object, callback: object) -> Generator[None]:
-    """Validate ``callback`` and hold the estimator's in-progress flag.
+def fitting(estimator: object, callback: object) -> _FitGuard:
+    """Validate ``callback`` and return the estimator's in-progress guard.
 
-    A second fit of the same estimator while one runs (from a callback, a
-    signal handler or another thread) raises ``RuntimeError``; independent
-    estimators are unaffected.
+    Use it as ``with fitting(self, callback):``. A second fit of the same
+    estimator while one runs (from a callback, a signal handler or another
+    thread) raises ``RuntimeError``; independent estimators are unaffected.
 
-    The flag is a native guard object: creating it registers the estimator,
-    and ``release()`` or the guard's destruction unregisters it. If a signal
-    unwinds the fit anywhere, even before ``release()`` runs, the guard is
-    destroyed with this frame and the estimator is released without any
-    Python code having to run. No lock is held while Python runs, so a
-    signal handler that fits another estimator cannot deadlock.
+    The guard is native and is its own context manager: creating it
+    registers the estimator, and its ``__exit__``, called by the ``with``
+    statement however the block ends, unregisters it, as does its
+    destruction. No Python code runs between the block's end and the
+    release, and a retained exception traceback cannot keep the estimator
+    registered. No lock is held while Python runs, so a signal handler that
+    fits another estimator cannot deadlock.
     """
     check_callback(callback)
-    guard = _FitGuard(estimator)
-    try:
-        yield
-    finally:
-        guard.release()
+    return _FitGuard(estimator)

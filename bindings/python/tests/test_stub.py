@@ -62,7 +62,12 @@ def test_stub_matches_the_compiled_module() -> None:
 
     for name, node in classes.items():
         runtime = getattr(compiled, name)
-        methods = {n.name: n for n in node.body if isinstance(n, ast.FunctionDef)}
+        methods = {
+            n.name: n
+            for n in node.body
+            if isinstance(n, ast.FunctionDef)
+            and (n.name == "__new__" or not n.name.startswith("__"))
+        }
         constructor = methods.pop("__new__")
         assert _stub_parameters(constructor) == _runtime_parameters(runtime), name
         assert set(methods) == {m for m in dir(runtime) if not m.startswith("__")}, name

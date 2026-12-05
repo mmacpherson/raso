@@ -267,11 +267,13 @@ fn fitting_set() -> std::sync::MutexGuard<'static, BTreeSet<usize>> {
 /// An estimator's in-progress flag, held for the length of a fit.
 ///
 /// Creating it registers the estimator, or raises `RuntimeError` if a fit of
-/// the same estimator is running. `release()` unregisters it; so does the
-/// guard's destruction, which runs in native code when the last reference
-/// goes. A signal that unwinds the fit before `release()` runs therefore
-/// cannot leave the estimator registered: no Python bytecode has to run for
-/// the release. Only the guard that registered an estimator can release it.
+/// the same estimator is running. Used as a context manager, its native
+/// `__exit__` unregisters it however the `with` block ends; `release()` does
+/// the same, and so does the guard's destruction, which runs in native code
+/// when the last reference goes (a signal between creation and `__enter__`).
+/// A retained traceback cannot keep the estimator registered, because
+/// `__exit__` has already released it. Only the guard that registered an
+/// estimator can release it.
 #[pyclass(frozen, name = "_FitGuard", module = "raso")]
 pub struct FitGuard {
     key: usize,
@@ -304,6 +306,18 @@ impl FitGuard {
             key,
             held: AtomicBool::new(true),
         })
+    }
+
+    /// Enter a `with` block: the guard is its own context manager, so the
+    /// release is the native `__exit__`, which the `with` statement calls on
+    /// every exit, however the block ends.
+    fn __enter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    #[pyo3(signature = (*_exc))]
+    fn __exit__(&self, _exc: &Bound<'_, pyo3::types::PyTuple>) {
+        self.release_once();
     }
 
     /// Unregister the estimator; later calls do nothing.
