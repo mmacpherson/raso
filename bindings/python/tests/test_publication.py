@@ -360,6 +360,12 @@ def test_a_signal_during_the_imports_numpy_initialisation_fails_the_import() -> 
     assert out.split("\n")[:2] == ["KeyboardInterrupt", "second import and fit"]
 
 
+# An "event" is one call of the trace function: a call, line, return or
+# exception event in any Python frame that runs while the first fit runs
+# (raso's Python code and any library Python code it reaches). The count is
+# platform-dependent, so the test takes fractions of it. Tracing stops the
+# moment the fit returns, so nothing after it (printing, for one: on Windows a
+# pipe's codec is Python code) is counted or interrupted by the trace.
 FIRST_FIT = """
     import signal, sys
     import numpy as np
@@ -373,22 +379,38 @@ FIRST_FIT = """
             signal.raise_signal(signal.SIGINT)
         return trace
     est = raso.PCA(n_components=1)
-    sys.settrace(trace)
+    lines = []
     try:
-        est.fit(X)
-        print("completed")
+        sys.settrace(trace)
+        try:
+            est.fit(X)
+        finally:
+            sys.settrace(None)
+        lines.append("completed")
+        for _ in range(3):  # the next opportunity to deliver a pending signal
+            pass
+        lines.append("no signal")
     except BaseException as err:
-        print(type(err).__module__ + "." + type(err).__name__)
-    finally:
-        sys.settrace(None)
-    print(n[0])
+        lines.append("raised " + type(err).__module__ + "." + type(err).__name__)
+    fitted = [hasattr(est, a) for a in ("_model", "components_", "mean_")]
+    state = "new" if all(fitted) else "old" if not any(fitted) else "mixed"
+    lines.append("state " + state)
+    lines.append("events " + str(n[0]))
     est.fit(X)
+    lines.append("refit")
+    print("\\n".join(lines))
 """
+
+
+def first_fit(k: int) -> list[str]:
+    return run(FIRST_FIT.format(k=k)).splitlines()
 
 
 @pytest.fixture(scope="module")
 def first_fit_events() -> int:
-    return int(run(FIRST_FIT.format(k=-1)).split()[1])
+    lines = first_fit(-1)
+    assert lines[:2] == ["completed", "no signal"], lines
+    return int(lines[3].split()[1])
 
 
 @pytest.mark.parametrize("fraction", [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
@@ -396,6 +418,17 @@ def test_a_signal_anywhere_in_a_first_fit_is_a_keyboard_interrupt(
     first_fit_events: int, fraction: float
 ) -> None:
     # Before the fix most of a first fit's Python events (NumPy's own module
-    # loading and version check) gave pyo3_runtime.PanicException.
+    # loading and version check) gave pyo3_runtime.PanicException. Now a
+    # signal is never lost and never becomes another type: either the fit
+    # raises KeyboardInterrupt, or (a signal at its very last event) it
+    # completes and KeyboardInterrupt comes at the next opportunity; the
+    # estimator is all old or all new either way, and fits again.
     k = max(1, round(fraction * first_fit_events))
-    assert run(FIRST_FIT.format(k=k)).split()[0] == "builtins.KeyboardInterrupt"
+    lines = first_fit(k)
+    outcome = lines[:-3]
+    assert outcome in (
+        ["raised builtins.KeyboardInterrupt"],
+        ["completed", "raised builtins.KeyboardInterrupt"],
+    ), lines
+    assert lines[-3] in ("state old", "state new"), lines
+    assert lines[-1] == "refit", lines
