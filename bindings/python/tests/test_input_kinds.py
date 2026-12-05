@@ -1,0 +1,325 @@
+"""The input boundary by kind of input: containers, buffers, array subclasses,
+dataframe libraries, and the numpy.ma import race (PR #34 review, F1 to F5).
+"""
+
+from __future__ import annotations
+
+import array
+import datetime
+import importlib
+import os
+import subprocess
+import sys
+import textwrap
+from collections import UserList, deque
+from collections.abc import Sequence
+from types import ModuleType
+
+import numpy as np
+import pytest
+
+from raso import PCA
+from raso._input import as_f64
+
+COMPLEX = "Complex data is not supported"
+DATES = "Datetime and timedelta data is not supported"
+MASKED = "Masked arrays are not supported"
+BYTES = "Bytes and byte buffers are not supported"
+SPARSE = "Sparse matrices are not supported"
+
+ROWS = [[1.0, 2.0], [3.0, 4.0], [5.0, 7.0]]
+EXPECTED = np.array(ROWS)
+
+
+def optional(module: str) -> ModuleType:
+    """Import ``module``, or skip; with RASO_REQUIRE_OPTIONAL=1 (make and CI),
+    a missing optional library fails instead, so these cases keep running."""
+    if os.environ.get("RASO_REQUIRE_OPTIONAL") == "1":
+        return importlib.import_module(module)
+    return pytest.importorskip(module)
+
+
+def rejected(value: object, message: str) -> None:
+    with pytest.raises(ValueError, match=message) as caught:
+        as_f64(value)
+    assert type(caught.value) is ValueError
+
+
+def masked_row() -> np.ma.MaskedArray:
+    return np.ma.masked_array([1.0, 999.0], mask=[False, True])
+
+
+# --- Containers: every sequence NumPy iterates is scanned like a list ---------------
+
+
+class Rows(Sequence[object]):
+    """A collections.abc.Sequence of its own."""
+
+    def __init__(self, rows: Sequence[object]) -> None:
+        self.rows = rows
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        return self.rows[index]
+
+
+class DuckRows:
+    """Only __len__ and __getitem__: NumPy still iterates it."""
+
+    def __init__(self, rows: Sequence[object]) -> None:
+        self.rows = rows
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        return self.rows[index]
+
+
+CONTAINERS = {
+    "list": list,
+    "tuple": tuple,
+    "UserList": UserList,
+    "deque": deque,
+    "Sequence": Rows,
+    "duck-typed": DuckRows,
+}
+
+
+@pytest.mark.parametrize("kind", list(CONTAINERS))
+def test_every_container_kind_converts_numbers(kind: str) -> None:
+    wrap = CONTAINERS[kind]
+    value = wrap([wrap(row) for row in ROWS])
+    np.testing.assert_array_equal(as_f64(value), EXPECTED)
+
+
+@pytest.mark.parametrize("kind", list(CONTAINERS))
+def test_every_container_kind_is_scanned_for_masked_rows(kind: str) -> None:
+    rejected(CONTAINERS[kind]([masked_row(), [3.0, 4.0]]), MASKED)
+
+
+@pytest.mark.parametrize("kind", list(CONTAINERS))
+def test_every_container_kind_is_scanned_for_byte_rows(kind: str) -> None:
+    rejected(CONTAINERS[kind]([bytearray(b"12"), bytearray(b"34")]), BYTES)
+    rejected(CONTAINERS[kind]([[1.0, 2.0], memoryview(b"34")]), BYTES)
+
+
+def test_a_range_converts() -> None:
+    np.testing.assert_array_equal(as_f64(range(4)), np.arange(4.0))
+
+
+def test_masks_are_found_at_any_depth_and_through_array_protocols() -> None:
+    rejected([[masked_row()]], MASKED)
+    rejected(UserList([UserList([masked_row()])]), MASKED)
+
+    class ReturnsMasked:
+        def __array__(self, dtype=None, copy=None):
+            return masked_row()
+
+    rejected([ReturnsMasked(), [3.0, 4.0]], MASKED)
+    rejected(ReturnsMasked(), MASKED)
+
+
+def test_a_container_that_cannot_be_iterated_is_refused_by_name() -> None:
+    class Broken:
+        def __len__(self) -> int:
+            return 2
+
+        def __getitem__(self, index):
+            raise RuntimeError("unreadable")
+
+    with pytest.raises(ValueError, match="cannot inspect a Broken container"):
+        as_f64(Broken())
+
+
+# --- Buffers: numeric formats only, and the owner is checked ------------------------
+
+NUMERIC_DTYPES = [
+    np.bool_,
+    np.int8,
+    np.uint8,
+    np.int16,
+    np.uint16,
+    np.int32,
+    np.uint32,
+    np.int64,
+    np.uint64,
+    np.float16,
+    np.float32,
+    np.float64,
+    np.longdouble,
+]
+
+
+@pytest.mark.parametrize("dtype", NUMERIC_DTYPES, ids=lambda d: np.dtype(d).name)
+def test_every_numeric_memoryview_format_converts(dtype) -> None:
+    source = (np.arange(6).reshape(3, 2) % 2).astype(dtype)
+    view = memoryview(source)
+    np.testing.assert_array_equal(as_f64(view), source.astype(np.float64))
+
+
+def test_a_long_double_memoryview_converts() -> None:
+    # F5: format "g" where the platform exports long double.
+    view = memoryview(np.ones((2, 2), dtype=np.longdouble))
+    if view.format.lstrip("@=<>!") != "g":
+        pytest.skip(f"this platform exports long double as {view.format!r}")
+    np.testing.assert_array_equal(as_f64(view), np.ones((2, 2)))
+
+
+@pytest.mark.parametrize("code", list("bBhHiIlLqQfd"))
+def test_numeric_array_module_buffers_convert(code: str) -> None:
+    np.testing.assert_array_equal(as_f64(array.array(code, [1, 2, 3])), [1.0, 2.0, 3.0])
+
+
+def test_text_and_complex_buffers_are_refused() -> None:
+    rejected(memoryview(b"1234"), BYTES)
+    rejected(memoryview(bytearray(b"1234")).cast("B", (2, 2)), BYTES)
+    rejected(memoryview(np.ones(2, dtype=np.complex128)), COMPLEX)
+
+
+def test_a_numeric_memoryview_of_a_masked_array_is_refused() -> None:
+    # F1: the format is numeric; the owner is masked.
+    owner = np.ma.masked_array([[1.0, 999.0], [3.0, 4.0]], mask=[[0, 1], [0, 0]])
+    rejected(memoryview(owner), MASKED)
+    with pytest.raises(ValueError, match=MASKED):
+        PCA(n_components=1).fit(memoryview(owner))
+
+
+# --- ndarray subclasses: the storage dtype decides ------------------------------------
+
+
+class WrongDtype(np.ndarray):
+    @property
+    def dtype(self) -> np.dtype:
+        return np.dtype("float64")
+
+
+class WrongView(WrongDtype):
+    def view(self, *_args, **_kwargs):
+        return np.zeros((2, 2))
+
+
+def test_a_subclass_cannot_misstate_its_dtype() -> None:
+    # F3: complex storage behind a float64 dtype property, and a lying view().
+    data = np.array([[1 + 2j, 2], [3, 4]])
+    for cls in (WrongDtype, WrongView):
+        rejected(data.view(cls), COMPLEX)
+        with pytest.raises(ValueError, match=COMPLEX):
+            PCA(n_components=1).fit(data.view(cls))
+
+
+@pytest.mark.filterwarnings("ignore::PendingDeprecationWarning")  # np.matrix
+def test_a_plain_float64_array_is_returned_without_a_copy() -> None:
+    x = np.random.default_rng(0).normal(size=(100, 5))
+    assert as_f64(x) is x
+    matrix = np.asmatrix(x)
+    out = as_f64(matrix)
+    assert type(out) is np.ndarray
+    assert np.shares_memory(out, x)
+
+
+# --- Dataframe libraries, recognised through the class hierarchy ---------------------
+
+
+def test_a_polars_subclass_with_a_date_column_is_refused() -> None:
+    # F2.
+    pl = optional("polars")
+
+    class Frame(pl.DataFrame):
+        pass
+
+    frame = Frame({"date": [datetime.date(2020, 1, 1)] * 3, "x": [1.0, 2.0, 3.0]})
+    rejected(frame, DATES)
+    numeric = Frame({"a": [1.0, 3.0, 5.0], "b": [2.0, 4.0, 7.0]})
+    np.testing.assert_array_equal(as_f64(numeric), EXPECTED)
+
+
+def test_arrow_numeric_tables_convert_and_others_are_refused() -> None:
+    pa = optional("pyarrow")
+    table = pa.table({"a": [1.0, 3.0, 5.0], "b": [2, 4, 7]})
+    np.testing.assert_array_equal(as_f64(table), EXPECTED)
+    with pytest.raises(ValueError):
+        as_f64(pa.table({"d": [datetime.date(2020, 1, 1)] * 3, "x": [1.0, 2.0, 3.0]}))
+    with pytest.raises(ValueError):
+        as_f64(pa.table({"s": ["1", "2", "3"], "x": [1.0, 2.0, 3.0]}))
+
+
+def test_pandas_sparse_columns_are_densified_by_pandas_and_accepted() -> None:
+    pd = optional("pandas")
+    frame = pd.DataFrame(
+        {
+            "a": pd.arrays.SparseArray([1.0, 3.0, 5.0]),
+            "b": pd.arrays.SparseArray([2.0, 4.0, 7.0]),
+        }
+    )
+    np.testing.assert_array_equal(as_f64(frame), EXPECTED)
+
+
+def test_sparse_is_recognised_by_class_not_by_module_name() -> None:
+    sparse = optional("scipy.sparse")
+    rejected(sparse.csr_matrix(EXPECTED), SPARSE)
+    rejected(sparse.csr_array(EXPECTED), SPARSE)
+
+    class Numeric:
+        def __array__(self, dtype=None, copy=None):
+            return EXPECTED.copy()
+
+    Numeric.__module__ = "scipy.sparse.not_really"
+    np.testing.assert_array_equal(as_f64(Numeric()), EXPECTED)
+
+
+# --- numpy.ma's first import, in another thread ------------------------------------
+
+
+def test_a_conversion_during_numpy_mas_first_import_succeeds() -> None:
+    # F4: a fresh interpreter, numpy.ma paused mid-import in another thread
+    # (after numpy.ma is in sys.modules, before numpy.ma.core defines
+    # MaskedArray). Valid input converts; once the import completes, a masked
+    # array is refused: nothing negative was cached.
+    script = textwrap.dedent(
+        """
+        import importlib.abc, sys, threading
+        import numpy as np
+        from raso._input import as_f64
+        assert "numpy.ma" not in sys.modules
+        entered, release = threading.Event(), threading.Event()
+
+        class Pause(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname == "numpy.ma.core":
+                    entered.set()
+                    assert release.wait(30)
+                return None
+
+        hook = Pause()
+        sys.meta_path.insert(0, hook)
+        thread = threading.Thread(target=lambda: __import__("numpy.ma"))
+        thread.start()
+        try:
+            assert entered.wait(30)
+            assert "numpy.ma" in sys.modules
+            print("during", as_f64([[1.0, 2.0]]).tolist())
+        finally:
+            release.set()
+            thread.join(30)
+            sys.meta_path.remove(hook)
+        try:
+            as_f64(np.ma.masked_array([[1.0]]))
+        except ValueError as e:
+            print("after", str(e)[:31])
+        """
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == [
+        "during [[1.0, 2.0]]",
+        "after Masked arrays are not supported",
+    ]

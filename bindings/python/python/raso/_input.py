@@ -3,20 +3,40 @@
 Every array an estimator reads (``X``, the inputs of ``transform``,
 ``inverse_transform`` and ``observation_mean``, precomputed distances and
 affinities, TSNE's ``init``, and the clusterers' initial arrays) is converted
-here to a contiguous float64 array, by an allowlist:
+here to a contiguous float64 array.
 
-- arrays of booleans, integers and floats convert as NumPy converts them to
-  float64 (integers beyond 2**53 round to the nearest float64);
-- object arrays convert only if every element is a real number (a Python or
-  NumPy bool, integer or float, or another ``numbers.Real``), or a missing
-  value (``None``, ``pd.NA``) that becomes NaN and is then rejected as
-  non-finite;
-- everything else raises ``ValueError`` naming what was found: complex
-  numbers, masked arrays (anywhere, masked values or not), datetimes and
-  timedeltas, strings, bytes and byte buffers, nested arrays, structured
-  data, sparse matrices, and dataframe columns of those kinds.
+The boundary: raso inspects everything it can see before and after NumPy's
+conversion, and accepts only real numbers. An object that converts its own
+contents (``__array__``, ``__array_interface__``, or a buffer it exports) is
+taken at its word about what it hands over: raso checks the result, but
+cannot see what the object did before.
 
-Nothing here changes process state: no warning filters are touched.
+What is this, then one rule per kind:
+
+- an ndarray, or a subclass: a masked array is refused; otherwise the storage
+  dtype is read from the base array, never from an overridable attribute;
+- SciPy sparse (recognised through the class hierarchy, without importing
+  SciPy): refused;
+- ``str``, ``bytes`` and ``bytearray``: refused;
+- a ``memoryview``: numeric formats only, and its owner is checked by the
+  same rules;
+- a polars object (recognised through the class hierarchy, so subclasses
+  count): every column must be numeric or boolean, then it converts itself;
+- an object that converts itself: converted, then the ndarray rule;
+- a buffer exporter: as a ``memoryview`` of it;
+- a sequence NumPy would iterate (``list``, ``tuple``, ``UserList``,
+  ``deque``, ``range``, any ``collections.abc.Sequence``, or an object with
+  ``__len__`` and ``__getitem__``): every element is scanned recursively for
+  masked arrays, bytes, buffers and self-converting objects, which NumPy
+  would flatten without a trace; then converted;
+- after conversion: dtype kinds b, i, u and f convert to float64; an object
+  array converts only if every element is a real number (``numbers.Real``, a
+  NumPy bool, integer or float, but not datetime64 or timedelta64) or a
+  missing value (``None``, ``pd.NA``) that becomes NaN and is rejected as
+  non-finite. Everything else raises ``ValueError`` naming what was found.
+
+Nothing here changes process state: no warning filters are touched, and no
+optional library is imported.
 """
 
 from __future__ import annotations
@@ -24,6 +44,7 @@ from __future__ import annotations
 import datetime
 import numbers
 import sys
+from collections.abc import Mapping, Sequence
 from typing import TypeVar
 
 import numpy as np
@@ -47,9 +68,15 @@ _SPARSE = (
 
 # Array kinds that convert to float64 without losing anything but precision.
 _NUMERIC_KINDS = "biuf"
-# memoryview formats of numbers (struct codes, after any byte-order prefix);
-# characters ("c"), byte strings ("s", "p") and anything else are refused.
-_NUMERIC_FORMATS = set("?bBhHiIlLqQnNefd")
+# memoryview formats (struct codes after any byte-order prefix): real numbers,
+# including long double ("g") where the platform exports it, and complex ones.
+_NUMERIC_FORMATS = frozenset("?bBhHiIlLqQnNefdg")
+_COMPLEX_FORMATS = frozenset({"Zf", "Zd", "Zg"})
+_TEXT_FORMATS = frozenset({"c", "s", "p", "u", "w"})
+# The protocols by which an object converts itself to an array.
+_ARRAY_PROTOCOLS = ("__array__", "__array_interface__", "__array_struct__")
+# SciPy's sparse base classes, in scipy.sparse.
+_SPARSE_BASES = frozenset({"_spbase", "spmatrix", "sparray"})
 
 
 def _where(name: str) -> str:
@@ -59,48 +86,68 @@ def _where(name: str) -> str:
 def _is_masked(value: object) -> bool:
     """Tell whether ``value`` is a masked array, without importing numpy.ma.
 
-    NumPy imports ``numpy.ma`` lazily, and until something has imported it no
-    value can be a masked array. Not importing it here keeps that import (about
-    28M instructions) out of every process that never uses masked arrays.
+    NumPy imports ``numpy.ma`` lazily; the class is defined in
+    ``numpy.ma.core``. Until that module has defined it, no value can be a
+    masked array, and while another thread is still importing it the module
+    may exist without the class: both read as "not masked", and nothing is
+    cached, so the next call looks again.
     """
-    ma = sys.modules.get("numpy.ma")
-    return ma is not None and isinstance(value, ma.MaskedArray)
+    core = sys.modules.get("numpy.ma.core")
+    cls = getattr(core, "MaskedArray", None)
+    return isinstance(cls, type) and isinstance(value, cls)
 
 
-def _module(value: object) -> str:
-    return type(value).__module__
+def _library(value: object) -> str | None:
+    """Return the dataframe library a value's class comes from, through its MRO."""
+    for cls in type(value).__mro__:
+        root = cls.__module__.partition(".")[0]
+        if root in ("polars", "pandas", "pyarrow"):
+            return root
+    return None
 
 
-def _is_byte_text(value: object) -> bool:
-    """Bytes, a bytearray, or a memoryview of either, or of characters."""
-    if isinstance(value, (bytes, bytearray)):
+def _is_sparse(value: object) -> bool:
+    """Tell whether ``value`` is a SciPy sparse matrix or array, by its bases."""
+    return any(
+        cls.__name__ in _SPARSE_BASES and cls.__module__.startswith("scipy.sparse")
+        for cls in type(value).__mro__
+    )
+
+
+def _converts_itself(value: object) -> bool:
+    return any(hasattr(type(value), protocol) for protocol in _ARRAY_PROTOCOLS)
+
+
+def _is_sequence(value: object) -> bool:
+    """Tell whether NumPy would iterate ``value`` as nested data."""
+    if isinstance(value, Sequence):
         return True
-    if isinstance(value, memoryview):
-        return isinstance(value.obj, (bytes, bytearray)) or (
-            value.format.lstrip("@=<>!") not in _NUMERIC_FORMATS
-        )
-    return False
+    cls = type(value)
+    return (
+        hasattr(cls, "__len__")
+        and hasattr(cls, "__getitem__")
+        and not isinstance(value, Mapping)
+    )
 
 
-def _check_before(value: object, name: str) -> None:
-    """Refuse what NumPy's conversion would drop or reinterpret without a trace.
-
-    Called before conversion: masks inside sequences are flattened away, and
-    bytes become byte codes, so neither can be seen afterwards.
-    """
-    if _module(value).startswith("scipy.sparse"):
-        raise ValueError(_SPARSE + _where(name))
-    if _is_masked(value):
-        raise ValueError(_MASKED + _where(name))
-    if _is_byte_text(value):
+def _check_view(view: memoryview, name: str) -> None:
+    """Accept numeric formats only, and check the owner of the memory too."""
+    fmt = view.format.lstrip("@=<>!")
+    if fmt in _COMPLEX_FORMATS:
+        raise ValueError(_COMPLEX + _where(name))
+    if fmt in _TEXT_FORMATS:
         raise ValueError(_BYTES + _where(name))
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            # Plain numbers are the common case; skip them without a call.
-            if type(item) not in (float, int, bool):
-                _check_before(item, name)
-    elif _module(value).startswith("polars"):
-        _check_polars(value, name)
+    if fmt not in _NUMERIC_FORMATS:
+        raise ValueError(
+            f"{name} must be a numeric array, not a buffer of format {fmt!r}"
+        )
+    owner = view.obj
+    if isinstance(owner, (bytes, bytearray)):
+        raise ValueError(_BYTES + _where(name))
+    if _is_masked(owner):
+        raise ValueError(_MASKED + _where(name))
+    if isinstance(owner, memoryview) and owner is not view:
+        _check_view(owner, name)
 
 
 def _check_polars(value: object, name: str) -> None:
@@ -123,11 +170,86 @@ def _check_polars(value: object, name: str) -> None:
         raise ValueError(f"{name} has a column of type {dtype}, which is not numeric")
 
 
-def _missing(element: object) -> bool:
-    """``None``, or pandas' ``NA``, recognised without importing pandas."""
-    return element is None or (
-        type(element).__name__ == "NAType" and _module(element).startswith("pandas")
-    )
+def _scan(sequence: object, name: str) -> None:
+    """Refuse what NumPy would flatten out of a sequence without a trace."""
+    try:
+        items = list(sequence)  # ty: ignore[invalid-argument-type]
+    except Exception as e:
+        raise ValueError(
+            f"{name}: cannot inspect a {type(sequence).__name__} container: {e}"
+        ) from e
+    for item in items:
+        # Numbers, NumPy scalars and strings keep their kind through the
+        # conversion, where they are judged; skip them here.
+        if isinstance(item, (numbers.Number, str, np.generic)):
+            continue
+        if isinstance(item, (bytes, bytearray)):
+            raise ValueError(_BYTES + _where(name))
+        if _is_masked(item):
+            raise ValueError(_MASKED + _where(name))
+        if _is_sparse(item):
+            raise ValueError(_SPARSE + _where(name))
+        if isinstance(item, memoryview):
+            _check_view(item, name)
+        elif isinstance(item, np.ndarray):
+            continue
+        elif _library(item) == "polars":
+            _check_polars(item, name)
+        elif _converts_itself(item):
+            _base(_asanyarray(item, name), name)
+        elif _is_sequence(item):
+            _scan(item, name)
+
+
+def _asanyarray(value: object, name: str) -> np.ndarray:
+    try:
+        # Subclasses survive, so a masked array that comes back is visible.
+        return np.asanyarray(value)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError(f"{name} must be a numeric array: {e}") from e
+
+
+def _base(arr: np.ndarray, name: str) -> np.ndarray:
+    """Apply the ndarray rule: refuse a masked array, then take the base array.
+
+    ``np.ndarray.view`` reads the storage dtype from the C level, so a
+    subclass that overrides ``dtype`` or ``view`` cannot misstate it. It is a
+    view: no data is copied.
+    """
+    if type(arr) is np.ndarray:
+        return arr
+    if _is_masked(arr):
+        raise ValueError(_MASKED + _where(name))
+    return np.ndarray.view(arr, np.ndarray)
+
+
+def _to_array(value: object, name: str) -> np.ndarray:
+    """Find what kind of thing ``value`` is, inspect it, return a base ndarray."""
+    if isinstance(value, np.ndarray):
+        return _base(value, name)
+    if _is_sparse(value):
+        raise ValueError(_SPARSE + _where(name))
+    if isinstance(value, str):
+        raise ValueError(_STRINGS + _where(name))
+    if isinstance(value, (bytes, bytearray)):
+        raise ValueError(_BYTES + _where(name))
+    if isinstance(value, memoryview):
+        _check_view(value, name)
+        return _base(_asanyarray(value, name), name)
+    if _library(value) == "polars":
+        _check_polars(value, name)
+    if _converts_itself(value):
+        return _base(_asanyarray(value, name), name)
+    try:
+        view = memoryview(value)  # ty: ignore[invalid-argument-type]
+    except TypeError:
+        pass
+    else:
+        _check_view(view, name)
+        return _base(_asanyarray(view, name), name)
+    if _is_sequence(value):
+        _scan(value, name)
+    return _base(_asanyarray(value, name), name)
 
 
 def _kind_error(kind: str, name: str) -> ValueError:
@@ -144,24 +266,43 @@ def _kind_error(kind: str, name: str) -> ValueError:
     return ValueError(f"{name} must be a numeric array, not dtype kind {kind!r}")
 
 
+def _is_real(element: object) -> bool:
+    """Tell whether ``element`` is a real number.
+
+    NumPy's datetime64 and timedelta64 count as integers, but are not.
+    """
+    return isinstance(element, (numbers.Real, np.bool_)) and not isinstance(
+        element, (np.datetime64, np.timedelta64)
+    )
+
+
+def _missing(element: object) -> bool:
+    """Tell whether ``element`` is ``None`` or pandas' ``NA``, without pandas."""
+    return element is None or (
+        type(element).__name__ == "NAType"
+        and type(element).__module__.startswith("pandas")
+    )
+
+
 def _element_error(element: object, name: str) -> ValueError:  # noqa: PLR0911 one return per kind
-    """Why an object-array element is not a real number."""
+    """Explain why an object-array element is not a real number."""
     if isinstance(element, (complex, np.complexfloating)) or (
         isinstance(element, numbers.Complex) and not isinstance(element, numbers.Real)
     ):
         return ValueError(_COMPLEX + _where(name))
     if isinstance(element, str):
         return ValueError(_STRINGS + _where(name))
-    if _is_byte_text(element):
+    if isinstance(element, (bytes, bytearray, memoryview)):
         return ValueError(_BYTES + _where(name))
     if _is_masked(element):
         return ValueError(_MASKED + _where(name))
     if isinstance(element, np.ndarray):
-        if element.dtype.kind not in _NUMERIC_KINDS + "O":
-            return _kind_error(element.dtype.kind, name)
-        if element.dtype.kind == "O":
+        base = np.ndarray.view(element, np.ndarray)
+        if base.dtype.kind not in _NUMERIC_KINDS + "O":
+            return _kind_error(base.dtype.kind, name)
+        if base.dtype.kind == "O":
             # Name what the nested array holds, if it is not a number.
-            for inner in element.flat:
+            for inner in base.flat:
                 if not _is_real(inner) and not _missing(inner):
                     return _element_error(inner, name)
         return ValueError(f"{name} must be a numeric array: it holds arrays")
@@ -185,17 +326,7 @@ def _element_error(element: object, name: str) -> ValueError:  # noqa: PLR0911 o
     )
 
 
-def _is_real(element: object) -> bool:
-    """Tell whether ``element`` is a real number.
-
-    NumPy's datetime64 and timedelta64 count as integers, but are not.
-    """
-    return isinstance(element, (numbers.Real, np.bool_)) and not isinstance(
-        element, (np.datetime64, np.timedelta64)
-    )
-
-
-def _real_objects(raw: NDArray[np.object_], name: str) -> NDArray[np.float64]:
+def _real_objects(raw: np.ndarray, name: str) -> NDArray[np.float64]:
     """Convert an object array of real numbers (and missing values) to float64."""
     out = np.empty(raw.shape, dtype=np.float64)
     flat = out.reshape(-1)
@@ -214,16 +345,10 @@ def _real_objects(raw: NDArray[np.object_], name: str) -> NDArray[np.float64]:
 
 def as_f64(value: object, name: str = "X") -> NDArray[np.float64]:
     """Return ``value`` as a contiguous float64 array, or raise ``ValueError``."""
-    _check_before(value, name)
-    try:
-        # Subclasses survive, so a masked array from __array__ is visible.
-        raw = np.asanyarray(value)
-    except (TypeError, ValueError, OverflowError) as e:
-        raise ValueError(f"{name} must be a numeric array: {e}") from e
-    if _is_masked(raw):
-        raise ValueError(_MASKED + _where(name))
+    raw = _to_array(value, name)
     kind = raw.dtype.kind
     if kind in _NUMERIC_KINDS:
+        # A C-contiguous float64 array comes back as it is: no copy, no scan.
         return np.ascontiguousarray(raw, dtype=np.float64)
     if kind == "O":
         return _real_objects(raw, name)

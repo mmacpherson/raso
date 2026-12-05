@@ -35,7 +35,7 @@ from raso import (
 
 def optional(module: str) -> ModuleType:
     """Import ``module``, or skip; with RASO_REQUIRE_OPTIONAL=1 (make and CI),
-    a missing pandas, polars or SciPy fails instead, so these cases cannot
+    a missing pandas, polars, pyarrow or SciPy fails instead, so these cases cannot
     silently stop running."""
     if os.environ.get("RASO_REQUIRE_OPTIONAL") == "1":
         return importlib.import_module(module)

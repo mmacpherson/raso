@@ -26,8 +26,15 @@ non-finite). Buffers and `memoryview`s are accepted in numeric formats only;
 bytes, `bytearray`s and views of them are refused, not read as byte codes.
 Everything else raises `ValueError` rather than being converted with a loss:
 complex numbers, masked arrays (anywhere, masked values or not), datetimes and
-timedeltas, strings, nested arrays, sparse matrices, and non-numeric polars
-columns. All fifteen estimators follow
+timedeltas, strings, nested arrays, SciPy sparse matrices, and non-numeric
+polars or Arrow columns. pandas sparse columns are densified by pandas itself
+and accepted, like any numeric column.
+
+raso inspects everything it can see before and after NumPy's conversion,
+including inside lists and other sequences and the owners of buffers. An
+object that converts its own contents (through `__array__`, the array
+interface or a buffer it exports) is taken at its word: raso checks what it
+hands over, but cannot see what it did before. All fifteen estimators follow
 scikit-learn's estimator protocol (`fit`, `get_params`, `set_params`,
 `sklearn.base.clone`, `__sklearn_tags__`, fitted attributes that exist only
 after fitting); projections add `fit_transform`, and `PCA`, `PPCA`,
