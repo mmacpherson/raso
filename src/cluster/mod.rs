@@ -19,6 +19,11 @@ pub use kmeans::{KMeans, KMeansModel};
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClusterError {
+    /// The observer passed to a `fit_with` method asked to stop before the
+    /// fit had a usable model.
+    #[error("the fit was stopped before it had a usable model")]
+    Interrupted,
+
     /// Input has an unusable shape, such as no rows or no columns; the message
     /// names the problem.
     #[error("invalid input: {0}")]
@@ -57,5 +62,11 @@ impl From<crate::metric::DistanceError> for ClusterError {
             DistanceError::NonFiniteInput => Self::NonFiniteInput,
             DistanceError::Overflow => Self::NumericalOverflow,
         }
+    }
+}
+
+impl crate::progress::Interruptible for ClusterError {
+    fn interrupted() -> Self {
+        Self::Interrupted
     }
 }

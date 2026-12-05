@@ -2,9 +2,12 @@ use ndarray::{Array2, ArrayView2};
 use rand::prelude::*;
 use rand_chacha::ChaCha8Rng;
 
-use super::affinity::joint_probabilities;
+use super::affinity::joint_probabilities_observed;
 use super::distance::DistanceMetric;
 use super::error::TsneError;
+use crate::Progress;
+use crate::progress::{Checkpoints, Inner, Observe, Phase, Silent, Total, Watch, halting, settle};
+use std::ops::ControlFlow;
 
 /// Exact t-SNE (van der Maaten & Hinton, 2008) in pure Rust.
 ///
@@ -46,6 +49,8 @@ pub struct Tsne {
 pub struct TsneModel {
     embedding: Array2<f64>,
     kl_divergence: f64,
+    n_iter: usize,
+    stopped_early: bool,
 }
 
 impl TsneModel {
@@ -57,6 +62,19 @@ impl TsneModel {
     /// Kullback-Leibler divergence `KL(P || Q)` of the final embedding.
     pub fn kl_divergence(&self) -> f64 {
         self.kl_divergence
+    }
+
+    /// Gradient-descent iterations run: `n_iter`, or fewer if the fit was
+    /// stopped early.
+    pub fn n_iter(&self) -> usize {
+        self.n_iter
+    }
+
+    /// Whether an observer stopped the fit (see [`Tsne::fit_with`]). The
+    /// embedding is then the state after [`n_iter`](Self::n_iter) iterations,
+    /// the same as a fit with that many iterations.
+    pub fn stopped_early(&self) -> bool {
+        self.stopped_early
     }
 
     /// The embedding, consuming the model.
@@ -218,8 +236,31 @@ impl Tsne {
 
     /// Fit t-SNE: affinities, then gradient descent from the start layout.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<TsneModel, TsneError> {
-        let (p, y) = self.prepare(data)?;
-        self.optimize(&p, y)
+        settle(self.fit_observed(data, &mut Checkpoints::new(Silent)))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at each
+    /// checkpoint: `Neighbors` and `Affinities` segments in blocks of rows,
+    /// then one `Optimization` segment of `n_iter` iterations.
+    ///
+    /// If the observer returns `ControlFlow::Break(())` before the first
+    /// iteration completes, the fit returns [`TsneError::Interrupted`]. After
+    /// that, it returns the model at the last completed iteration, with the
+    /// final KL divergence computed for it and
+    /// [`stopped_early`](TsneModel::stopped_early) true; computing that
+    /// divergence may still fail with its ordinary error. With an observer
+    /// that always continues, the result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<TsneModel, TsneError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        settle(self.fit_observed(data, &mut Checkpoints::new(Watch(observer))))
     }
 
     /// Fit t-SNE and return the low-dimensional embedding: [`fit`](Self::fit)
@@ -228,14 +269,46 @@ impl Tsne {
         Ok(self.fit(data)?.into_embedding())
     }
 
+    /// [`fit_transform`](Self::fit_transform) with an observer, as
+    /// [`fit_with`](Self::fit_with). The model is discarded, and with it
+    /// [`stopped_early`](TsneModel::stopped_early); use `fit_with` to read it.
+    pub fn fit_transform_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array2<f64>, TsneError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_embedding())
+    }
+
+    fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<TsneModel, Inner<TsneError>> {
+        let (p, y) = self.prepare(data, checkpoints)?;
+        self.optimize(&p, y, checkpoints)
+    }
+
     /// Validate, compute the joint probabilities `P` and build the start
     /// layout: everything before gradient descent.
-    fn prepare(&self, data: ArrayView2<'_, f64>) -> Result<(Array2<f64>, Array2<f64>), TsneError> {
+    fn prepare<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<(Array2<f64>, Array2<f64>), Inner<TsneError>> {
         self.validate(data)?;
 
         let n = data.nrows();
         let d = self.n_components;
-        let p = joint_probabilities(data, self.perplexity, self.metric);
+        let p = halting(joint_probabilities_observed(
+            data,
+            self.perplexity,
+            self.metric,
+            checkpoints,
+        ))?;
 
         let y = match &self.initial_embedding {
             Some(init) => init.clone(),
@@ -258,7 +331,12 @@ impl Tsne {
 
     /// Gradient descent with early exaggeration from the start layout `y`,
     /// then the final KL divergence.
-    fn optimize(&self, p: &Array2<f64>, y: Array2<f64>) -> Result<TsneModel, TsneError> {
+    fn optimize<O: Observe>(
+        &self,
+        p: &Array2<f64>,
+        y: Array2<f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<TsneModel, Inner<TsneError>> {
         let (n, d) = y.dim();
         let mut state = Descent {
             y,
@@ -278,6 +356,9 @@ impl Tsne {
         // three small datasets (blobs, s_curve, nested; n_iter 1000): no
         // significant difference at 10 seeds; at 50 seeds the reset gave
         // slightly lower final KL on two of the three. Kept as is by decision.
+        halting(checkpoints.enter(Phase::Optimization, Total::Exact(self.n_iter)))?;
+        let mut completed = 0;
+        let mut stopped_early = false;
         for iter in 0..self.n_iter {
             let exag = if iter < exag_stop {
                 self.early_exaggeration
@@ -286,6 +367,12 @@ impl Tsne {
             };
             let momentum = if iter < exag_stop { 0.5 } else { 0.8 };
             gradient_step(p, &mut state, exag, momentum, self.learning_rate)?;
+            completed = iter + 1;
+            // A stop here keeps this iteration's layout: a valid model.
+            if checkpoints.step().is_err() {
+                stopped_early = true;
+                break;
+            }
         }
 
         // Compute final KL(P || Q)
@@ -301,12 +388,14 @@ impl Tsne {
             }
         }
         if !kl.is_finite() {
-            return Err(TsneError::NumericalOverflow);
+            return Err(Inner::Failed(TsneError::NumericalOverflow));
         }
 
         Ok(TsneModel {
             embedding: y,
             kl_divergence: kl.max(0.0),
+            n_iter: completed,
+            stopped_early,
         })
     }
 }

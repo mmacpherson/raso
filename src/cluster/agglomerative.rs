@@ -1,7 +1,10 @@
 //! Exact agglomerative clustering with a complete dendrogram.
 use super::{ClusterError, DistanceMetric, common::validate_data};
+use crate::Progress;
+use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, Watch, row_blocks};
 use ndarray::{Array1, Array2, ArrayView2};
 use std::cmp::Ordering;
+use std::ops::ControlFlow;
 
 /// Cluster linkage criterion. Ward requires Euclidean distances.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -111,6 +114,34 @@ impl Agglomerative {
     /// a condensed n(n-1)/2 distance matrix. Both take O(n²) distance
     /// evaluations and O(n²) further work.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<AgglomerativeModel, ClusterError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: for single linkage, a `Tree` segment whose units are the `n - 1` merges; for the others, a `Neighbors` segment for the distances in blocks of rows, then the merges.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`ClusterError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<AgglomerativeModel, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<AgglomerativeModel, ClusterError> {
         validate_data(data)?;
         let n = data.nrows();
         if self.n_clusters == 0 || self.n_clusters > n {
@@ -129,8 +160,8 @@ impl Agglomerative {
             ));
         }
         let mut merges = match self.linkage {
-            Linkage::Single => self.minimum_spanning_tree(data)?,
-            _ => self.nearest_neighbour_chain(data)?,
+            Linkage::Single => self.minimum_spanning_tree(data, checkpoints)?,
+            _ => self.nearest_neighbour_chain(data, checkpoints)?,
         };
         // Stable, like SciPy's `argsort(kind='mergesort')`: equal heights keep
         // the order in which the algorithm found them. All heights are finite.
@@ -169,8 +200,16 @@ impl Agglomerative {
     /// adding x, lower each outside point's distance to the tree with x, then
     /// add the outside point of least distance, lowest index on ties. Each
     /// edge is recorded as the merge (previous point, new point).
-    fn minimum_spanning_tree(&self, data: ArrayView2<'_, f64>) -> Result<Vec<Merge>, ClusterError> {
+    fn minimum_spanning_tree<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<Vec<Merge>, ClusterError> {
         let n = data.nrows();
+        let stopped = |_| ClusterError::Interrupted;
+        checkpoints
+            .enter(Phase::Tree, Total::Exact(n.saturating_sub(1)))
+            .map_err(stopped)?;
         let mut in_tree = vec![false; n];
         let mut to_tree = vec![f64::INFINITY; n];
         let mut merges = Vec::with_capacity(n - 1);
@@ -201,6 +240,7 @@ impl Agglomerative {
                 height: current,
             });
             x = y;
+            checkpoints.step().map_err(stopped)?;
         }
         Ok(merges)
     }
@@ -212,17 +252,28 @@ impl Agglomerative {
     /// previous element wins ties and other ties go to the lowest slot. When
     /// the previous element is nearest, the last two elements are popped and
     /// merged: the union takes the higher slot and the lower one empties.
-    fn nearest_neighbour_chain(
+    fn nearest_neighbour_chain<O: Observe>(
         &self,
         data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
     ) -> Result<Vec<Merge>, ClusterError> {
         let n = data.nrows();
+        let stopped = |_| ClusterError::Interrupted;
         let mut d = Condensed::new(n)?;
+        checkpoints
+            .enter(Phase::Neighbors, Total::Exact(row_blocks(n)))
+            .map_err(stopped)?;
         for i in 0..n {
             for j in i + 1..n {
                 d.set(i, j, self.metric.distance(data.row(i), data.row(j))?);
             }
+            if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+                checkpoints.step().map_err(stopped)?;
+            }
         }
+        checkpoints
+            .enter(Phase::Tree, Total::Exact(n.saturating_sub(1)))
+            .map_err(stopped)?;
         // Zero marks a slot whose cluster was merged away.
         let mut sizes = vec![1usize; n];
         let mut chain: Vec<usize> = Vec::with_capacity(n);
@@ -273,6 +324,7 @@ impl Agglomerative {
                 }
                 d.set(i, y, next);
             }
+            checkpoints.step().map_err(stopped)?;
         }
         Ok(merges)
     }
@@ -281,6 +333,7 @@ impl Agglomerative {
     /// intermediates stay in range this is SciPy's arithmetic, operation for
     /// operation, so ties resolve the same way; otherwise an overflow-safe
     /// form of the same quantity.
+    #[inline]
     fn update(&self, xi: f64, yi: f64, xy: f64, nx: usize, ny: usize, ni: usize) -> f64 {
         match self.linkage {
             Linkage::Single => xi.min(yi),
@@ -328,6 +381,19 @@ impl Agglomerative {
     /// [`fit`](Self::fit) followed by [`AgglomerativeModel::into_labels`].
     pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         Ok(self.fit(data)?.into_labels())
+    }
+
+    /// [`fit_predict`](Self::fit_predict) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_predict_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array1<i32>, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_labels())
     }
 }
 fn root(parents: &mut [usize], mut node: usize) -> usize {

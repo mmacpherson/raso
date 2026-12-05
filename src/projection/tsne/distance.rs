@@ -55,8 +55,14 @@ pub(crate) fn cosine(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
 
 /// Symmetric `n_samples x n_samples` matrix of distances between the rows of
 /// `data` under `metric`.
-pub(crate) fn pairwise_distances(data: ArrayView2<'_, f64>, metric: DistanceMetric) -> Array2<f64> {
-    crate::pairwise::symmetric_matrix(data.nrows(), |i, j| {
-        metric_distance(metric, data.row(i), data.row(j))
-    })
+pub(crate) fn pairwise_distances_observed<O: crate::progress::Observe>(
+    data: ArrayView2<'_, f64>,
+    metric: DistanceMetric,
+    checkpoints: &mut crate::progress::Checkpoints<O>,
+) -> Result<Array2<f64>, crate::progress::Halt> {
+    crate::pairwise::symmetric_matrix_observed(
+        data.nrows(),
+        |i, j| metric_distance(metric, data.row(i), data.row(j)),
+        checkpoints,
+    )
 }

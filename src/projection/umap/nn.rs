@@ -3,6 +3,9 @@ use ndarray::{Array2, ArrayView2};
 use rayon::prelude::*;
 
 use super::distance::{DistanceMetric, metric_distance};
+use crate::progress::{
+    Checkpoints, Halt, Observe, Phase, Silent, Total, in_row_blocks, row_blocks,
+};
 
 /// Nearest-neighbor index for the input dataset.
 #[derive(Debug)]
@@ -15,7 +18,22 @@ pub struct NnIndex {
 
 /// Build the exact k-nearest-neighbor graph using brute-force pairwise distances.
 pub fn knn_search(data: ArrayView2<'_, f64>, k: usize, metric: DistanceMetric) -> NnIndex {
+    match knn_search_observed(data, k, metric, &mut Checkpoints::new(Silent)) {
+        Ok(index) => index,
+        Err(Halt) => unreachable!("no observer, no stop"),
+    }
+}
+
+/// [`knn_search`], reporting a `Neighbors` segment whose units are blocks of
+/// rows; each row's search is unchanged, so the result is bit-identical.
+pub(crate) fn knn_search_observed<O: Observe>(
+    data: ArrayView2<'_, f64>,
+    k: usize,
+    metric: DistanceMetric,
+    checkpoints: &mut Checkpoints<O>,
+) -> Result<NnIndex, Halt> {
     let n = data.nrows();
+    checkpoints.enter(Phase::Neighbors, Total::Exact(row_blocks(n)))?;
     let compute_row = |i: usize| {
         let row_i = data.row(i);
         let mut dists: Vec<(usize, f64)> = (0..n)
@@ -28,10 +46,13 @@ pub fn knn_search(data: ArrayView2<'_, f64>, k: usize, metric: DistanceMetric) -
         (idx, dist)
     };
 
-    #[cfg(feature = "parallel")]
-    let results: Vec<(Vec<usize>, Vec<f64>)> = (0..n).into_par_iter().map(compute_row).collect();
-    #[cfg(not(feature = "parallel"))]
-    let results: Vec<(Vec<usize>, Vec<f64>)> = (0..n).map(compute_row).collect();
+    let mut results: Vec<(Vec<usize>, Vec<f64>)> = Vec::with_capacity(n);
+    in_row_blocks(checkpoints, n, |rows| {
+        #[cfg(feature = "parallel")]
+        results.par_extend(rows.into_par_iter().map(compute_row));
+        #[cfg(not(feature = "parallel"))]
+        results.extend(rows.map(compute_row));
+    })?;
 
     let mut indices = Array2::zeros((n, k));
     let mut distances = Array2::zeros((n, k));
@@ -41,5 +62,5 @@ pub fn knn_search(data: ArrayView2<'_, f64>, k: usize, metric: DistanceMetric) -
             distances[[i, j]] = dist[j];
         }
     }
-    NnIndex { indices, distances }
+    Ok(NnIndex { indices, distances })
 }

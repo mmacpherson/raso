@@ -1,6 +1,9 @@
 //! Exact fixed-radius density clustering.
 use super::{ClusterError, DistanceMetric, common::validate_data};
+use crate::Progress;
+use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, Watch, row_blocks};
 use ndarray::{Array1, ArrayView2};
+use std::ops::ControlFlow;
 
 /// DBSCAN with closed radius neighborhoods, including the point itself.
 /// Border points shared by clusters belong to the first discovered cluster.
@@ -73,6 +76,34 @@ impl Dbscan {
     }
     /// Fit in O(n² d) time and O(n²) worst-case neighborhood storage.
     pub fn fit(&self, data: ArrayView2<'_, f64>) -> Result<DbscanModel, ClusterError> {
+        self.fit_observed(data, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
+    /// each checkpoint: a `Neighbors` segment for the neighbourhoods in blocks of rows, then an `Expansion` segment whose units are the points taken as seeds.
+    ///
+    /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
+    /// checkpoint and returns [`ClusterError::Interrupted`]: this estimator has no
+    /// usable partial result. With an observer that always continues, the
+    /// result is bit-identical to `fit`.
+    ///
+    /// [`Progress`]: crate::Progress
+    pub fn fit_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<DbscanModel, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        self.fit_observed(data, &mut Checkpoints::new(Watch(observer)))
+    }
+
+    pub(crate) fn fit_observed<O: Observe>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<DbscanModel, ClusterError> {
         validate_data(data)?;
         if !self.eps.is_finite() || self.eps <= 0. {
             return Err(ClusterError::InvalidParameter(
@@ -90,13 +121,20 @@ impl Dbscan {
                 "too many samples for i32 labels",
             ));
         }
+        let stopped = |_| ClusterError::Interrupted;
         let mut neighbors: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+        checkpoints
+            .enter(Phase::Neighbors, Total::Exact(row_blocks(n)))
+            .map_err(stopped)?;
         for i in 0..n {
             for j in i + 1..n {
                 if self.metric.distance(data.row(i), data.row(j))? <= self.eps {
                     neighbors[i].push(j);
                     neighbors[j].push(i);
                 }
+            }
+            if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+                checkpoints.step().map_err(stopped)?;
             }
         }
         let core: Vec<bool> = neighbors
@@ -107,7 +145,13 @@ impl Dbscan {
         let mut visited = vec![false; n];
         let mut queued = vec![false; n];
         let mut cluster = 0i32;
+        checkpoints
+            .enter(Phase::Expansion, Total::Exact(n))
+            .map_err(stopped)?;
         for seed in 0..n {
+            if seed > 0 {
+                checkpoints.step().map_err(stopped)?;
+            }
             if visited[seed] {
                 continue;
             }
@@ -139,6 +183,9 @@ impl Dbscan {
             }
             cluster += 1;
         }
+        if n > 0 {
+            checkpoints.step().map_err(stopped)?;
+        }
         Ok(DbscanModel {
             labels,
             core_sample_indices: Array1::from_iter((0..n).filter(|&i| core[i])),
@@ -148,5 +195,18 @@ impl Dbscan {
     /// noise): [`fit`](Self::fit) followed by [`DbscanModel::into_labels`].
     pub fn fit_predict(&self, data: ArrayView2<'_, f64>) -> Result<Array1<i32>, ClusterError> {
         Ok(self.fit(data)?.into_labels())
+    }
+
+    /// [`fit_predict`](Self::fit_predict) with an observer, as
+    /// [`fit_with`](Self::fit_with).
+    pub fn fit_predict_with<F>(
+        &self,
+        data: ArrayView2<'_, f64>,
+        observer: F,
+    ) -> Result<Array1<i32>, ClusterError>
+    where
+        F: FnMut(&Progress) -> ControlFlow<()>,
+    {
+        Ok(self.fit_with(data, observer)?.into_labels())
     }
 }

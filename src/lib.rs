@@ -43,7 +43,9 @@ pub use metric::{DistanceError, DistanceMetric};
 
 pub mod cluster;
 mod pairwise;
+mod progress;
 pub mod projection;
+pub use progress::{Phase, Progress, Restart, Total};
 
 /// Internal functions that raso's own integration tests call directly.
 ///
