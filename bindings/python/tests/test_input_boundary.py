@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import importlib
 import os
+from types import ModuleType
 
 import numpy as np
 import pytest
@@ -30,6 +31,16 @@ from raso import (
     SpectralEmbedding,
     TruncatedSVD,
 )
+
+
+def optional(module: str) -> ModuleType:
+    """Import ``module``, or skip; with RASO_REQUIRE_OPTIONAL=1 (make and CI),
+    a missing pandas, polars or SciPy fails instead, so these cases cannot
+    silently stop running."""
+    if os.environ.get("RASO_REQUIRE_OPTIONAL") == "1":
+        return importlib.import_module(module)
+    return pytest.importorskip(module)
+
 
 RNG = np.random.default_rng(0)
 X = np.vstack([RNG.normal(c, 0.5, (10, 3)) for c in (0.0, 1.5, 3.0)])
@@ -70,7 +81,7 @@ def _object_with(arr: np.ndarray, element: object) -> np.ndarray:
 
 
 def _sparse(arr: np.ndarray) -> object:
-    sparse = pytest.importorskip("scipy.sparse")
+    sparse = optional("scipy.sparse")
     if arr.ndim != 2:
         pytest.skip("sparse matrices are 2-D")
     return sparse.csr_matrix(arr)
@@ -81,6 +92,7 @@ STRINGS = "String data is not supported"
 DATES = "Datetime and timedelta data is not supported"
 MASKED = "Masked arrays are not supported, whether or not any value is masked"
 SPARSE = "Sparse matrices are not supported"
+BYTES = "Bytes and byte buffers are not supported"
 
 BAD = {
     "complex": (lambda a: a + 1j, COMPLEX),
@@ -96,7 +108,7 @@ BAD = {
         DATES,
     ),
     "numeric-strings": (lambda a: a.astype(str), STRINGS),
-    "bytes": (lambda a: a.astype("S32"), STRINGS),
+    "bytes": (lambda a: a.astype("S32"), BYTES),
     "object-string": (lambda a: _object_with(a, "1.5"), STRINGS),
     "sparse": (_sparse, SPARSE),
 }
@@ -219,13 +231,6 @@ def test_initial_arrays_reject_and_name_the_parameter(
 # --- Valid input converts exactly as before -----------------------------------------
 
 
-def _pandas():
-    """pandas, or a skip; with RASO_REQUIRE_PANDAS set (CI), missing pandas fails."""
-    if os.environ.get("RASO_REQUIRE_PANDAS") == "1":
-        return importlib.import_module("pandas")
-    return pytest.importorskip("pandas")
-
-
 def test_valid_numeric_kinds_convert_as_float64() -> None:
     ints = np.arange(30 * 3).reshape(30, 3) % 7
     reference = PCA().fit_transform(ints.astype(np.float64))
@@ -245,7 +250,7 @@ def test_valid_numeric_kinds_convert_as_float64() -> None:
 
 
 def test_a_numeric_dataframe_converts_as_its_values() -> None:
-    pd = _pandas()
+    pd = optional("pandas")
     frame = pd.DataFrame(X, columns=["a", "b", "c"])
     np.testing.assert_array_equal(PCA().fit_transform(frame), PCA().fit_transform(X))
 
@@ -255,7 +260,7 @@ def test_missing_values_are_a_value_error() -> None:
     with_none[0, 0] = None
     with pytest.raises(ValueError):
         PCA().fit(with_none)
-    pd = _pandas()
+    pd = optional("pandas")
     frame = pd.DataFrame(
         {"a": pd.array([1, None, 3] * 10, dtype="Int64"), "b": X[:, 0]}
     )

@@ -101,13 +101,13 @@ test-browser: test-web
 
 test-python:
 	cd bindings/python && uvx maturin build --release --locked --out wheels
-	cd bindings/python && RASO_REQUIRE_PANDAS=1 uv run --isolated --no-project --with wheels/*.whl --with pytest --with scikit-learn --with pandas pytest tests/
+	cd bindings/python && RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with wheels/*.whl --with pytest --with scikit-learn --with pandas --with polars pytest tests/
 
 check-dist:
 	rm -rf bindings/python/dist
 	cd bindings/python && uvx maturin sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
-	RASO_REQUIRE_PANDAS=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas pytest bindings/python/tests/
+	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas --with polars pytest bindings/python/tests/
 
 # Pre-release check: run the full CI matrix (including macOS and all wheels)
 # on main (or REF=<branch>) and wait for it to pass before tagging.

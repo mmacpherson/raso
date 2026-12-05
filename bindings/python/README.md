@@ -19,9 +19,15 @@ pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
 
 Inputs are dense array-like matrices of booleans, integers or floats, converted
-to float64 (integers above 2**53 round to the nearest float64). Complex,
-masked, datetime, timedelta, string and sparse inputs raise `ValueError`
-rather than being converted with a loss. All fifteen estimators follow
+to float64 (integers above 2**53 round to the nearest float64). Object arrays
+are accepted only if every element is a real number (`numbers.Real` or a NumPy
+bool, integer or float) or missing (`None`, `pd.NA`, then rejected as
+non-finite). Buffers and `memoryview`s are accepted in numeric formats only;
+bytes, `bytearray`s and views of them are refused, not read as byte codes.
+Everything else raises `ValueError` rather than being converted with a loss:
+complex numbers, masked arrays (anywhere, masked values or not), datetimes and
+timedeltas, strings, nested arrays, sparse matrices, and non-numeric polars
+columns. All fifteen estimators follow
 scikit-learn's estimator protocol (`fit`, `get_params`, `set_params`,
 `sklearn.base.clone`, `__sklearn_tags__`, fitted attributes that exist only
 after fitting); projections add `fit_transform`, and `PCA`, `PPCA`,
