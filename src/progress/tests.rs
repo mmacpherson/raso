@@ -1017,3 +1017,56 @@ fn a_continue_never_latches() {
     }
     assert_eq!(log, [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]);
 }
+
+// Work after a stop: the latch makes these invisible through the public API,
+// so they are checked on the internals directly.
+
+#[test]
+fn row_blocks_stop_after_the_block_that_was_stopped() {
+    use super::{Checkpoints, Halt, ROW_BLOCK, Watch, in_row_blocks};
+    let mut blocks = 0;
+    let mut checkpoints = Checkpoints::new(Watch(|p: &Progress| {
+        if p.step == 1 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }));
+    checkpoints
+        .enter(Phase::Neighbors, Total::Exact(3))
+        .expect("entry continues");
+    let result = in_row_blocks(&mut checkpoints, 3 * ROW_BLOCK, |_| blocks += 1);
+    assert_eq!(result, Err(Halt));
+    assert_eq!(blocks, 1);
+}
+
+#[test]
+fn a_nested_kmeans_stop_after_an_iteration_is_a_halt_not_a_model() {
+    use super::{Checkpoints, Inner, Watch};
+    use crate::cluster::kmeans::Role;
+    let x = blobs();
+    let est = KMeans::new().n_clusters(3).n_init(1).tol(0.0);
+    let mut checkpoints = Checkpoints::new(Watch(|p: &Progress| {
+        // The Lloyd loop reports as Initialization when nested.
+        if p.segment == 1 && p.step == 1 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }));
+    let result = est.fit_observed(x.view(), &mut checkpoints, Role::Nested);
+    assert!(matches!(result, Err(Inner::Halt)), "{result:?}");
+    // The same stop in a plain fit keeps the iteration it completed.
+    let mut checkpoints = Checkpoints::new(Watch(|p: &Progress| {
+        if p.segment == 1 && p.step == 1 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }));
+    let model = est
+        .fit_observed(x.view(), &mut checkpoints, Role::Fit)
+        .expect("a completed iteration is a model");
+    assert!(model.stopped_early());
+    assert_eq!(model.n_iter(), 1);
+}

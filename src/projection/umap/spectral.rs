@@ -496,6 +496,9 @@ fn block_largest<O: Observe>(
             h[[k, i]] = v;
         }
     };
+    // The segment opens before the first product, so a stop at its entry
+    // does no work.
+    checkpoints.enter(Phase::Eigensolver, Total::AtMost(max_restarts))?;
     let mut frontier: Vec<usize> = Vec::with_capacity(block);
     let mut first = start.into_iter();
     for _ in 0..block {
@@ -508,7 +511,6 @@ fn block_largest<O: Observe>(
         }
     }
 
-    checkpoints.enter(Phase::Eigensolver, Total::AtMost(max_restarts))?;
     for _ in 0..max_restarts {
         // Expand block by block until the basis holds m vectors. `stalled`
         // records an expansion that found no new direction before the basis
@@ -1253,6 +1255,142 @@ mod tests {
         let (n, labels) = connected_components(&Csr::from_rows(rows));
         assert_eq!(n, 3);
         assert_eq!(labels, vec![0, 1, 1, 0, 2]);
+    }
+
+    // A stop inside any solver is `Err(Halt)`: never a fallback, and no work
+    // after it. The latch hides these from the public API (the next
+    // checkpoint would halt anyway), so they are checked here.
+
+    /// An observer that breaks at its `stop_at`-th event, counting calls.
+    fn break_at(
+        stop_at: usize,
+        calls: &Cell<usize>,
+    ) -> Checkpoints<
+        crate::progress::Watch<impl FnMut(&crate::Progress) -> std::ops::ControlFlow<()> + '_>,
+    > {
+        Checkpoints::new(crate::progress::Watch(move |_: &crate::Progress| {
+            calls.set(calls.get() + 1);
+            if calls.get() == stop_at {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        }))
+    }
+
+    use std::cell::Cell;
+
+    /// The normalized adjacency of a ring, as `block_largest` applies it.
+    fn ring_apply(n: usize, products: &Cell<usize>) -> impl Fn(&[f64], &mut [f64]) + '_ {
+        move |x: &[f64], y: &mut [f64]| {
+            products.set(products.get() + 1);
+            for i in 0..n {
+                y[i] = 0.5 * (x[(i + n - 1) % n] + x[(i + 1) % n]);
+            }
+        }
+    }
+
+    #[test]
+    fn block_solver_stops_at_its_entry() {
+        let (calls, products) = (Cell::new(0), Cell::new(0));
+        let apply = ring_apply(200, &products);
+        let result = block_largest(200, &apply, None, 3, None, &mut break_at(1, &calls));
+        assert_eq!(result, Err(Halt));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(products.get(), 0, "no product after a stop at entry");
+    }
+
+    #[test]
+    fn block_solver_stops_after_a_unit_without_more_products() {
+        let (calls, products) = (Cell::new(0), Cell::new(0));
+        let at_break = Cell::new(None);
+        let apply = ring_apply(200, &products);
+        let mut checkpoints = Checkpoints::new(crate::progress::Watch(|_: &crate::Progress| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                at_break.set(Some(products.get()));
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        }));
+        let result = block_largest(200, &apply, None, 3, None, &mut checkpoints);
+        assert_eq!(result, Err(Halt));
+        assert_eq!(calls.get(), 2);
+        assert_eq!(
+            Some(products.get()),
+            at_break.get(),
+            "products ran after the stop"
+        );
+    }
+
+    #[test]
+    fn a_stop_in_the_whole_graph_solve_is_not_a_fallback() {
+        let calls = Cell::new(0);
+        let mut fell_back = false;
+        let mut rng = ChaCha8Rng::seed_from_u64(0);
+        let result = spectral_layout_observed(
+            None,
+            &ring(20),
+            2,
+            &mut rng,
+            &mut fell_back,
+            &mut break_at(1, &calls),
+        );
+        assert_eq!(result, Err(Halt));
+        assert!(!fell_back);
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn a_stop_in_a_component_solve_is_not_a_fallback() {
+        // Two rings of 20: two components, each laid out by the dense solver.
+        let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+        for offset in [0, 20] {
+            for i in 0..20 {
+                rows.push(vec![
+                    (offset + (i + 19) % 20, 1.0),
+                    (offset + (i + 1) % 20, 1.0),
+                ]);
+            }
+        }
+        let graph = Csr::from_rows(rows);
+        assert_eq!(connected_components(&graph).0, 2);
+        let calls = Cell::new(0);
+        let mut fell_back = false;
+        let mut rng = ChaCha8Rng::seed_from_u64(0);
+        let result = spectral_layout_observed(
+            None,
+            &graph,
+            2,
+            &mut rng,
+            &mut fell_back,
+            &mut break_at(1, &calls),
+        );
+        assert_eq!(result, Err(Halt));
+        assert!(!fell_back);
+    }
+
+    #[test]
+    fn a_stop_in_the_centroid_solve_is_not_a_fallback() {
+        // Six components (more than 2 * dim), so their centroids are embedded.
+        let data = Array2::from_shape_fn((12, 2), |(i, j)| (i / 2) as f64 * 3.0 + j as f64);
+        let labels: Vec<usize> = (0..12).map(|i| i / 2).collect();
+        let calls = Cell::new(0);
+        let mut fell_back = false;
+        let mut rng = ChaCha8Rng::seed_from_u64(0);
+        let result = component_layout_observed(
+            Some((data.view(), DistanceMetric::Euclidean)),
+            6,
+            &labels,
+            2,
+            &mut rng,
+            &mut fell_back,
+            &mut break_at(1, &calls),
+        );
+        assert_eq!(result, Err(Halt));
+        assert!(!fell_back);
+        assert_eq!(calls.get(), 1);
     }
 }
 
