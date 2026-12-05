@@ -9,6 +9,7 @@ import datetime
 import importlib
 import inspect
 import os
+import pickle
 import subprocess
 import sys
 import textwrap
@@ -21,7 +22,7 @@ import numpy as np
 import pytest
 
 from raso import PCA, KMeans
-from raso._input import as_f64
+from raso._input import as_2d_f64, as_f64
 
 COMPLEX = "Complex data is not supported"
 DATES = "Datetime and timedelta data is not supported"
@@ -700,3 +701,67 @@ def test_a_list_nested_beyond_numpys_dimension_limit_is_refused_by_depth() -> No
             deep = [deep]
         with pytest.raises(ValueError, match="more than 64 levels"):
             as_f64(deep)
+
+
+# --- Codex's final check at 85065af ------------------------------------------------
+
+
+def view_chain(base: object, depth: int) -> list[memoryview]:
+    """``depth`` memoryviews, each of a PickleBuffer of the previous one."""
+    views = [memoryview(base)]  # ty: ignore[invalid-argument-type]
+    for _ in range(depth):
+        views.append(memoryview(pickle.PickleBuffer(views[-1])))
+    return views
+
+
+def release(views: list[memoryview]) -> None:
+    # Released in reverse, and no exception keeps them: a PickleBuffer over a
+    # memoryview collected in a reference cycle crashes CPython 3.11.
+    for view in reversed(views):
+        view.release()
+
+
+def test_a_deep_chain_of_view_owners_converts() -> None:
+    plain = np.arange(4.0).reshape(2, 2)
+    views = view_chain(plain, 1100)
+    try:
+        np.testing.assert_array_equal(as_2d_f64(views[-1]), plain)
+    finally:
+        release(views)
+
+
+@pytest.mark.parametrize(
+    ("base", "message"),
+    [
+        (np.ma.masked_array(np.ones((2, 2)), mask=[[0, 1], [0, 0]]), MASKED),
+        (memoryview(bytearray(32)).cast("d", [2, 2]), "byte buffers"),
+    ],
+    ids=["masked", "bytes"],
+)
+def test_a_refused_owner_at_the_bottom_of_a_deep_chain_is_refused(
+    base: object, message: str
+) -> None:
+    views = view_chain(base, 1100)
+    caught = ""
+    try:
+        as_2d_f64(views[-1])
+    except ValueError as error:
+        caught = str(error)
+    finally:
+        release(views)
+    assert message in caught
+
+
+@pytest.mark.parametrize("ndim", [33, 64])
+def test_an_object_array_beyond_32_dimensions_converts_or_is_a_value_error(
+    ndim: int,
+) -> None:
+    ones = np.ones((1,) * ndim, dtype=object)
+    assert as_f64(ones).ndim == ndim
+    words = np.full((1,) * ndim, "x", dtype=object)
+    with pytest.raises(ValueError, match="String data is not supported"):
+        as_f64(words)
+    holder = np.empty((1,) * ndim, dtype=object)
+    holder[(0,) * ndim] = np.full((1,) * 33, "x", dtype=object)
+    with pytest.raises(ValueError, match="String data is not supported"):
+        as_f64(holder)

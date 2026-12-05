@@ -179,23 +179,32 @@ def _is_sequence(value: object) -> bool:
 
 
 def _check_view(view: memoryview, name: str) -> None:
-    """Accept numeric formats only, and check the owner of the memory too."""
-    fmt = view.format.lstrip("@=<>!")
-    if fmt in _COMPLEX_FORMATS:
-        raise ValueError(_COMPLEX + _where(name))
-    if fmt in _TEXT_FORMATS:
-        raise ValueError(_BYTES + _where(name))
-    if fmt not in _NUMERIC_FORMATS:
-        raise ValueError(
-            f"{name} must be a numeric array, not a buffer of format {fmt!r}"
-        )
-    owner = view.obj
-    if isinstance(owner, (bytes, bytearray)):
-        raise ValueError(_BYTES + _where(name))
-    if _is_masked(owner):
-        raise ValueError(_MASKED + _where(name))
-    if isinstance(owner, memoryview) and owner is not view:
-        _check_view(owner, name)
+    """Accept numeric formats only, and check the owners of the memory too.
+
+    A view's owner may itself be a view, to any depth (a view of a
+    PickleBuffer of a view ...): the chain is walked in a loop, not by
+    recursion, and an owner already seen ends it. Ownership depth is not
+    dimensionality, so the scan's 64-level limit does not apply.
+    """
+    seen: set[int] = set()
+    current: memoryview | None = view
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        fmt = current.format.lstrip("@=<>!")
+        if fmt in _COMPLEX_FORMATS:
+            raise ValueError(_COMPLEX + _where(name))
+        if fmt in _TEXT_FORMATS:
+            raise ValueError(_BYTES + _where(name))
+        if fmt not in _NUMERIC_FORMATS:
+            raise ValueError(
+                f"{name} must be a numeric array, not a buffer of format {fmt!r}"
+            )
+        owner = current.obj
+        if isinstance(owner, (bytes, bytearray)):
+            raise ValueError(_BYTES + _where(name))
+        if _is_masked(owner):
+            raise ValueError(_MASKED + _where(name))
+        current = owner if isinstance(owner, memoryview) else None
 
 
 def _check_polars(value: object, name: str) -> None:
@@ -427,7 +436,7 @@ def _element_error(element: object, name: str) -> ValueError:  # noqa: PLR0911 o
             # Name what the nested array holds, if it is not a number.
             # One level only: an array inside it (even the array itself, in a
             # cycle) is reported as an array, not walked into.
-            for inner in base.flat:
+            for inner in base.ravel():
                 if isinstance(inner, np.ndarray):
                     break
                 if not _is_real(inner) and not _missing(inner):
@@ -457,7 +466,9 @@ def _real_objects(raw: np.ndarray, name: str) -> NDArray[np.float64]:
     """Convert an object array of real numbers (and missing values) to float64."""
     out = np.empty(raw.shape, dtype=np.float64)
     flat = out.reshape(-1)
-    for index, element in enumerate(raw.flat):
+    # ravel, not .flat: NumPy's flat iterator stops at 32 dimensions
+    # (RuntimeError), and an array may have up to 64.
+    for index, element in enumerate(raw.ravel()):
         # Every mapping is refused, even one that is also a number.
         if isinstance(element, Mapping):
             raise _mapping_error(element, name)
