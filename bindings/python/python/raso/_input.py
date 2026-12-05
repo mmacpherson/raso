@@ -84,6 +84,10 @@ _ARRAY_PROTOCOLS = ("__array__", "__array_interface__", "__array_struct__")
 # Element types a sequence may hold without a per-element look: their kind
 # survives NumPy's conversion and is judged there.
 _PLAIN = frozenset({float, int, bool, str, complex})
+# NumPy's dimension limit (NPY_MAXDIMS): a deeper nesting cannot be an array.
+# The scan refuses at this depth itself, so a self-containing list, or one
+# nested 100,000 deep, never recurses as far as the interpreter's limits.
+_MAX_DEPTH = 64
 # Element types the scan's per-item check skips: exactly these classes, the
 # plain Python ones and NumPy's own scalar types. A subclass of any of them
 # takes the full classification, where a Mapping is refused first.
@@ -214,8 +218,17 @@ def _check_polars(value: object, name: str) -> None:
         raise ValueError(f"{name} has a column of type {dtype}, which is not numeric")
 
 
-def _scan(sequence: object, name: str) -> None:
-    """Refuse what NumPy would flatten out of a sequence without a trace."""
+def _scan(sequence: object, name: str, depth: int = 1) -> None:
+    """Refuse what NumPy would flatten out of a sequence without a trace.
+
+    ``depth`` is this sequence's nesting level, the outermost being 1.
+    """
+    if depth > _MAX_DEPTH:
+        raise ValueError(
+            f"{name} is nested too deeply to be an array: more than "
+            f"{_MAX_DEPTH} levels, NumPy's dimension limit (a container that "
+            "contains itself?)"
+        )
     try:
         items: Sequence[object] = (
             cast("Sequence[object]", sequence)
@@ -232,20 +245,26 @@ def _scan(sequence: object, name: str) -> None:
         raise ValueError(
             f"{name}: cannot inspect a {type(sequence).__name__} container: {e}"
         ) from e
+    inline = depth < _MAX_DEPTH
     for item in items:
         # A row of plain numbers needs nothing more: checked here, inline.
-        if type(item) in (list, tuple) and (
-            set(map(type, cast("Sequence[object]", item))) <= _PLAIN
+        if (
+            inline
+            and type(item) in (list, tuple)
+            and set(map(type, cast("Sequence[object]", item))) <= _PLAIN
         ):
             continue
-        _check_item(item, name)
+        _check_item(item, name, depth)
 
 
-def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch per kind
-    """Refuse an element that NumPy would merge into its neighbours silently."""
+def _check_item(item: object, name: str, depth: int) -> None:  # noqa: PLR0912 one branch per kind
+    """Refuse an element that NumPy would merge into its neighbours silently.
+
+    ``depth`` is the nesting level of the sequence that holds ``item``.
+    """
     # Rows: the common case, scanned without the classification below.
     if type(item) in (list, tuple):
-        _scan(item, name)
+        _scan(item, name, depth + 1)
         return
     # Plain numbers, NumPy scalars and strings keep their kind through the
     # conversion, where they are judged; skip them here. Other numbers (a
@@ -280,7 +299,7 @@ def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch pe
     if _is_duck_mapping(item):
         raise _mapping_error(item, name)
     if _is_sequence(item):
-        _scan(item, name)
+        _scan(item, name, depth + 1)
 
 
 def _memoryview(value: object, name: str) -> memoryview | None:

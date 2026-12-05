@@ -7,6 +7,7 @@ from __future__ import annotations
 import array
 import datetime
 import importlib
+import inspect
 import os
 import subprocess
 import sys
@@ -655,11 +656,47 @@ def test_plain_scalar_subclasses_still_convert() -> None:
     )
 
 
+def test_a_recursion_error_from_an_exporter_is_a_value_error() -> None:
+    # The rule: a RecursionError raised while classifying becomes ValueError.
+    # Raised directly, so no platform's C stack is involved.
+    class Raises:
+        def __array__(self, dtype=None, copy=None):
+            raise RecursionError("maximum recursion depth exceeded")
+
+    with pytest.raises(ValueError, match="nested too deeply") as caught:
+        as_f64(Raises())
+    assert type(caught.value) is ValueError
+
+
 def test_an_exporter_that_recurses_is_a_value_error() -> None:
+    # A real recursion, through NumPy's C code: __array__ calls np.asarray on
+    # itself, which plain np.asarray would do too, so raso is only at the top
+    # of the loop. Unbounded, it overflowed the C stack on Windows with
+    # Python 3.11 before the interpreter's limit (1000) was reached. The limit
+    # is lowered for this test to 40 frames above the current depth, well
+    # within any platform's C stack, and restored.
     class Recurses:
         def __array__(self, dtype=None, copy=None):
             return np.asarray(self)
 
-    with pytest.raises(ValueError, match="nested too deeply") as caught:
-        as_f64(Recurses())
+    previous = sys.getrecursionlimit()
+    sys.setrecursionlimit(len(inspect.stack(0)) + 40)
+    try:
+        with pytest.raises(ValueError, match="nested too deeply") as caught:
+            as_f64(Recurses())
+    finally:
+        sys.setrecursionlimit(previous)
     assert type(caught.value) is ValueError
+
+
+def test_a_list_nested_beyond_numpys_dimension_limit_is_refused_by_depth() -> None:
+    deep: list[object] = [1.0]
+    for _ in range(63):
+        deep = [deep]
+    assert as_f64(deep).ndim == 64
+    for levels in (65, 100_000):
+        deep = [1.0]
+        for _ in range(levels - 1):
+            deep = [deep]
+        with pytest.raises(ValueError, match="more than 64 levels"):
+            as_f64(deep)
