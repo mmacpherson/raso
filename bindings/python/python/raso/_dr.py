@@ -113,6 +113,18 @@ def _note(error: BaseException, name: str, failure: Exception) -> None:
         )
 
 
+def _changing(state: dict[str, object], plain: dict[str, object]) -> list[str]:
+    """Return the names that updating ``state`` with ``plain`` would change.
+
+    A function of its own, not a comprehension inside ``_publish``'s ``try``:
+    Sonnet found that on CPython 3.14 and 3.15 an exception raised by a signal
+    handler at the backward jump of a loop or inlined comprehension written
+    directly inside a ``try`` is not caught by that ``try`` (3.11 catches it),
+    while the same loop in a called function is.
+    """
+    return [k for k in plain if state.get(k, _MISSING) is not plain[k]]
+
+
 class _Estimator:
     """The sklearn estimator protocol without a mandatory sklearn dependency."""
 
@@ -174,15 +186,14 @@ class _Estimator:
             msg = f"{type(self).__name__!r} object has no __dict__ to hold {name!r}"
             raise AttributeError(msg)
         # The commit point is the dict update, judged by the names it will
-        # change: before it, at least one of them still holds its old value;
-        # after it, all hold their new ones. If it changes none (every value
-        # already there, as a small int, None or a reused array can be), the
-        # dict is the same either way, and rolling back is always consistent.
-        changing = (
-            [k for k in plain if state.get(k, _MISSING) is not plain[k]]
-            if state is not None
-            else []
-        )
+        # change, listed after the setters (one of them may have written into
+        # the dict) and just before it: before the update at least one still
+        # holds its old value, after it all hold their new ones. If it changes
+        # none (every value already there, as a small int, None or a reused
+        # array can be), the dict is the same either way, and rolling back is
+        # always consistent.
+        changing: list[str] = []
+        hooked = {k: fitted[k] for k in own}
         # Hold every replaced value until publication is complete, so that no
         # finaliser can run part way through it and see a mix. ``done`` holds
         # those replaced through setters.
@@ -190,8 +201,9 @@ class _Estimator:
         done: list[tuple[str, object]] = []
         try:
             if own:
-                _set_one_by_one(self, {k: fitted[k] for k in own}, done)
+                _set_one_by_one(self, hooked, done)
             if plain and state is not None:
+                changing = _changing(state, plain)
                 replaced.extend(state[k] for k in plain if k in state)
                 state.update(plain)
         except BaseException as error:
