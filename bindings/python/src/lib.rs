@@ -539,8 +539,25 @@ fn _tsne_fit_transform<'py>(
 /// the fit early.
 type TsneFitTuple<'py> = (Bound<'py, PyArray2<f64>>, f64, usize, bool);
 
+/// Fill the numpy crate's lazily initialised caches now, at import, so no
+/// fit ever does it. The first use of its array API runs Python code (a
+/// NumPy version check), and the crate unwraps that step's error with
+/// `expect`: a signal there would surface from a fit as a `PanicException`.
+/// Here the one step that runs Python code goes through
+/// `get_array_module`, which returns its error: a signal during it makes the
+/// import raise `KeyboardInterrupt`, and a later import tries again. The
+/// remaining steps (the array API capsule, the borrow-checking capsule) run
+/// no Python code once that cache is filled.
+fn warm_numpy(py: Python<'_>) -> PyResult<()> {
+    numpy::get_array_module(py)?;
+    let warm = numpy::PyArray1::<f64>::zeros(py, 1, false);
+    drop(numpy::PyArrayMethods::readonly(&warm));
+    Ok(())
+}
+
 #[pymodule]
 fn _raso(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    warm_numpy(m.py())?;
     progress::register(m)?;
     dr_suite::register(m)?;
     cluster::register(m)?;

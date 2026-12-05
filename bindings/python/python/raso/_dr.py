@@ -33,6 +33,59 @@ if TYPE_CHECKING:
     from sklearn.utils import Tags
 
 
+_MISSING = object()
+
+
+def _data_descriptors(cls: type, fitted: dict[str, object]) -> list[str]:
+    """Return the fitted names that ``cls`` defines as data descriptors.
+
+    Python's own rule: the first class in the MRO that defines the name
+    decides, and a data descriptor is one whose type has ``__set__`` or
+    ``__delete__`` (a slot, a property).
+    """
+    found = []
+    for name in fitted:
+        for klass in cls.__mro__:
+            attribute = vars(klass).get(name, _MISSING)
+            if attribute is _MISSING:
+                continue
+            kind = type(attribute)
+            if hasattr(kind, "__set__") or hasattr(kind, "__delete__"):
+                found.append(name)
+            break
+    return found
+
+
+def _set_through_descriptors(
+    obj: object, values: dict[str, object]
+) -> list[tuple[str, object]]:
+    """Set ``values`` through their setters, in order; return what they replaced.
+
+    If a setter raises, the names already set are restored through the same
+    setters, and the error propagates.
+    """
+    done: list[tuple[str, object]] = []
+    try:
+        for name, value in values.items():
+            try:
+                previous = getattr(obj, name)
+            except Exception:
+                previous = _MISSING
+            setattr(obj, name, value)
+            done.append((name, previous))
+    except BaseException:
+        for name, previous in reversed(done):
+            try:
+                if previous is _MISSING:
+                    delattr(obj, name)
+                else:
+                    setattr(obj, name, previous)
+            except Exception:
+                pass
+        raise
+    return done
+
+
 class _Estimator:
     """The sklearn estimator protocol without a mandatory sklearn dependency."""
 
@@ -62,14 +115,39 @@ class _Estimator:
         return as_2d_f64(X)
 
     def _publish(self, fitted: dict[str, object]) -> None:
-        """Commit a fit's attributes in one step.
+        """Commit a fit's attributes; always a fit's last step.
 
-        A fit computes every new attribute first, then publishes them with
-        this single ``dict.update``: a C-level call, so a signal cannot land
-        between two assignments and leave a mix of old and new state.
-        Publication is always a fit's last step.
+        Attributes stored in the instance dict are published by one
+        ``dict.update`` while this method holds a reference to every value it
+        replaces, so no old value is destroyed during the update: a finaliser
+        (``__del__``) of a replaced value runs only afterwards, when the
+        estimator is entirely new. At every point where Python code can run in
+        the fitting thread, those attributes are all old or all new.
+
+        A fitted name that a subclass declares as a data descriptor (a slot,
+        a property) is published through its setter, one at a time, before
+        the dict update. If a setter raises, the names already set are
+        restored through the same setters, nothing else has changed, and the
+        error propagates.
         """
-        vars(self).update(fitted)
+        own = _data_descriptors(type(self), fitted)
+        plain = {k: v for k, v in fitted.items() if k not in own}
+        state = getattr(self, "__dict__", None)
+        if plain and state is None:
+            # Refuse before any setter runs, so nothing has changed.
+            name = next(iter(plain))
+            msg = f"{type(self).__name__!r} object has no __dict__ to hold {name!r}"
+            raise AttributeError(msg)
+        # Hold every replaced value until publication is complete, so that no
+        # finaliser can run part way through it and see a mix.
+        replaced: list[object] = []
+        if own:
+            replaced.extend(_set_through_descriptors(self, {k: fitted[k] for k in own}))
+        if plain and state is not None:
+            replaced.extend(state[k] for k in plain if k in state)
+            state.update(plain)
+        # Finalisers of replaced values run here, when publication is complete.
+        del replaced
 
     def _fitted(self) -> None:
         # With scikit-learn installed this raises its NotFittedError, which

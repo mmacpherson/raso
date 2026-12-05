@@ -33,6 +33,19 @@ raises `raso.Interrupted`; after one, the fit returns it with `stopped_early_`
 true. A fit commits its attributes only if it succeeds, and Ctrl-C stops a fit
 on the main thread at its next checkpoint.
 
+Publication is a fit's last step. Fitted attributes stored in the instance dict
+change in one step: at every point where Python code can run in the fitting
+thread, including a signal handler and a finaliser (`__del__`) of a value the fit
+replaces, they are all old or all new.
+An exception raised inside such a finaliser is unraisable by Python's rules
+(reported through `sys.unraisablehook`) and does not fail the fit. A subclass
+that declares a fitted name as a slot or property receives it through its
+setter; those setters run one at a time, before the dict update, and if one
+raises, the names already set are restored and the fit raises.
+
+Ctrl-C during `import raso` makes the import raise `KeyboardInterrupt`; importing
+again works. (The import initialises the NumPy C API, so no fit does.)
+
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
 method semantics, complexity, feature flags, and the interactive WebAssembly demo.
 
