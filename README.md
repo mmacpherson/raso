@@ -173,15 +173,30 @@ In Python, `fit`, `fit_transform` and `fit_predict` take `callback=`, called wit
 ```python
 from tqdm import tqdm
 
-bar = tqdm()
+with tqdm() as bar:
 
-def on_progress(p: raso.Progress) -> None:
-    if p.phase == "optimization":
-        bar.total = p.total
-        bar.n = p.step
-        bar.refresh()
+    def on_progress(p: raso.Progress) -> None:
+        if p.phase == "optimization":
+            if p.step == 0:  # a new segment, such as k-means' next restart
+                bar.reset(total=p.total)
+            bar.n = p.step
+            bar.refresh()
 
-model = raso.UMAP(n_epochs=500).fit(X, callback=on_progress)
+    model = raso.UMAP(n_epochs=500).fit(X, callback=on_progress)
+```
+
+Each segment opens with a `step == 0` event, so `bar.reset(total=p.total)` there starts the bar again when a fit has more than one segment, such as each restart of `KMeans` or `GaussianMixture`. To stop after a time budget:
+
+```python
+import time
+from typing import Literal
+
+deadline = time.monotonic() + 5.0
+
+def stop_after(p: raso.Progress) -> Literal["stop"] | None:
+    return "stop" if time.monotonic() >= deadline else None
+
+model = raso.UMAP(n_epochs=500).fit(X, callback=stop_after)
 ```
 
 - **Return values are strict:** `None` continues, exactly `"stop"` stops, and anything else raises `TypeError` (so `lambda p: bar.update(1)`, which returns `True`, is an error rather than a silent stop). An `async def` callback is rejected before the fit starts.

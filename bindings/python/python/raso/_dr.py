@@ -120,7 +120,9 @@ def _changing(state: dict[str, object], plain: dict[str, object]) -> list[str]:
     Sonnet found that on CPython 3.14 and 3.15 an exception raised by a signal
     handler at the backward jump of a loop or inlined comprehension written
     directly inside a ``try`` is not caught by that ``try`` (3.11 catches it),
-    while the same loop in a called function is.
+    while the same loop in a called function is. This is CPython issue
+    130279 (https://github.com/python/cpython/issues/130279): the loop's
+    backward jump can sit outside the ``try``'s exception-table range.
     """
     return [k for k in plain if state.get(k, _MISSING) is not plain[k]]
 

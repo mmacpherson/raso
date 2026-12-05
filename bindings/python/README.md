@@ -30,9 +30,10 @@ its values. Buffers and `memoryview`s are accepted in numeric formats only;
 bytes, `bytearray`s and views of them are refused, not read as byte codes.
 Everything else raises `ValueError` rather than being converted with a loss:
 complex numbers, masked arrays (anywhere, masked values or not), datetimes and
-timedeltas, strings, nested arrays, SciPy sparse matrices, and non-numeric
-polars or Arrow columns. pandas sparse columns are densified by pandas itself
-and accepted, like any numeric column.
+timedeltas, strings, nested arrays, SciPy sparse matrices, and polars or
+pyarrow tables with a date or string column (tables whose columns are all
+numeric convert). pandas sparse columns are densified by pandas itself and
+accepted, like any numeric column.
 
 raso inspects everything it can see before and after NumPy's conversion,
 including inside lists and other sequences and the owners of buffers. An

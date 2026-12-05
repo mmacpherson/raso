@@ -21,7 +21,7 @@ from types import MappingProxyType, ModuleType
 import numpy as np
 import pytest
 
-from raso import PCA, KMeans
+from raso import PCA, TSNE, KMeans
 from raso._input import as_2d_f64, as_f64
 
 COMPLEX = "Complex data is not supported"
@@ -243,6 +243,34 @@ def test_a_polars_subclass_with_a_date_column_is_refused() -> None:
     rejected(frame, DATES)
     numeric = Frame({"a": [1.0, 3.0, 5.0], "b": [2.0, 4.0, 7.0]})
     np.testing.assert_array_equal(as_f64(numeric), EXPECTED)
+
+
+def test_a_polars_string_column_is_refused() -> None:
+    pl = optional("polars")
+    frame = pl.DataFrame({"s": ["1", "2", "3"], "x": [1.0, 2.0, 3.0]})
+    rejected(frame, "X has a column of type String, which is not numeric")
+
+
+def test_numpy_variable_width_strings_get_the_string_message() -> None:
+    string_dtype = getattr(np.dtypes, "StringDType", None)
+    if string_dtype is None:
+        pytest.skip("this NumPy has no StringDType")
+    strings = np.array([["1.5", "2.0"]], dtype=string_dtype())
+    assert strings.dtype.kind == "T"
+    rejected(strings, "String data is not supported; convert it to numbers first")
+    with pytest.raises(ValueError, match=r"String data .* \(in init\)"):
+        as_f64(strings, "init")
+
+
+def test_the_2d_shape_error_names_the_parameter() -> None:
+    with pytest.raises(ValueError, match=r"^Expected a 2D array, got shape \(2,\)$"):
+        as_2d_f64([1.0, 2.0])
+    with pytest.raises(
+        ValueError, match=r"^Expected a 2D array \(in init\), got shape \(2,\)$"
+    ):
+        as_2d_f64([1.0, 2.0], "init")
+    with pytest.raises(ValueError, match=r"\(in init\)"):
+        TSNE(init=[1.0, 2.0]).fit(EXPECTED)
 
 
 def test_arrow_numeric_tables_convert_and_others_are_refused() -> None:
