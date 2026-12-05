@@ -1,0 +1,90 @@
+# Contributing to raso
+
+## Prerequisites
+
+| For | You need |
+| --- | --- |
+| the Rust library | stable Rust. 1.85 is the minimum for building the library, and CI checks it at that version; the test suite needs a newer toolchain because of dev-dependencies (proptest 1.12 requires 1.88) |
+| Python lint and tests | [uv](https://github.com/astral-sh/uv) |
+| the WebAssembly package and the demo | the `wasm32-unknown-unknown` target, [wasm-pack](https://github.com/drager/wasm-pack) 0.15.1 and [Bun](https://bun.sh) |
+| the browser test | Node and Chromium: Playwright's (`cd web && bunx playwright install chromium`) or `CHROMIUM_PATH` |
+| dependency checks | `cargo-deny` (`make lint` skips them without it) |
+| regenerating fixtures | uv, R 4.6.2 (`make fixtures-deps`) and Julia 1.13.4 |
+
+`uvx pre-commit install` adds the commit hooks.
+
+## Tests
+
+### Quick tier: while working
+
+| Command | Runs |
+| --- | --- |
+| `make test` | the Rust tests with the default features and with `--no-default-features` |
+| `make lint` | formatting, clippy and rustdoc with warnings denied, Python lint and types, the Python binding's clippy, and the MSRV and dependency checks when their tools are installed. It names any check it skips |
+| `make test-wasm` | the library builds for `wasm32-unknown-unknown` |
+
+### Full tier: before asking for review
+
+Add the targets for what you touched, and run all of them for packaging, CI or release changes.
+
+| Command | Runs |
+| --- | --- |
+| `make test-python` | builds the abi3 wheel and runs the Python tests against it |
+| `make check-dist` | builds the sdist, checks its metadata, and runs the tests against an install from it |
+| `make test-web` | builds and tests the WebAssembly package, then checks, tests and builds the demo |
+| `make test-browser` | `test-web`, then drives the built demo in Chromium |
+| `make test-deep` | the Rust tests and a regeneration check of every fixture |
+| `make semver` | API changes since the latest crates.io release |
+| `make release-check` | the whole CI matrix on `main`, or on `REF=<branch>`, on GitHub; it waits for the result |
+
+CI chooses its coverage from the files a pull request changes. A documentation-only change runs no build jobs, so check
+its links and examples yourself.
+
+## Reference fixtures
+
+The files under `tests/fixtures/` are numbers produced by reference software, and the tests compare raso with them.
+
+- Do not edit a fixture by hand. Change its generator in `tests/fixtures/generate/` and run `make fixtures`.
+  (`check_fixtures.py` lists the one input transcribed by hand.)
+- Reference packages are pinned in the generators and in `regenerate.sh`. Changing a pin is a change of reference:
+  make it on its own, and say which numbers moved and why.
+- `make fixtures-check` regenerates everything in a scratch copy and fails on any difference other than the date and
+  the interpreter version.
+- Never change a fixture or loosen a tolerance only to make a failing test pass. If raso's behaviour is meant to differ
+  from the reference, state that behaviour in a test and cite the reference.
+- Test code may be ported only from MIT, BSD or Apache licensed projects; name the source file in the test and keep
+  `THIRD_PARTY_NOTICES` current. GPL packages may only be run to produce numbers, never copied or translated.
+
+## Pull requests
+
+Add user-visible changes to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md), and anything that changes how
+0.3 code or results behave to [docs/migration-0.4.md](docs/migration-0.4.md).
+
+## Dependencies and CI actions
+
+`deny.toml` sets the allowed licences and sources for the core crate and both bindings. GitHub Actions are pinned to
+full commit SHAs with the version in a comment; Dependabot proposes updates. `dtolnay/rust-toolchain` is pinned to a
+commit of its `master` branch (its own advice, since other commits are garbage collected) and takes the toolchain as
+an input.
+
+## Releasing
+
+This checklist is the one place the release steps are written down, for all three packages.
+
+1. **Versions.** Set the same version in `Cargo.toml`, `bindings/python/pyproject.toml`,
+   `bindings/python/Cargo.toml`, `bindings/wasm/Cargo.toml` and `bindings/wasm/js/package.json`, and refresh the
+   lockfiles (`cargo check` in the root and in each binding).
+2. **Documents.** Move `Unreleased` in `CHANGELOG.md` under the new version with its date; update the comparison links.
+   Remove the notes in `README.md` and the migration guide that call the version unreleased, and update the version
+   in the install instructions and in `SECURITY.md`.
+3. **Merge** to `main`.
+4. **Check the packages' contents**: `cargo package --list`, `make check-dist`, and in `bindings/wasm/js`, after
+   `make web-wasm`, `npm pack --dry-run`.
+5. **Full CI:** `make release-check`. It prints the commit it verified.
+6. **Tag that commit** and push the tag: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`. The release workflow
+   checks the tag, runs CI again, publishes the Python distributions to PyPI and creates the GitHub release.
+   The tag check covers the **crate and Python** versions only; it does not look at the npm package's.
+7. **crates.io:** from the tagged commit, `cargo publish`. No workflow does this.
+8. **npm:** the package is not published yet (`"private": true`). Its publication steps and version check will be added
+   here with it.
+9. **Verify** the new version on PyPI, crates.io and the GitHub release.
