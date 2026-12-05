@@ -980,3 +980,40 @@ fn phase_names_are_the_shared_vocabulary() {
     );
     assert_eq!(Phase::ShortestPaths.to_string(), "shortest_paths");
 }
+
+#[test]
+fn a_stop_latches_and_the_observer_is_never_called_again() {
+    use super::{Checkpoints, Halt, Watch};
+    let mut calls = 0;
+    let mut checkpoints = Checkpoints::new(Watch(|_: &Progress| {
+        calls += 1;
+        ControlFlow::Break(())
+    }));
+    assert_eq!(
+        checkpoints.enter(Phase::Optimization, Total::AtMost(5)),
+        Err(Halt)
+    );
+    assert_eq!(checkpoints.step(), Err(Halt));
+    assert_eq!(checkpoints.step_with(Some(1.0)), Err(Halt));
+    assert_eq!(checkpoints.enter(Phase::Tree, Total::Unknown), Err(Halt));
+    assert_eq!(calls, 1, "the observer ran after its Break");
+}
+
+#[test]
+fn a_continue_never_latches() {
+    use super::{Checkpoints, Watch};
+    let mut log = Vec::new();
+    let mut checkpoints = Checkpoints::new(Watch(|p: &Progress| {
+        log.push((p.segment, p.step));
+        ControlFlow::Continue(())
+    }));
+    for _ in 0..2 {
+        assert_eq!(
+            checkpoints.enter(Phase::Optimization, Total::Exact(2)),
+            Ok(())
+        );
+        assert_eq!(checkpoints.step(), Ok(()));
+        assert_eq!(checkpoints.step(), Ok(()));
+    }
+    assert_eq!(log, [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]);
+}
