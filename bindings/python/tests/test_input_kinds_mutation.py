@@ -11,6 +11,7 @@ import importlib
 import numbers
 import os
 import pickle
+import sys
 import types
 from types import ModuleType
 
@@ -33,6 +34,12 @@ def optional(module: str) -> ModuleType:
     if os.environ.get("RASO_REQUIRE_OPTIONAL") == "1":
         return importlib.import_module(module)
     return pytest.importorskip(module)
+
+
+def as_view(value: object) -> memoryview:
+    """A memoryview of an ndarray. NumPy's stubs for Python 3.11 do not
+    declare the buffer protocol, which ndarray implements."""
+    return memoryview(value)  # ty: ignore[invalid-argument-type]
 
 
 def rejected(value: object, message: str) -> None:
@@ -62,7 +69,7 @@ def test_buffers_with_a_byte_order_prefix_convert() -> None:
 
 @pytest.mark.parametrize("code", ["n", "N"])
 def test_size_formats_convert_when_the_owner_is_numeric(code: str) -> None:
-    raw = memoryview(np.arange(3, dtype=np.int64)).cast("B")
+    raw = as_view(np.arange(3, dtype=np.int64)).cast("B")
     view = raw.cast(code)  # ty: ignore[no-matching-overload]
     np.testing.assert_array_equal(as_f64(view), [0.0, 1.0, 2.0])
 
@@ -70,10 +77,12 @@ def test_size_formats_convert_when_the_owner_is_numeric(code: str) -> None:
 @pytest.mark.parametrize(
     "make",
     [
-        lambda: memoryview(np.arange(3, dtype=np.uint8)).cast("c"),
+        lambda: as_view(np.arange(3, dtype=np.uint8)).cast("c"),
         lambda: (ctypes.c_char * 2)(b"1", b"2"),
         lambda: ctypes.create_unicode_buffer("12"),
-        lambda: array.array("w", "12"),
+        # "w" arrived in Python 3.13; "u" is the same wide-character code
+        # before it (deprecated in 3.13).
+        lambda: array.array("w" if sys.version_info >= (3, 13) else "u", "12"),  # ty: ignore[deprecated]
     ],
     ids=["c-cast", "ctypes-char", "ctypes-wchar", "array-w"],
 )
@@ -83,7 +92,7 @@ def test_text_formats_are_named_as_bytes(make) -> None:
 
 @pytest.mark.parametrize("dtype", [np.complex64, np.clongdouble])
 def test_every_complex_format_is_named_complex(dtype) -> None:
-    rejected(memoryview(np.ones(2, dtype=dtype)), COMPLEX)
+    rejected(as_view(np.ones(2, dtype=dtype)), COMPLEX)
 
 
 def test_a_pointer_format_is_refused_as_a_format() -> None:
@@ -92,11 +101,25 @@ def test_a_pointer_format_is_refused_as_a_format() -> None:
 
 def test_a_buffer_exporter_is_inspected_like_a_memoryview() -> None:
     rejected(pickle.PickleBuffer(b"12"), BYTES)
-    rejected(pickle.PickleBuffer(masked_row()), MASKED)
+    rejected(pickle.PickleBuffer(masked_row()), MASKED)  # ty: ignore[invalid-argument-type]
 
 
 def test_a_view_nested_behind_an_exporter_is_followed() -> None:
-    rejected(pickle.PickleBuffer(memoryview(b"12")), BYTES)
+    # CPython 3.11 segfaults when the garbage collector frees a PickleBuffer
+    # that wraps a memoryview as part of a reference cycle, with or without
+    # raso (three lines: `c = [pickle.PickleBuffer(memoryview(b"12"))];
+    # c.append(c); del c; gc.collect()`; fixed in 3.12). pytest.raises keeps
+    # the exception, whose traceback frames hold the buffer, in such a cycle,
+    # so this test catches the error itself and lets it go: no cycle forms.
+    buffer = pickle.PickleBuffer(memoryview(b"12"))
+    try:
+        as_f64(buffer)
+    except ValueError as error:
+        message = str(error)
+    else:
+        message = "accepted"
+    del buffer
+    assert message.startswith(BYTES), message
 
 
 # --- Self-converting sequences and sparse names -------------------------------
@@ -226,7 +249,7 @@ def test_a_nanosecond_row_beside_a_float_row_is_refused(item) -> None:
     ("make", "message"),
     [
         (lambda: pickle.PickleBuffer(b"12"), BYTES),
-        (lambda: pickle.PickleBuffer(masked_row()), MASKED),
+        (lambda: pickle.PickleBuffer(masked_row()), MASKED),  # ty: ignore[invalid-argument-type]
     ],
     ids=["bytes", "masked"],
 )

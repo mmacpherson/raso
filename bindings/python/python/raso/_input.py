@@ -222,6 +222,8 @@ def _scan(sequence: object, name: str) -> None:
         # the common case: one pass at C speed, no per-element Python.
         if set(map(type, items)) <= _PLAIN:
             return
+    except RecursionError:
+        raise  # the caller names it: nested too deeply
     except Exception as e:
         raise ValueError(
             f"{name}: cannot inspect a {type(sequence).__name__} container: {e}"
@@ -241,9 +243,11 @@ def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch pe
     if type(item) in (list, tuple):
         _scan(item, name)
         return
-    # Numbers, NumPy scalars and strings keep their kind through the
-    # conversion, where they are judged; skip them here.
-    if isinstance(item, (numbers.Number, str, np.generic)):
+    # Plain numbers, NumPy scalars and strings keep their kind through the
+    # conversion, where they are judged; skip them here. Other numbers (a
+    # class registered as numbers.Number may also be a Mapping or convert
+    # itself) take the classification below.
+    if type(item) in (float, int, bool, complex) or isinstance(item, (str, np.generic)):
         return
     # Every mapping is refused, whatever protocols it also offers.
     if isinstance(item, Mapping):
@@ -265,15 +269,29 @@ def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch pe
     if _converts_itself(item):
         _check_kind(_base(_asanyarray(item, name), name), name)
         return
-    try:
-        view = memoryview(item)  # ty: ignore[invalid-argument-type]
-    except TypeError:
-        if _is_duck_mapping(item):
-            raise _mapping_error(item, name) from None
-        if _is_sequence(item):
-            _scan(item, name)
-    else:
+    view = _memoryview(item, name)
+    if view is not None:
         _check_view(view, name)
+        return
+    if _is_duck_mapping(item):
+        raise _mapping_error(item, name)
+    if _is_sequence(item):
+        _scan(item, name)
+
+
+def _memoryview(value: object, name: str) -> memoryview | None:
+    """Return a memoryview of ``value``, or None if it exports no buffer.
+
+    An exporter that fails in any other way is a ``ValueError``.
+    """
+    try:
+        return memoryview(value)  # ty: ignore[invalid-argument-type]
+    except TypeError:
+        return None
+    except RecursionError:
+        raise
+    except Exception as e:
+        raise ValueError(f"{name}: its buffer could not be read: {e}") from e
 
 
 def _asanyarray(value: object, name: str) -> np.ndarray:
@@ -298,7 +316,7 @@ def _base(arr: np.ndarray, name: str) -> np.ndarray:
     return np.ndarray.view(arr, np.ndarray)
 
 
-def _to_array(value: object, name: str) -> np.ndarray:  # noqa: PLR0912 one rule per kind
+def _to_array(value: object, name: str) -> np.ndarray:
     """Find what kind of thing ``value`` is, inspect it, return a base ndarray."""
     if isinstance(value, np.ndarray):
         return _base(value, name)
@@ -318,11 +336,8 @@ def _to_array(value: object, name: str) -> np.ndarray:  # noqa: PLR0912 one rule
         _check_polars(value, name)
     if _converts_itself(value):
         return _base(_asanyarray(value, name), name)
-    try:
-        view = memoryview(value)  # ty: ignore[invalid-argument-type]
-    except TypeError:
-        pass
-    else:
+    view = _memoryview(value, name)
+    if view is not None:
         _check_view(view, name)
         return _base(_asanyarray(view, name), name)
     if _is_duck_mapping(value):

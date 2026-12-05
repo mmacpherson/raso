@@ -40,6 +40,12 @@ def optional(module: str) -> ModuleType:
     return pytest.importorskip(module)
 
 
+def as_view(value: object) -> memoryview:
+    """A memoryview of an ndarray. NumPy's stubs for Python 3.11 do not
+    declare the buffer protocol, which ndarray implements."""
+    return memoryview(value)  # ty: ignore[invalid-argument-type]
+
+
 def rejected(value: object, message: str) -> None:
     with pytest.raises(ValueError, match=message) as caught:
         as_f64(value)
@@ -157,13 +163,13 @@ NUMERIC_DTYPES = [
 @pytest.mark.parametrize("dtype", NUMERIC_DTYPES, ids=lambda d: np.dtype(d).name)
 def test_every_numeric_memoryview_format_converts(dtype) -> None:
     source = (np.arange(6).reshape(3, 2) % 2).astype(dtype)
-    view = memoryview(source)
+    view = as_view(source)
     np.testing.assert_array_equal(as_f64(view), source.astype(np.float64))
 
 
 def test_a_long_double_memoryview_converts() -> None:
     # F5: format "g" where the platform exports long double.
-    view = memoryview(np.ones((2, 2), dtype=np.longdouble))
+    view = as_view(np.ones((2, 2), dtype=np.longdouble))
     if view.format.lstrip("@=<>!") != "g":
         pytest.skip(f"this platform exports long double as {view.format!r}")
     np.testing.assert_array_equal(as_f64(view), np.ones((2, 2)))
@@ -177,15 +183,15 @@ def test_numeric_array_module_buffers_convert(code: str) -> None:
 def test_text_and_complex_buffers_are_refused() -> None:
     rejected(memoryview(b"1234"), BYTES)
     rejected(memoryview(bytearray(b"1234")).cast("B", (2, 2)), BYTES)
-    rejected(memoryview(np.ones(2, dtype=np.complex128)), COMPLEX)
+    rejected(as_view(np.ones(2, dtype=np.complex128)), COMPLEX)
 
 
 def test_a_numeric_memoryview_of_a_masked_array_is_refused() -> None:
     # F1: the format is numeric; the owner is masked.
     owner = np.ma.masked_array([[1.0, 999.0], [3.0, 4.0]], mask=[[0, 1], [0, 0]])
-    rejected(memoryview(owner), MASKED)
+    rejected(as_view(owner), MASKED)
     with pytest.raises(ValueError, match=MASKED):
-        PCA(n_components=1).fit(memoryview(owner))
+        PCA(n_components=1).fit(as_view(owner))
 
 
 # --- ndarray subclasses: the storage dtype decides ------------------------------------
@@ -373,7 +379,7 @@ def test_decimals_convert_like_large_integers_on_every_route() -> None:
     )
     np.testing.assert_array_equal(as_f64(frame), EXPECTED)
     np.testing.assert_array_equal(
-        PCA(n_components=1).fit_transform(rows),
+        PCA(n_components=1).fit_transform(rows),  # ty: ignore[invalid-argument-type]
         PCA(n_components=1).fit_transform(EXPECTED),
     )
     km = KMeans(2, init=[[Decimal(1), Decimal(2)], [Decimal(5), Decimal(7)]], n_init=1)
@@ -393,7 +399,7 @@ def test_non_finite_decimals_end_as_value_errors(special: str) -> None:
     for value in (rows, np.array(rows, dtype=object)):
         est = PCA(n_components=1)
         with pytest.raises(ValueError) as caught:
-            est.fit(value)
+            est.fit(value)  # ty: ignore[invalid-argument-type]
         assert type(caught.value) is ValueError
         assert not hasattr(est, "n_features_in_")
 
@@ -437,7 +443,7 @@ def test_every_mapping_is_refused_by_type(kind: str) -> None:
         as_f64([row, [3.0, 4.0]])
     est = PCA(n_components=1)
     with pytest.raises(ValueError, match="not a mapping"):
-        est.fit(mapping)
+        est.fit(mapping)  # ty: ignore[invalid-argument-type]
     assert not hasattr(est, "n_features_in_")
 
 
@@ -462,7 +468,7 @@ class BufferMapping(UserDict[int, object]):
     """A real Mapping that also exports a numeric buffer (F6)."""
 
     def __buffer__(self, flags: int) -> memoryview:
-        return memoryview(EXPECTED.copy())
+        return as_view(EXPECTED.copy())
 
 
 class KeyedRows(list[object]):
@@ -501,7 +507,7 @@ def test_a_sequence_with_keys_is_read_by_its_values() -> None:
         as_f64([KeyedSequence(row) for row in ROWS]), EXPECTED
     )
     np.testing.assert_array_equal(
-        PCA(n_components=1).fit_transform(KeyedRows(ROWS)),
+        PCA(n_components=1).fit_transform(KeyedRows(ROWS)),  # ty: ignore[invalid-argument-type]
         PCA(n_components=1).fit_transform(EXPECTED),
     )
 
@@ -540,3 +546,18 @@ def test_a_self_referential_object_array_is_a_value_error() -> None:
             est.fit(value)
         assert type(caught.value) is ValueError
         assert not hasattr(est, "n_features_in_")
+
+
+def test_a_failing_buffer_exporter_is_a_value_error() -> None:
+    class Fails:
+        def __buffer__(self, flags: int) -> memoryview:
+            raise BufferError("busy")
+
+    if sys.version_info < (3, 12):
+        pytest.skip("__buffer__ is a Python 3.12 protocol")
+    for value in (Fails(), [Fails(), [1.0]]):
+        with pytest.raises(
+            ValueError, match="its buffer could not be read: busy"
+        ) as caught:
+            as_f64(value)
+        assert type(caught.value) is ValueError
