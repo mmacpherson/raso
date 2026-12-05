@@ -167,6 +167,97 @@ def test_a_setter_that_raises_restores_the_names_already_set() -> None:
     np.testing.assert_allclose(est.mean_, (2.0 * X).mean(axis=0))
 
 
+THREE = ("components_", "mean_", "explained_variance_")
+
+
+def three_properties(behaviour: dict[str, Callable[[str, object], None]]) -> type:
+    """A PCA whose three fitted names are properties; ``behaviour`` maps a name
+    to a hook called after its setter stores (it may raise)."""
+
+    def stored(name: str) -> property:
+        def get(self: raso.PCA) -> object:
+            return self.__dict__["_saved_" + name]
+
+        def put(self: raso.PCA, value: object) -> None:
+            self.__dict__["_saved_" + name] = value
+            hook = behaviour.get(name)
+            if hook is not None:
+                hook(name, value)
+
+        return property(get, put)
+
+    return type("ThreeProperties", (raso.PCA,), {n: stored(n) for n in THREE})
+
+
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["first", "middle", "last"])
+def test_a_setter_that_stores_then_raises_is_rolled_back(position: int) -> None:
+    behaviour: dict[str, Callable[[str, object], None]] = {}
+    est = three_properties(behaviour)(n_components=2).fit(X)
+    order: list[str] = []
+
+    def record(name: str, _value: object) -> None:
+        order.append(name)
+
+    for n in THREE:
+        behaviour[n] = record
+    est.fit(X)  # learn the setters' order
+    target = order[position]
+    for n in THREE:
+        del behaviour[n]
+    # Refit to the old values (same input), then make the target store and raise.
+    est = three_properties(behaviour)(n_components=2).fit(X)
+    before = dict(vars(est))
+    old = {n: getattr(est, n) for n in THREE}
+
+    def store_then_raise(name: str, value: object) -> None:
+        if not any(value is v for v in old.values()):
+            raise ValueError(f"{name} stored, then refused")
+
+    behaviour[target] = store_then_raise
+    with pytest.raises(ValueError, match=f"{target} stored, then refused"):
+        est.fit(2.0 * X)
+    for n in THREE:
+        assert getattr(est, n) is old[n], n
+    assert set(vars(est)) == set(before)
+    assert all(vars(est)[k] is before[k] for k in before)
+
+
+def test_a_failing_restore_does_not_stop_the_rest_and_is_noted() -> None:
+    behaviour: dict[str, Callable[[str, object], None]] = {}
+    cls = three_properties(behaviour)
+    est = cls(n_components=2).fit(X)
+    order: list[str] = []
+    for n in THREE:
+        behaviour[n] = lambda name, _v: order.append(name)
+    est.fit(X)
+    first, middle, last = order[:3]
+    for n in THREE:
+        del behaviour[n]
+    est = cls(n_components=2).fit(X)
+    old = {n: getattr(est, n) for n in THREE}
+
+    def refuse_new(name: str, value: object) -> None:
+        if value is not old[name]:
+            raise ValueError("last setter refused")
+
+    def refuse_restore(name: str, value: object) -> None:
+        if value is old[name]:
+            raise LookupError("restore refused")
+
+    behaviour[last] = refuse_new
+    behaviour[first] = refuse_restore
+    with pytest.raises(ValueError, match="last setter refused") as caught:
+        est.fit(2.0 * X)
+    notes = getattr(caught.value, "__notes__", [])
+    assert len(notes) == 1
+    assert repr(first) in notes[0]
+    assert "LookupError: restore refused" in notes[0]
+    # The names after the failing restore were still restored. (This setter
+    # stores before refusing, so its own name holds the old value too.)
+    assert getattr(est, middle) is old[middle]
+    assert getattr(est, last) is old[last]
+
+
 def test_an_ordinary_estimator_publishes_by_one_dict_update(monkeypatch) -> None:
     from test_transaction import (  # noqa: PLC0415  # ty: ignore[import-not-found]
         ESTIMATORS,

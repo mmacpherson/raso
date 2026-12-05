@@ -61,8 +61,12 @@ def _set_through_descriptors(
 ) -> list[tuple[str, object]]:
     """Set ``values`` through their setters, in order; return what they replaced.
 
-    If a setter raises, the names already set are restored through the same
-    setters, and the error propagates.
+    If a setter raises, every name attempted so far, the failing one
+    included (a setter may store its value and then raise), is restored
+    through the same setters, in reverse order, and the original error
+    propagates. Restoration is best effort: if a setter fails while
+    restoring, the remaining names are still restored, and each such failure
+    is attached to the original error as a note.
     """
     done: list[tuple[str, object]] = []
     try:
@@ -71,17 +75,23 @@ def _set_through_descriptors(
                 previous = getattr(obj, name)
             except Exception:
                 previous = _MISSING
-            setattr(obj, name, value)
+            # Recorded before the setter runs, so a setter that stores the
+            # value and then raises is rolled back too.
             done.append((name, previous))
-    except BaseException:
+            setattr(obj, name, value)
+    except BaseException as error:
         for name, previous in reversed(done):
             try:
                 if previous is _MISSING:
-                    delattr(obj, name)
+                    if hasattr(obj, name):
+                        delattr(obj, name)
                 else:
                     setattr(obj, name, previous)
-            except Exception:
-                pass
+            except Exception as failure:
+                error.add_note(
+                    f"raso: restoring {name!r} after the failed publication also "
+                    f"failed: {type(failure).__name__}: {failure}"
+                )
         raise
     return done
 
@@ -126,9 +136,9 @@ class _Estimator:
 
         A fitted name that a subclass declares as a data descriptor (a slot,
         a property) is published through its setter, one at a time, before
-        the dict update. If a setter raises, the names already set are
-        restored through the same setters, nothing else has changed, and the
-        error propagates.
+        the dict update. If a setter raises, every name attempted is restored
+        through the same setters (best effort; see _set_through_descriptors),
+        nothing else has changed, and the error propagates.
         """
         own = _data_descriptors(type(self), fitted)
         plain = {k: v for k, v in fitted.items() if k not in own}

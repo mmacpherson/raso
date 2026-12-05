@@ -40,8 +40,11 @@ replaces, they are all old or all new.
 An exception raised inside such a finaliser is unraisable by Python's rules
 (reported through `sys.unraisablehook`) and does not fail the fit. A subclass
 that declares a fitted name as a slot or property receives it through its
-setter; those setters run one at a time, before the dict update, and if one
-raises, the names already set are restored and the fit raises.
+setter; those setters run one at a time, before the dict update. If one raises,
+every name attempted, the failing one included, is restored through the same
+setters and the fit raises that error. Restoration is best effort: if a
+subclass's setter also fails while restoring, the other names are still
+restored and that failure is attached to the error as a note.
 
 Ctrl-C during `import raso` makes the import raise `KeyboardInterrupt`; importing
 again works. (The import initialises the NumPy C API, so no fit does.)
