@@ -356,14 +356,16 @@ fn row_block() -> usize {
 }
 
 /// Observed fits take the row phases in blocks. Above one block, the result
-/// must still be that of `fit`, and each row phase must count its blocks.
+/// must still be that of `fit`, and each row phase must count its blocks. The
+/// cheapest estimator also checks the two edges of the count: exactly one
+/// block, and a third.
 #[test]
 fn row_phases_of_more_than_one_block_are_bit_identical_and_counted() {
     let block = row_block();
-    for (n, blocks) in [(block, 1), (block + 1, 2), (2 * block + 88, 3)] {
-        let x = overlapping(n, 3);
-        macro_rules! check {
-            ($name:literal, $params:expr, $($phase:ident),+) => {{
+    macro_rules! check {
+        ($name:literal, $sizes:expr, $params:expr, $($phase:ident),+) => {
+            for (n, blocks) in $sizes {
+                let x = overlapping(n, 3);
                 let params = $params;
                 let plain = format!("{:?}", params.fit(x.view()).expect($name));
                 let (r, log) = record!(params, fit_with, x);
@@ -379,32 +381,36 @@ fn row_phases_of_more_than_one_block_are_bit_identical_and_counted() {
                         (0..=blocks).map(|s| (s, Total::Exact(blocks))).collect();
                     assert_eq!(steps, wanted, "{} n={n} {phase}", $name);
                 }
-            }};
-        }
-        check!("dbscan", Dbscan::new().eps(0.9), Neighbors);
-        check!("ward", Agglomerative::new().n_clusters(3), Neighbors);
-        check!("hdbscan", Hdbscan::new(), Neighbors);
-        check!("tsne", Tsne::new().n_iter(2), Neighbors, Affinities);
-        check!(
-            "umap",
-            Umap::new().n_epochs(2).init(UmapInit::Random),
-            Neighbors
-        );
-        check!(
-            "pacmap",
-            Pacmap::new().num_iters([1, 1, 1]).init(PacmapInit::Random),
-            Neighbors,
-            Affinities
-        );
+            }
+        };
     }
+    let two = [(block + 1, 2)];
+    let edges = [(block, 1), (block + 1, 2), (2 * block + 1, 3)];
+    check!("dbscan", edges, Dbscan::new().eps(0.9), Neighbors);
+    check!("ward", two, Agglomerative::new().n_clusters(3), Neighbors);
+    check!("hdbscan", two, Hdbscan::new(), Neighbors);
+    check!("tsne", two, Tsne::new().n_iter(2), Neighbors, Affinities);
+    check!(
+        "umap",
+        two,
+        Umap::new().n_epochs(2).init(UmapInit::Random),
+        Neighbors
+    );
+    check!(
+        "pacmap",
+        two,
+        Pacmap::new().num_iters([1, 1, 1]).init(PacmapInit::Random),
+        Neighbors,
+        Affinities
+    );
 }
 
 /// The two Gram-matrix estimators solve a dense `n x n` problem afterwards, so
 /// only their row phase is run here.
 #[test]
 fn gram_matrix_rows_of_more_than_one_block_are_counted() {
-    let x = overlapping(2 * row_block() + 1, 3);
-    let wanted: Vec<_> = (0..=3).map(|s| (Phase::Neighbors, s)).collect();
+    let x = overlapping(row_block() + 1, 3);
+    let wanted: Vec<_> = (0..=2).map(|s| (Phase::Neighbors, s)).collect();
     let mut log = Vec::new();
     let mut stop_at_solver = |p: &Progress| {
         log.push((p.phase, p.step));
@@ -416,8 +422,8 @@ fn gram_matrix_rows_of_more_than_one_block_are_counted() {
     };
     let error = Mds::new().fit_with(x.view(), &mut stop_at_solver);
     assert_eq!(error.unwrap_err(), MdsError::Interrupted);
-    assert_eq!(log[..4], wanted[..]);
-    assert_eq!(log[4], (Phase::Eigensolver, 0));
+    assert_eq!(log[..3], wanted[..]);
+    assert_eq!(log[3], (Phase::Eigensolver, 0));
     log.clear();
     let mut stop_at_solver = |p: &Progress| {
         log.push((p.phase, p.step));
@@ -429,15 +435,15 @@ fn gram_matrix_rows_of_more_than_one_block_are_counted() {
     };
     let error = KernelPca::new().fit_with(x.view(), &mut stop_at_solver);
     assert_eq!(error.unwrap_err(), KernelPcaError::Interrupted);
-    assert_eq!(log[..4], wanted[..]);
-    assert_eq!(log.len(), 5);
+    assert_eq!(log[..3], wanted[..]);
+    assert_eq!(log.len(), 4);
 }
 
 /// The neighbour graph of Isomap and spectral embedding is its own row phase.
 #[test]
 fn neighbour_graph_rows_of_more_than_one_block_are_counted() {
     // A thin strip, so that the graph is connected at any block size.
-    let x = Array2::from_shape_fn((2 * row_block() + 1, 2), |(i, j)| {
+    let x = Array2::from_shape_fn((row_block() + 1, 2), |(i, j)| {
         let i = i as f64;
         if j == 0 {
             i * 0.1
@@ -463,7 +469,7 @@ fn neighbour_graph_rows_of_more_than_one_block_are_counted() {
             spectral.fit_with(x.view(), observer).map(drop)
         };
         assert_eq!(error.unwrap_err(), ManifoldError::Interrupted);
-        let mut wanted: Vec<_> = (0..=3).map(|s| (Phase::Neighbors, s)).collect();
+        let mut wanted: Vec<_> = (0..=2).map(|s| (Phase::Neighbors, s)).collect();
         wanted.push((next, 0));
         assert_eq!(log, wanted);
     }
@@ -606,6 +612,38 @@ fn a_stop_between_row_blocks_ends_the_fit_there() {
         .unwrap_err();
     assert_eq!(error, ClusterError::Interrupted);
     assert_eq!(log, [(0, 0), (0, 1)]);
+}
+
+/// Whichever checkpoint the observer breaks at, the observer is not called
+/// again and the fit answers: `Interrupted`, or a model that says it was
+/// stopped. Identical points make every solver after the row phase trivially
+/// converged, so no later checkpoint is there to catch a stop that was let
+/// through.
+#[test]
+fn a_stop_at_the_last_checkpoint_of_a_trivial_fit_is_not_lost() {
+    let x = Array2::<f64>::zeros((4, 2));
+    macro_rules! check {
+        ($name:literal, $params:expr, $error:path) => {{
+            let params = $params;
+            let (r, log) = record!(params, fit_with, x);
+            r.expect($name);
+            assert_eq!(log.last().map(|p| p.step), Some(1), "{}: {log:?}", $name);
+            for index in 0..log.len() {
+                let mut seen = 0;
+                let result = params.fit_with(x.view(), |_| {
+                    seen += 1;
+                    if seen > index {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                });
+                assert_eq!(result.map(drop), Err($error), "{} event {index}", $name);
+                assert_eq!(seen, index + 1);
+            }
+        }};
+    }
+    check!("mds", Mds::new().n_components(1), MdsError::Interrupted);
 }
 
 /// Stop after unit `k` of the first Optimization segment.
@@ -910,4 +948,49 @@ fn restart_ties_keep_the_earlier_run() {
         }
     }
     assert_eq!(orders, [true, true], "both label orders occur");
+}
+
+/// The mixture's counterpart of the k-means tie: with two far-apart triangles
+/// runs reach the same bound, bit for bit, with the components in either
+/// order. Wherever the bound is no better than the first run's, the first
+/// run's order must be the one returned, stopped or not.
+#[test]
+fn mixture_restart_ties_keep_the_earlier_run() {
+    let x = six();
+    let mut orders = [false; 2];
+    let mut ties = 0;
+    for seed in 0..32 {
+        let gmm = GaussianMixture::new()
+            .n_components(2)
+            .n_init(1)
+            .random_state(seed);
+        let first = gmm.fit(x.view()).expect("fit");
+        orders[usize::from(first.means()[[0, 0]] > first.means()[[1, 0]])] = true;
+        let same_bound =
+            |m: &GaussianMixtureModel| m.lower_bound().to_bits() == first.lower_bound().to_bits();
+        let restarted = gmm.n_init(4);
+        let (r, log) = record!(restarted, fit_with, x);
+        let full = r.expect("fit");
+        if same_bound(&full) {
+            assert_eq!(full.means(), first.means(), "seed {seed}");
+            ties += 1;
+        }
+        for run in 1..4 {
+            let last = log
+                .iter()
+                .filter(|p| p.phase == Phase::Optimization)
+                .filter(|p| p.restart.is_some_and(|r| r.index == run))
+                .map(|p| p.step)
+                .max()
+                .expect("steps");
+            let stopped = restarted
+                .fit_with(x.view(), at_run(run, last))
+                .expect("model");
+            if same_bound(&stopped) {
+                assert_eq!(stopped.means(), first.means(), "seed {seed} run {run}");
+            }
+        }
+    }
+    assert_eq!(orders, [true, true], "both component orders occur");
+    assert!(ties > 16, "{ties}");
 }
