@@ -24,6 +24,8 @@ What is this, then one rule per kind:
   count): every column must be numeric or boolean, then it converts itself;
 - an object that converts itself: converted, then the ndarray rule;
 - a buffer exporter: as a ``memoryview`` of it;
+- a mapping (``dict``, ``UserDict``, or anything NumPy would iterate by its
+  keys): refused;
 - a sequence NumPy would iterate (``list``, ``tuple``, ``UserList``,
   ``deque``, ``range``, any ``collections.abc.Sequence``, or an object with
   ``__len__`` and ``__getitem__``): every element is scanned recursively for
@@ -31,7 +33,8 @@ What is this, then one rule per kind:
   would flatten without a trace; then converted;
 - after conversion: dtype kinds b, i, u and f convert to float64; an object
   array converts only if every element is a real number (``numbers.Real``, a
-  NumPy bool, integer or float, but not datetime64 or timedelta64) or a
+  ``Decimal``, or a NumPy bool, integer or float, but not datetime64 or
+  timedelta64) or a
   missing value (``None``, ``pd.NA``) that becomes NaN and is rejected as
   non-finite. Everything else raises ``ValueError`` naming what was found.
 
@@ -42,6 +45,7 @@ optional library is imported.
 from __future__ import annotations
 
 import datetime
+import decimal
 import numbers
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -132,6 +136,21 @@ def _check_kind(arr: np.ndarray, name: str) -> None:
         raise _kind_error(arr.dtype.kind, name)
 
 
+def _is_mapping(value: object) -> bool:
+    """Tell whether ``value`` is a mapping, or something read by its keys."""
+    if isinstance(value, Mapping):
+        return True
+    cls = type(value)
+    return callable(getattr(cls, "keys", None)) and hasattr(cls, "__getitem__")
+
+
+def _mapping_error(value: object, name: str) -> ValueError:
+    return ValueError(
+        f"{name} must be a numeric array, not a mapping ({type(value).__name__}); "
+        "NumPy would read its keys"
+    )
+
+
 def _is_sequence(value: object) -> bool:
     """Tell whether NumPy would iterate ``value`` as nested data."""
     if isinstance(value, Sequence):
@@ -209,7 +228,7 @@ def _scan(sequence: object, name: str) -> None:
         _check_item(item, name)
 
 
-def _check_item(item: object, name: str) -> None:
+def _check_item(item: object, name: str) -> None:  # noqa: PLR0912 one branch per kind
     """Refuse an element that NumPy would merge into its neighbours silently."""
     # Rows: the common case, scanned without the classification below.
     if type(item) in (list, tuple):
@@ -236,6 +255,8 @@ def _check_item(item: object, name: str) -> None:
     if _converts_itself(item):
         _check_kind(_base(_asanyarray(item, name), name), name)
         return
+    if _is_mapping(item):
+        raise _mapping_error(item, name)
     try:
         view = memoryview(item)  # ty: ignore[invalid-argument-type]
     except TypeError:
@@ -291,6 +312,8 @@ def _to_array(value: object, name: str) -> np.ndarray:
     else:
         _check_view(view, name)
         return _base(_asanyarray(view, name), name)
+    if _is_mapping(value):
+        raise _mapping_error(value, name)
     if _is_sequence(value):
         try:
             _scan(value, name)
@@ -319,11 +342,13 @@ def _kind_error(kind: str, name: str) -> ValueError:
 def _is_real(element: object) -> bool:
     """Tell whether ``element`` is a real number.
 
-    NumPy's datetime64 and timedelta64 count as integers, but are not.
+    ``Decimal`` counts (it is not a ``numbers.Real``, but it rounds to float64
+    like a large integer); NumPy's datetime64 and timedelta64 count as
+    integers, but are not.
     """
-    return isinstance(element, (numbers.Real, np.bool_)) and not isinstance(
-        element, (np.datetime64, np.timedelta64)
-    )
+    return isinstance(
+        element, (numbers.Real, np.bool_, decimal.Decimal)
+    ) and not isinstance(element, (np.datetime64, np.timedelta64))
 
 
 def _missing(element: object) -> bool:

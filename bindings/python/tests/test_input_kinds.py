@@ -11,14 +11,15 @@ import os
 import subprocess
 import sys
 import textwrap
-from collections import UserList, deque
+from collections import ChainMap, OrderedDict, UserDict, UserList, deque
 from collections.abc import Sequence
-from types import ModuleType
+from decimal import Decimal
+from types import MappingProxyType, ModuleType
 
 import numpy as np
 import pytest
 
-from raso import PCA
+from raso import PCA, KMeans
 from raso._input import as_f64
 
 COMPLEX = "Complex data is not supported"
@@ -347,3 +348,101 @@ def test_mmap_rows_and_an_mmap_agree() -> None:
     # are numbers, at the top level and as rows alike.
     np.testing.assert_array_equal(as_f64(region()), [1.0, 2.0])
     np.testing.assert_array_equal(as_f64([region(), region()]), [[1.0, 2.0]] * 2)
+
+
+# --- Mike's rulings: Decimal accepted, every mapping refused --------------------------
+
+
+def _decimal_rows() -> list[list[object]]:
+    return [[Decimal(str(v)) for v in row] for row in ROWS]
+
+
+def test_decimals_convert_like_large_integers_on_every_route() -> None:
+    rows = _decimal_rows()
+    np.testing.assert_array_equal(as_f64(rows), EXPECTED)  # nested lists
+    np.testing.assert_array_equal(as_f64(UserList(rows)), EXPECTED)
+    np.testing.assert_array_equal(as_f64(np.array(rows, dtype=object)), EXPECTED)
+    mixed = [[Decimal("1"), 2.0], [3, Decimal("4")], [Decimal("5"), 7.0]]
+    np.testing.assert_array_equal(as_f64(mixed), EXPECTED)
+    # Rounds to float64, as a large integer does.
+    third = Decimal(1) / Decimal(3)
+    assert as_f64([[third]])[0, 0] == float(third)
+    pd = optional("pandas")
+    frame = pd.DataFrame(
+        {"a": [Decimal(1), Decimal(3), Decimal(5)], "b": [2.0, 4.0, 7.0]}
+    )
+    np.testing.assert_array_equal(as_f64(frame), EXPECTED)
+    np.testing.assert_array_equal(
+        PCA(n_components=1).fit_transform(rows),
+        PCA(n_components=1).fit_transform(EXPECTED),
+    )
+    km = KMeans(2, init=[[Decimal(1), Decimal(2)], [Decimal(5), Decimal(7)]], n_init=1)
+    km.fit(EXPECTED)
+    np.testing.assert_array_equal(
+        km.cluster_centers_,
+        KMeans(2, init=[[1.0, 2.0], [5.0, 7.0]], n_init=1)
+        .fit(EXPECTED)
+        .cluster_centers_,
+    )
+
+
+@pytest.mark.parametrize("special", ["NaN", "sNaN", "Infinity", "-Infinity"])
+def test_non_finite_decimals_end_as_value_errors(special: str) -> None:
+    rows = _decimal_rows()
+    rows[0][0] = Decimal(special)
+    for value in (rows, np.array(rows, dtype=object)):
+        est = PCA(n_components=1)
+        with pytest.raises(ValueError) as caught:
+            est.fit(value)
+        assert type(caught.value) is ValueError
+        assert not hasattr(est, "n_features_in_")
+
+
+class DuckMapping:
+    """keys() and __getitem__: NumPy would read it by key."""
+
+    def __init__(self, data: dict[int, object]) -> None:
+        self.data = data
+
+    def keys(self) -> object:
+        return self.data.keys()
+
+    def __getitem__(self, key: int) -> object:
+        return self.data[key]
+
+    def __len__(self) -> int:
+        return len(self.data)
+
+
+MAPPINGS = {
+    "dict": dict,
+    "OrderedDict": OrderedDict,
+    "UserDict": UserDict,
+    "ChainMap": ChainMap,
+    "MappingProxyType": MappingProxyType,
+    "duck-typed": DuckMapping,
+}
+
+
+@pytest.mark.parametrize("kind", list(MAPPINGS))
+def test_every_mapping_is_refused_by_type(kind: str) -> None:
+    mapping = MAPPINGS[kind]({0: [1.0, 2.0], 1: [3.0, 4.0]})
+    label = type(mapping).__name__
+    with pytest.raises(ValueError, match=f"not a mapping \\({label}\\)") as caught:
+        as_f64(mapping)
+    assert type(caught.value) is ValueError
+    # As a row, too: NumPy would read the keys 0 and 1 as the row.
+    row = MAPPINGS[kind]({0: 1.0, 1: 2.0})
+    with pytest.raises(ValueError, match="not a mapping"):
+        as_f64([row, [3.0, 4.0]])
+    est = PCA(n_components=1)
+    with pytest.raises(ValueError, match="not a mapping"):
+        est.fit(mapping)
+    assert not hasattr(est, "n_features_in_")
+
+
+def test_mapping_views_stay_refused() -> None:
+    data = {0: 1.0, 1: 2.0}
+    for view in (data.keys(), data.values(), data.items()):
+        with pytest.raises(ValueError):
+            as_f64(view)
