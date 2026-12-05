@@ -14,6 +14,7 @@ use crate::progress::{Checkpoints, Halt, Observe, Phase, Total, in_row_blocks, r
 
 /// Euclidean distance accumulated with `hypot`, which cannot overflow or
 /// underflow in intermediate squares for any finite coordinates.
+#[inline]
 pub(crate) fn euclidean_hypot(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     a.iter()
         .zip(b.iter())
@@ -58,37 +59,15 @@ where
     if n == 0 {
         return Ok(matrix);
     }
-    let fill_upper = |(i, row): (usize, &mut [f64])| {
-        for (j, slot) in row.iter_mut().enumerate().skip(i + 1) {
-            *slot = distance(i, j);
-        }
-    };
     let cells = matrix
         .as_slice_mut()
         .expect("freshly allocated matrix is contiguous");
-
     if O::ACTIVE {
         in_row_blocks(checkpoints, n, |rows| {
-            let block = &mut cells[rows.start * n..rows.end * n];
-            let fill = |(k, row): (usize, &mut [f64])| fill_upper((rows.start + k, row));
-            #[cfg(feature = "parallel")]
-            {
-                use rayon::prelude::*;
-                block.par_chunks_mut(n).enumerate().for_each(fill);
-            }
-            #[cfg(not(feature = "parallel"))]
-            block.chunks_mut(n).enumerate().for_each(fill);
+            fill_upper_rows(cells, rows, n, &distance);
         })?;
     } else {
-        // The unobserved path is today's code, verbatim, so that `fit`
-        // compiles to the same loop (an offset closure costs ~3% serially).
-        #[cfg(feature = "parallel")]
-        {
-            use rayon::prelude::*;
-            cells.par_chunks_mut(n).enumerate().for_each(fill_upper);
-        }
-        #[cfg(not(feature = "parallel"))]
-        cells.chunks_mut(n).enumerate().for_each(fill_upper);
+        fill_upper_rows(cells, 0..n, n, &distance);
     }
 
     for i in 0..n {
@@ -97,6 +76,33 @@ where
         }
     }
     Ok(matrix)
+}
+
+/// Fill the upper triangle of `rows` (row-major, `n` columns) with
+/// `distance`, in parallel under `parallel`. Both paths of
+/// [`symmetric_matrix_observed`] call this one function, so a block runs the
+/// same compiled loop as the single pass (a per-path closure compiled ~12%
+/// more instructions for PaCMAP's observed fit).
+#[inline(always)]
+fn fill_upper_rows<F>(cells: &mut [f64], rows: std::ops::Range<usize>, n: usize, distance: &F)
+where
+    F: Fn(usize, usize) -> f64 + Sync,
+{
+    let first = rows.start;
+    let block = &mut cells[rows.start * n..rows.end * n];
+    let fill = |(k, row): (usize, &mut [f64])| {
+        let i = first + k;
+        for (j, slot) in row.iter_mut().enumerate().skip(i + 1) {
+            *slot = distance(i, j);
+        }
+    };
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        block.par_chunks_mut(n).enumerate().for_each(fill);
+    }
+    #[cfg(not(feature = "parallel"))]
+    block.chunks_mut(n).enumerate().for_each(fill);
 }
 
 /// Total order for `(distance, index)` neighbor candidates: nearer first,

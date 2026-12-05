@@ -294,6 +294,7 @@ pub(crate) const ROW_BLOCK: usize = 4096;
 /// reporting one unit per block, inside a segment the caller has opened with
 /// `Total::Exact(row_blocks(n))`. Without an observer, it is one call over the
 /// whole range, as before.
+#[inline(always)]
 pub(crate) fn in_row_blocks<O: Observe>(
     checkpoints: &mut Checkpoints<O>,
     n: usize,

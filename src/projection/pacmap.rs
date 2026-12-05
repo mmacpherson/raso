@@ -12,7 +12,7 @@ use crate::linalg::{solver_error, symmetric_eigen_observed};
 use crate::pairwise::{euclidean_hypot, nearest_first, symmetric_matrix_observed};
 use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, Watch, row_blocks};
 use crate::projection::pca::{Pca, PcaError, SvdError, TruncatedSvd};
-use ndarray::{Array2, ArrayView2};
+use ndarray::{Array2, ArrayView2, ArrayViewMut2};
 use rand::{Rng, SeedableRng, seq::SliceRandom};
 use rand_chacha::ChaCha8Rng;
 use std::ops::ControlFlow;
@@ -408,6 +408,69 @@ impl Pacmap {
         });
         Ok((pairs, y, total))
     }
+    /// One Adam iteration: the pair gradients, the step and the re-centring.
+    /// Not generic over the observer, so `fit` and `fit_with` run the same
+    /// compiled loop (a per-observer copy compiled ~25% more instructions).
+    fn iteration(
+        &self,
+        pairs: &PairSet,
+        y: &mut Array2<f64>,
+        grad: &mut Array2<f64>,
+        adam: &mut Adam,
+        iter: usize,
+    ) -> Result<(), PacmapError> {
+        let n = y.nrows();
+        let weights = phase_weights(iter, self.num_iters);
+        grad.fill(0.0);
+        self.gradient(pairs, y.view(), grad.view_mut(), weights)?;
+        adam.step(y, grad.view(), self.learning_rate)?;
+        for mut column in y.columns_mut() {
+            let mean = column.iter().map(|v| v / n as f64).sum::<f64>();
+            for value in &mut column {
+                *value -= mean;
+            }
+        }
+        if !y.iter().all(|v| v.is_finite()) {
+            return Err(PacmapError::NumericalOverflow);
+        }
+        Ok(())
+    }
+    /// Accumulate the weighted pair gradients into `grad`. The views come by
+    /// value, so their shapes and strides stay in registers through the
+    /// stores into `grad`.
+    fn gradient(
+        &self,
+        pairs: &PairSet,
+        y: ArrayView2<'_, f64>,
+        mut grad: ArrayViewMut2<'_, f64>,
+        weights: [f64; 3],
+    ) -> Result<(), PacmapError> {
+        for (edges, kind, weight) in [
+            (&pairs.neighbors, PairKind::Neighbor, weights[0]),
+            (&pairs.mid_near, PairKind::MidNear, weights[1]),
+            (&pairs.further, PairKind::Further, weights[2]),
+        ] {
+            if weight == 0.0 {
+                continue;
+            }
+            for pair in edges.rows() {
+                let (i, j) = (pair[0], pair[1]);
+                let sq = (0..self.n_components)
+                    .map(|k| (y[[i, k]] - y[[j, k]]).powi(2))
+                    .sum::<f64>();
+                if !sq.is_finite() {
+                    return Err(PacmapError::NumericalOverflow);
+                }
+                let (_, mult) = pair_objective_gradient(sq, kind, weight);
+                for k in 0..self.n_components {
+                    let g = mult * (y[[i, k]] - y[[j, k]]);
+                    grad[[i, k]] += g;
+                    grad[[j, k]] -= g;
+                }
+            }
+        }
+        Ok(())
+    }
     /// The three Adam phases over `total` iterations from the start layout
     /// `y`, re-centring the columns after each step.
     fn optimize<O: Observe>(
@@ -417,49 +480,13 @@ impl Pacmap {
         total: usize,
         checkpoints: &mut Checkpoints<O>,
     ) -> Result<(Array2<f64>, usize, bool), PacmapError> {
-        let n = y.nrows();
         let mut adam = Adam::new(y.dim());
         let mut grad = Array2::<f64>::zeros(y.dim());
         checkpoints
             .enter(Phase::Optimization, Total::Exact(total))
             .map_err(|_| PacmapError::Interrupted)?;
         for iter in 0..total {
-            let weights = phase_weights(iter, self.num_iters);
-            grad.fill(0.0);
-            for (edges, kind, weight) in [
-                (&pairs.neighbors, PairKind::Neighbor, weights[0]),
-                (&pairs.mid_near, PairKind::MidNear, weights[1]),
-                (&pairs.further, PairKind::Further, weights[2]),
-            ] {
-                if weight == 0.0 {
-                    continue;
-                }
-                for pair in edges.rows() {
-                    let (i, j) = (pair[0], pair[1]);
-                    let sq = (0..self.n_components)
-                        .map(|k| (y[[i, k]] - y[[j, k]]).powi(2))
-                        .sum::<f64>();
-                    if !sq.is_finite() {
-                        return Err(PacmapError::NumericalOverflow);
-                    }
-                    let (_, mult) = pair_objective_gradient(sq, kind, weight);
-                    for k in 0..self.n_components {
-                        let g = mult * (y[[i, k]] - y[[j, k]]);
-                        grad[[i, k]] += g;
-                        grad[[j, k]] -= g;
-                    }
-                }
-            }
-            adam.step(&mut y, grad.view(), self.learning_rate)?;
-            for mut column in y.columns_mut() {
-                let mean = column.iter().map(|v| v / n as f64).sum::<f64>();
-                for value in &mut column {
-                    *value -= mean;
-                }
-            }
-            if !y.iter().all(|v| v.is_finite()) {
-                return Err(PacmapError::NumericalOverflow);
-            }
+            self.iteration(pairs, &mut y, &mut grad, &mut adam, iter)?;
             // A stop here keeps this iteration's recentred, finite layout.
             if checkpoints.step().is_err() {
                 return Ok((y, iter + 1, true));
@@ -738,6 +765,41 @@ fn sample_pairs<O: Observe>(
             *value = normalized;
         }
     }
+    let ranked = rank_neighbors(&distance);
+    let mut sampler = PairSampler::default();
+    let stopped = |_| PacmapError::Interrupted;
+    checkpoints
+        .enter(Phase::Affinities, Total::Exact(row_blocks(n)))
+        .map_err(stopped)?;
+    for i in 0..n {
+        sampler.row(
+            i,
+            &distance,
+            &ranked,
+            (k, candidate_count, mn_count, fp_count),
+            rng,
+        );
+        if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+            checkpoints.step().map_err(stopped)?;
+        }
+    }
+    Ok(PairSet {
+        neighbors: pair_array(&sampler.neighbors),
+        mid_near: pair_array(&sampler.mid_near),
+        further: pair_array(&sampler.further),
+    })
+}
+
+/// Each sample's other samples nearest first, and its scale `sigma`.
+struct Ranked {
+    sorted: Vec<Vec<usize>>,
+    sigma: Vec<f64>,
+}
+
+/// The neighbour ranking behind PaCMAP's pairs. Not generic over the
+/// observer, so `fit` and `fit_with` run the same compiled sorts.
+fn rank_neighbors(distance: &Array2<f64>) -> Ranked {
+    let n = distance.nrows();
     let sorted: Vec<Vec<usize>> = (0..n)
         .map(|i| {
             let mut row: Vec<_> = (0..n).filter(|&j| j != i).collect();
@@ -758,21 +820,37 @@ fn sample_pairs<O: Observe>(
                 .max(1e-10)
         })
         .collect();
-    let mut neighbor_pairs = Vec::new();
-    let mut mid_near_pairs = Vec::new();
-    let mut further_pairs = Vec::new();
-    let stopped = |_| PacmapError::Interrupted;
-    checkpoints
-        .enter(Phase::Affinities, Total::Exact(row_blocks(n)))
-        .map_err(stopped)?;
-    for i in 0..n {
+    Ranked { sorted, sigma }
+}
+
+/// The pairs sampled so far, one row at a time.
+#[derive(Default)]
+struct PairSampler {
+    neighbors: Vec<[usize; 2]>,
+    mid_near: Vec<[usize; 2]>,
+    further: Vec<[usize; 2]>,
+}
+
+impl PairSampler {
+    /// Sample row `i`'s neighbour, mid-near and further pairs. Not generic
+    /// over the observer, for the same reason as [`rank_neighbors`].
+    fn row(
+        &mut self,
+        i: usize,
+        distance: &Array2<f64>,
+        ranked: &Ranked,
+        (k, candidate_count, mn_count, fp_count): (usize, usize, usize, usize),
+        rng: &mut ChaCha8Rng,
+    ) {
+        let n = distance.nrows();
+        let Ranked { sorted, sigma } = ranked;
         let mut candidates = sorted[i][..candidate_count].to_vec();
         candidates.sort_by(|&a, &b| {
             let score = |j| distance[[i, j]] / sigma[i].sqrt() / sigma[j].sqrt();
             nearest_first((score(a), a), (score(b), b))
         });
         let neighbors = &candidates[..k];
-        neighbor_pairs.extend(neighbors.iter().map(|&j| [i, j]));
+        self.neighbors.extend(neighbors.iter().map(|&j| [i, j]));
         let mut remaining: Vec<_> = (0..n).filter(|&j| j != i).collect();
         for _ in 0..mn_count {
             remaining.shuffle(rng);
@@ -780,23 +858,16 @@ fn sample_pairs<O: Observe>(
             let mut drawn = remaining[..count].to_vec();
             drawn.sort_by(|&a, &b| nearest_first((distance[[i, a]], a), (distance[[i, b]], b)));
             let picked = drawn[1.min(count - 1)];
-            mid_near_pairs.push([i, picked]);
+            self.mid_near.push([i, picked]);
             remaining.retain(|&j| j != picked);
         }
         let mut further: Vec<_> = (0..n)
             .filter(|&j| j != i && !neighbors.contains(&j))
             .collect();
         further.shuffle(rng);
-        further_pairs.extend(further[..fp_count].iter().map(|&j| [i, j]));
-        if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
-            checkpoints.step().map_err(stopped)?;
-        }
+        self.further
+            .extend(further[..fp_count].iter().map(|&j| [i, j]));
     }
-    Ok(PairSet {
-        neighbors: pair_array(&neighbor_pairs),
-        mid_near: pair_array(&mid_near_pairs),
-        further: pair_array(&further_pairs),
-    })
 }
 
 #[cfg(test)]
