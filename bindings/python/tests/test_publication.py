@@ -495,3 +495,137 @@ def test_no_first_fit_imports_a_numpy_submodule() -> None:
     """
     )
     assert out.strip() == "[]"
+
+
+# --- F8: the commit point does not depend on the values being new ---------------
+
+PARAMS = set(raso.PCA().get_params())
+FITTED = [k for k in vars(raso.PCA(n_components=2).fit(X)) if k not in PARAMS]
+SHARED = np.arange(3.0)
+# The names a refit gives a new object (a setter can only refuse those).
+_A = vars(raso.PCA(n_components=2).fit(X))
+_B = vars(raso.PCA(n_components=2).fit(2.0 * X))
+CHANGING = [k for k in FITTED if _A[k] is not _B[k]]
+
+
+def hooked(names: list[str], extra: object = _dr._MISSING) -> type:
+    """A PCA whose ``names`` are properties; ``fail[0]`` names one to refuse.
+
+    The refused setter refuses only a new value, so its restore succeeds.
+    ``extra``, if given, is published under ``extra_`` by every fit.
+    """
+    fail: list[str | None] = [None]
+
+    def prop(name: str) -> property:
+        key = "_saved_" + name
+
+        def get(self: raso.PCA) -> object:
+            return self.__dict__[key]
+
+        def put(self: raso.PCA, value: object) -> None:
+            if fail[0] == name and value is not self.__dict__.get(key):
+                raise ValueError(f"{name} refused")
+            self.__dict__[key] = value
+
+        return property(get, put)
+
+    body: dict[str, object] = {n: prop(n) for n in names}
+    body["fail"] = fail
+    if extra is not _dr._MISSING:
+
+        def _fit(self: raso.PCA, x: np.ndarray, callback: Any) -> dict[str, object]:
+            return {**raso.PCA._fit(self, x, callback), "extra_": extra}
+
+        body["_fit"] = _fit
+    return type("Hooked", (raso.PCA,), body)
+
+
+def state_of(est: object, names: list[str]) -> dict[str, object]:
+    return {**{n: getattr(est, n) for n in names}, **dict(vars(est))}
+
+
+def refused_refit_leaves_everything_old(cls: Any, names: list[str]) -> None:
+    for refused in [n for n in names if n in CHANGING]:
+        est = cls(n_components=2).fit(X)
+        before = state_of(est, names)
+        cls.fail[0] = refused
+        try:
+            with pytest.raises(ValueError, match=f"{refused} refused"):
+                est.fit(2.0 * X)
+        finally:
+            cls.fail[0] = None
+        now = state_of(est, names)
+        assert set(now) == set(before), refused
+        changed = [k for k in before if now[k] is not before[k]]
+        assert not changed, (refused, changed)
+
+
+def test_hooks_roll_back_when_the_only_dict_value_is_unchanged() -> None:
+    # Codex's case: every fitted name but n_features_in_ is a property, and
+    # n_features_in_ is the same small int before and after.
+    names = [n for n in FITTED if n != "n_features_in_"]
+    refused_refit_leaves_everything_old(hooked(names), names)
+
+
+@pytest.mark.parametrize(
+    "extra", [None, "unchanged", SHARED], ids=["None", "str", "array"]
+)
+def test_hooks_roll_back_when_every_dict_value_is_unchanged(extra: object) -> None:
+    refused_refit_leaves_everything_old(hooked(FITTED, extra), FITTED)
+
+
+# --- F9: diagnostics never stop the restores or replace the error ---------------
+
+
+class NoNotesError(ValueError):
+    def add_note(self, _note: str) -> None:
+        raise TypeError("no notes here")
+
+
+class UnprintableError(LookupError):
+    def __str__(self) -> str:
+        raise RuntimeError("unprintable")
+
+
+@pytest.mark.parametrize("case", ["error refuses notes", "restore error unprintable"])
+def test_a_failing_diagnostic_does_not_stop_the_restores(case: str) -> None:
+    behaviour: dict[str, Callable[[str, object], None]] = {}
+    cls = three_properties(behaviour)
+    order: list[str] = []
+    for n in THREE:
+        behaviour[n] = lambda name, _v: order.append(name)
+    cls(n_components=2).fit(X)
+    first, middle, last = order[:3]
+    for n in THREE:
+        del behaviour[n]
+    est = cls(n_components=2).fit(X)
+    old = {n: getattr(est, n) for n in THREE}
+    raised = (
+        NoNotesError("last refused")
+        if case == "error refuses notes"
+        else ValueError("last refused")
+    )
+
+    def refuse_new(name: str, value: object) -> None:
+        if value is not old[name]:
+            raise raised
+
+    def refuse_restore(name: str, value: object) -> None:
+        if value is old[name]:
+            raise (
+                LookupError("restore")
+                if case == "error refuses notes"
+                else UnprintableError()
+            )
+
+    behaviour[last] = refuse_new
+    behaviour[middle] = refuse_restore
+    with pytest.raises(ValueError, match="last refused") as caught:
+        est.fit(2.0 * X)
+    # The original error, unchanged in identity, and the restore after the
+    # failing one still ran.
+    assert caught.value is raised
+    assert getattr(est, first) is old[first]
+    assert getattr(est, last) is old[last]
+    if case == "restore error unprintable":
+        assert any("could not be shown" in n for n in caught.value.__notes__)

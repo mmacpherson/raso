@@ -48,7 +48,8 @@ the rest is published, every name already attempted is restored through the same
 setters and the fit raises: the estimator is all old. Restoration is best
 effort: if a subclass's setter also fails while restoring (or a second signal
 arrives during it), the other names are still restored where possible, and each
-such failure is attached to the error as a note.
+such failure is attached to the error as a note when the error accepts one; the
+original error always propagates.
 
 Another thread that reads fitted attributes one by one while a fit publishes can
 see some old and some new: publication is one step, but a series of reads is

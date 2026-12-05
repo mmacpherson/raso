@@ -6,6 +6,7 @@ PCA, PPCA, TruncatedSVD, KernelPCA, Isomap and UMAP transform unseen samples.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
@@ -88,11 +89,28 @@ def _restore(obj: object, done: list[tuple[str, object]], error: BaseException) 
                     delattr(obj, name)
             else:
                 setattr(obj, name, previous)
-        except Exception as failure:
-            error.add_note(
-                f"raso: restoring {name!r} after the failed publication also "
-                f"failed: {type(failure).__name__}: {failure}"
-            )
+        except Exception as failure:  # keep restoring the rest
+            _note(error, name, failure)
+
+
+def _note(error: BaseException, name: str, failure: Exception) -> None:
+    """Attach a failed restore to ``error``, if that can be done at all.
+
+    Diagnostics are best effort too: a failure whose message cannot be
+    shown, or an error that refuses notes, never stops the remaining
+    restores and never replaces ``error``.
+    """
+    kind = type(failure).__name__
+    try:
+        detail = f"{kind}: {failure}"
+    except Exception:  # a __str__ that raises
+        detail = f"{kind} (its message could not be shown)"
+    # An error that refuses notes keeps its own message.
+    with contextlib.suppress(Exception):
+        error.add_note(
+            f"raso: restoring {name!r} after the failed publication also failed: "
+            f"{detail}"
+        )
 
 
 class _Estimator:
@@ -155,6 +173,16 @@ class _Estimator:
             name = next(iter(plain))
             msg = f"{type(self).__name__!r} object has no __dict__ to hold {name!r}"
             raise AttributeError(msg)
+        # The commit point is the dict update, judged by the names it will
+        # change: before it, at least one of them still holds its old value;
+        # after it, all hold their new ones. If it changes none (every value
+        # already there, as a small int, None or a reused array can be), the
+        # dict is the same either way, and rolling back is always consistent.
+        changing = (
+            [k for k in plain if state.get(k, _MISSING) is not plain[k]]
+            if state is not None
+            else []
+        )
         # Hold every replaced value until publication is complete, so that no
         # finaliser can run part way through it and see a mix. ``done`` holds
         # those replaced through setters.
@@ -167,13 +195,12 @@ class _Estimator:
                 replaced.extend(state[k] for k in plain if k in state)
                 state.update(plain)
         except BaseException as error:
-            # Committed once the dict holds every new value (checked by
-            # identity, so a signal just after the update is not mistaken for
-            # one before it); otherwise undo the setters.
+            # Committed once the dict holds every new value it was to change;
+            # otherwise undo the setters.
             updated = (
-                bool(plain)
+                bool(changing)
                 and state is not None
-                and all(state.get(k, _MISSING) is v for k, v in plain.items())
+                and all(state.get(k, _MISSING) is plain[k] for k in changing)
             )
             if not updated:
                 _restore(self, done, error)
