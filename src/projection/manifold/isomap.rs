@@ -71,7 +71,8 @@ impl Isomap {
     }
 
     /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
-    /// each checkpoint: the neighbour graph, a `ShortestPaths` segment whose units are the pivots of the shortest-path sweep, then one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    /// each checkpoint: a `Neighbors` segment for the neighbour graph in blocks
+    /// of rows, a `ShortestPaths` segment whose units are the pivots of the shortest-path sweep, then one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
     ///
     /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
     /// checkpoint and returns [`ManifoldError::Interrupted`]: this estimator has no
@@ -98,7 +99,7 @@ impl Isomap {
         if self.n_components == 0 || self.n_components > data.nrows() {
             return Err(ManifoldError::InvalidComponents(self.n_components));
         }
-        let graph = KnnGraph::from_data(data, self.n_neighbors)?;
+        let graph = KnnGraph::from_data_observed(data, self.n_neighbors, checkpoints)?;
         let distances = graph.shortest_paths_observed(checkpoints)?;
         let largest = distances.iter().copied().fold(0.0_f64, f64::max);
         let scale = if largest > 0.0 { largest } else { 1.0 };

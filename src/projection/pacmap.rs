@@ -10,7 +10,7 @@
 use crate::Progress;
 use crate::linalg::{solver_error, symmetric_eigen_observed};
 use crate::pairwise::{euclidean_hypot, nearest_first, symmetric_matrix_observed};
-use crate::progress::{Checkpoints, Observe, Phase, Silent, Total, Watch};
+use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, Watch, row_blocks};
 use crate::projection::pca::{Pca, PcaError, SvdError, TruncatedSvd};
 use ndarray::{Array2, ArrayView2};
 use rand::{Rng, SeedableRng, seq::SliceRandom};
@@ -286,9 +286,11 @@ impl Pacmap {
         self.fit_observed(data, &mut Checkpoints::new(Silent))
     }
     /// [`fit`](Self::fit), calling `observer` with [`Progress`] at each
-    /// checkpoint: `Eigensolver` segments when the input is reduced or the
-    /// start is PCA, a `Neighbors` segment for the distances in blocks of
-    /// rows, then one `Optimization` segment of all Adam iterations.
+    /// checkpoint: `Eigensolver` segments when the input is reduced (above 100
+    /// features), a `Neighbors` segment for the distances and an `Affinities`
+    /// segment for the pair sampling, each in blocks of rows, `Eigensolver`
+    /// segments for a PCA start, then one `Optimization` segment of all Adam
+    /// iterations.
     ///
     /// If the observer returns `ControlFlow::Break(())` before the first
     /// iteration completes, the fit returns [`PacmapError::Interrupted`]; a
@@ -759,6 +761,10 @@ fn sample_pairs<O: Observe>(
     let mut neighbor_pairs = Vec::new();
     let mut mid_near_pairs = Vec::new();
     let mut further_pairs = Vec::new();
+    let stopped = |_| PacmapError::Interrupted;
+    checkpoints
+        .enter(Phase::Affinities, Total::Exact(row_blocks(n)))
+        .map_err(stopped)?;
     for i in 0..n {
         let mut candidates = sorted[i][..candidate_count].to_vec();
         candidates.sort_by(|&a, &b| {
@@ -782,6 +788,9 @@ fn sample_pairs<O: Observe>(
             .collect();
         further.shuffle(rng);
         further_pairs.extend(further[..fp_count].iter().map(|&j| [i, j]));
+        if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+            checkpoints.step().map_err(stopped)?;
+        }
     }
     Ok(PairSet {
         neighbors: pair_array(&neighbor_pairs),

@@ -1,6 +1,6 @@
 use super::{ManifoldError, validate_data};
 use crate::pairwise::{euclidean_hypot, nearest_first};
-use crate::progress::{Checkpoints, Observe, Phase, Silent, Total};
+use crate::progress::{Checkpoints, Observe, Phase, ROW_BLOCK, Silent, Total, row_blocks};
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
 /// Exact Euclidean k-nearest-neighbor graph shared by Isomap and spectral embedding.
@@ -46,11 +46,25 @@ impl KnnGraph {
     /// Build the graph from the `k` nearest neighbours of each row, with `k`
     /// in `1..n_samples`.
     pub fn from_data(data: ArrayView2<'_, f64>, k: usize) -> Result<Self, ManifoldError> {
+        Self::from_data_observed(data, k, &mut Checkpoints::new(Silent))
+    }
+
+    /// [`from_data`](Self::from_data), reporting a `Neighbors` segment whose
+    /// units are blocks of rows. A stop is [`ManifoldError::Interrupted`].
+    pub(crate) fn from_data_observed<O: Observe>(
+        data: ArrayView2<'_, f64>,
+        k: usize,
+        checkpoints: &mut Checkpoints<O>,
+    ) -> Result<Self, ManifoldError> {
         validate_data(data)?;
         let n = data.nrows();
         if k == 0 || k >= n {
             return Err(ManifoldError::InvalidNeighbors);
         }
+        let stopped = |_| ManifoldError::Interrupted;
+        checkpoints
+            .enter(Phase::Neighbors, Total::Exact(row_blocks(n)))
+            .map_err(stopped)?;
         let mut directed = Array2::<f64>::zeros((n, n));
         let mut edges = Array2::from_elem((n, n), f64::INFINITY);
         for i in 0..n {
@@ -66,6 +80,9 @@ impl KnnGraph {
                 directed[[i, j]] = 1.0;
                 edges[[i, j]] = dist;
                 edges[[j, i]] = dist;
+            }
+            if (i + 1) % ROW_BLOCK == 0 || i + 1 == n {
+                checkpoints.step().map_err(stopped)?;
             }
         }
         let affinity =

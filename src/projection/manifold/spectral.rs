@@ -95,7 +95,8 @@ impl SpectralEmbedding {
     }
 
     /// [`fit`](Self::fit), calling `observer` with [`Progress`] at
-    /// each checkpoint: the neighbour graph, then one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
+    /// each checkpoint: a `Neighbors` segment for the neighbour graph in blocks
+    /// of rows, then one `Eigensolver` segment per Jacobi sweep, whose units are the sweep's pivot rows.
     ///
     /// If the observer returns `ControlFlow::Break(())`, the fit stops at that
     /// checkpoint and returns [`ManifoldError::Interrupted`]: this estimator has no
@@ -119,7 +120,7 @@ impl SpectralEmbedding {
         data: ArrayView2<'_, f64>,
         checkpoints: &mut Checkpoints<O>,
     ) -> Result<SpectralEmbeddingModel, ManifoldError> {
-        let graph = KnnGraph::from_data(data, self.n_neighbors)?;
+        let graph = KnnGraph::from_data_observed(data, self.n_neighbors, checkpoints)?;
         self.fit_affinity_observed(graph.affinity().view(), checkpoints)
     }
     /// Fit and return the embedding: [`fit`](Self::fit) followed by

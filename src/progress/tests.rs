@@ -387,7 +387,7 @@ fn cases() -> Vec<Case> {
             GaussianMixture::new().n_components(3),
             fit_predict,
             fit_predict_with,
-            x.clone()
+            x
         ),
     ]
 }
@@ -777,7 +777,7 @@ fn restarts_keep_the_best_valid_candidate_and_never_count_a_stop_as_a_failure() 
         .n_clusters(3)
         .n_init(5)
         .init_centers(one.cluster_centers().clone());
-    let (_, log) = record(&case!("k", fixed, fit, fit_with, x.clone()));
+    let (_, log) = record(&case!("k", fixed, fit, fit_with, x));
     assert!(
         log.iter()
             .all(|p| p.restart == Some(Restart { index: 0, of: 1 }))
@@ -809,7 +809,7 @@ fn a_stop_in_a_nested_solver_is_never_a_fallback() {
     }
     // PaCMAP: a stop in the PCA start or the SVD reduction is Interrupted.
     for x in [blobs(), wide()] {
-        let case = case!("p", Pacmap::new().n_neighbors(5), fit, fit_with, x.clone());
+        let case = case!("p", Pacmap::new().n_neighbors(5), fit, fit_with, x);
         let (_, full) = record(&case);
         for (index, p) in full.iter().enumerate() {
             if p.phase == Phase::Eigensolver {
