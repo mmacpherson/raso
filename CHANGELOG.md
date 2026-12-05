@@ -1,0 +1,82 @@
+# Changelog
+
+All notable changes to raso (the crate, the Python package and the JavaScript package) are listed here. The format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): before 1.0, a new minor version may break the API.
+
+## [Unreleased]
+
+To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
+
+### Added
+
+<!-- Progress reporting and early stop: added by its own pull request. -->
+<!-- npm publication: added by its own pull request. -->
+
+- The JavaScript and TypeScript package `@mmacpherson/raso`, compiled to WebAssembly, covering every parameter, fitted
+  result and out-of-sample method; not yet published to npm (#30).
+- `GaussianMixture::fit_predict` and `Hdbscan::fit_predict` (#27).
+- Initial parameters for k-means and Gaussian mixtures, `Tsne::initial_embedding`, `Tsne::early_exaggeration_iter`,
+  `UmapInit`, `PpcaSolver` and `PpcaStop`, `PpcaModel::observation_mean`, and PaCMAP's `apply_pca` and `init` (#19).
+- Python: the scikit-learn estimator protocol on all fifteen classes; new parameters `UMAP(init=)`, `PPCA(solver=)`,
+  `PaCMAP(num_iters=)` and `SpectralEmbedding(affinity=)`; new fitted attributes on PPCA, spectral embedding, Isomap
+  and PaCMAP (#28). Type annotations and a stub for the compiled module (#20).
+- Browser playground: local CSV and Parquet upload, single and comparison views (#12), and estimated fitting time (#21).
+- Reference tests against scikit-learn, SciPy, fastcluster, hdbscan, openTSNE, pacmap, umap-learn, R and Julia (#15,
+  #19).
+
+### Changed
+
+- **Breaking:** every estimator is split into parameters and a fitted model; `fit(&self)` returns the model (#26).
+- **Breaking:** array results of fitted models are `ndarray` arrays, including HDBSCAN's results, PPCA's likelihood
+  history and PaCMAP's pairs; `HdbscanResult` is `HdbscanModel` (#26, #27).
+- **Breaking:** error variants are aligned across estimators, and all error enums are `#[non_exhaustive]` (#14, #19).
+- **Breaking:** one `raso::DistanceMetric` replaces four, and its `distance` returns a `Result` (#14).
+- **Breaking:** PPCA is fitted in closed form by default, and `inverse_transform` is the optimal reconstruction (#19).
+- Results change for: t-SNE (early exaggeration length, bandwidth tolerance), UMAP (spectral initialisation), PaCMAP
+  (PCA start and reduction), agglomerative ties, cosine distance with zero vectors, and, at round-off level, PCA,
+  truncated SVD and kernel PCA (#14, #19).
+- UMAP rejects `min_dist` above `spread` and negative learning rates; HDBSCAN rejects an explicit `min_samples` of the
+  sample count or more (#19).
+- Agglomerative clustering is faster and uses less memory (#19).
+- Python: `GaussianMixture(random_state=None)` seeds with 0, formerly 42; parameters are validated when fitting; fitted
+  attributes do not exist before `fit` (#28).
+
+### Removed
+
+- **Breaking:** every Cargo feature except `parallel` (#24).
+- **Breaking:** the `NotFitted` error variants (#26), and internal modules and functions that were public (#22, #26).
+
+### Fixed
+
+- HDBSCAN with `allow_single_cluster` labelled every point when the root was the only cluster (#14).
+- HDBSCAN reported non-finite input as `DegenerateDistances` (#19).
+- Python: `HDBSCAN` silently dropped the imaginary part of complex input (#28).
+
+### Security
+
+- The Python binding moves to pyo3 0.30, which fixes RUSTSEC-2026-0176 and RUSTSEC-2026-0177 (#28).
+
+## [0.3.0] - 2026-12-02
+
+### Added
+
+- Clustering: k-means, DBSCAN, agglomerative clustering and Gaussian mixtures, in Rust, Python and the browser demo
+  (#10).
+
+### Changed
+
+- **Breaking:** the separate crates are merged into one `raso` crate with the modules `raso::projection` and
+  `raso::cluster`, and a Cargo feature per algorithm (#11).
+
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- First tagged release: PCA, probabilistic PCA, truncated SVD, kernel PCA, classical MDS, spectral embedding, Isomap,
+  PaCMAP, t-SNE, UMAP and HDBSCAN as Rust crates (#1 to #9).
+- Python bindings as an `abi3` wheel, and a browser demo on WebAssembly.
+
+[Unreleased]: https://github.com/mmacpherson/raso/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mmacpherson/raso/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/mmacpherson/raso/releases/tag/v0.2.0

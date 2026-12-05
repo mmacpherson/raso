@@ -85,7 +85,11 @@ initialized module" error, and the remedy is a new interpreter, as for any
 package. (The import initialises the NumPy C API, so no fit does.)
 
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
-method semantics, complexity, feature flags, and the interactive WebAssembly demo.
+the cost of each method and the interactive WebAssembly demo,
+[methods and implementation notes](https://github.com/mmacpherson/raso/blob/main/docs/methods.md)
+for what each method computes, and the
+[migration guide](https://github.com/mmacpherson/raso/blob/main/docs/migration-0.4.md)
+if you used 0.3.
 
 ## Clustering
 
