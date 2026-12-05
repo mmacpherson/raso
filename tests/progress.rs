@@ -355,6 +355,24 @@ fn row_block() -> usize {
     under
 }
 
+/// [`overlapping`], with every row from `from` on moved into one tight group
+/// far from the rest. Those rows are each other's neighbours, so a fit shows
+/// it if the distances among them are wrong.
+fn with_tail(n: usize, from: usize) -> Array2<f64> {
+    let mut x = overlapping(n, 3);
+    for ((i, j), v) in x.indexed_iter_mut() {
+        if i >= from {
+            *v = 500.0 + *v / 4.0 + ((i * 7 + j * 3) % 11) as f64 / 9.0;
+        }
+    }
+    x
+}
+
+/// `f` of a model: it fixes the type of the closure's argument.
+fn on<M, T>(model: &M, f: impl Fn(&M) -> T) -> T {
+    f(model)
+}
+
 /// Observed fits take the row phases in blocks. Above one block, the result
 /// must still be that of `fit`, and each row phase must count its blocks. The
 /// cheapest estimator also checks the two edges of the count: exactly one
@@ -362,15 +380,20 @@ fn row_block() -> usize {
 #[test]
 fn row_phases_of_more_than_one_block_are_bit_identical_and_counted() {
     let block = row_block();
+    // `$of` lists what the fit computed; the arrays are compared whole.
     macro_rules! check {
-        ($name:literal, $sizes:expr, $params:expr, $($phase:ident),+) => {
+        ($name:literal, $sizes:expr, $params:expr, |$m:ident| $of:expr, $($phase:ident),+) => {
             for (n, blocks) in $sizes {
-                let x = overlapping(n, 3);
+                let x = with_tail(n, n - 40);
                 let params = $params;
-                let plain = format!("{:?}", params.fit(x.view()).expect($name));
+                let plain = params.fit(x.view()).expect($name);
                 let (r, log) = record!(params, fit_with, x);
-                let observed = format!("{:?}", r.expect($name));
-                assert!(plain == observed, "{} n={n}: observed fit differs", $name);
+                let observed = r.expect($name);
+                assert!(
+                    on(&plain, |$m| $of) == on(&observed, |$m| $of),
+                    "{} n={n}: observed fit differs",
+                    $name
+                );
                 for phase in [$(Phase::$phase),+] {
                     let steps: Vec<_> = log
                         .iter()
@@ -384,22 +407,50 @@ fn row_phases_of_more_than_one_block_are_bit_identical_and_counted() {
             }
         };
     }
-    let two = [(block + 1, 2)];
-    let edges = [(block, 1), (block + 1, 2), (2 * block + 1, 3)];
-    check!("dbscan", edges, Dbscan::new().eps(0.9), Neighbors);
-    check!("ward", two, Agglomerative::new().n_clusters(3), Neighbors);
-    check!("hdbscan", two, Hdbscan::new(), Neighbors);
-    check!("tsne", two, Tsne::new().n_iter(2), Neighbors, Affinities);
+    // Enough rows past the boundary for the second block to hold pairs.
+    let two = [(block + 40, 2)];
+    let edges = [(block, 1), (block + 1, 2), (2 * block + 40, 3)];
+    check!(
+        "dbscan",
+        edges,
+        Dbscan::new().eps(0.9),
+        |m| (m.labels().clone(), m.core_sample_indices().clone()),
+        Neighbors
+    );
+    check!(
+        "ward",
+        two,
+        Agglomerative::new().n_clusters(3),
+        |m| (m.labels().clone(), m.distances().clone()),
+        Neighbors
+    );
+    check!(
+        "hdbscan",
+        two,
+        Hdbscan::new(),
+        |m| (m.labels().clone(), m.probabilities().clone()),
+        Neighbors
+    );
+    check!(
+        "tsne",
+        two,
+        Tsne::new().n_iter(2),
+        |m| (m.embedding().clone(), m.kl_divergence().to_bits()),
+        Neighbors,
+        Affinities
+    );
     check!(
         "umap",
         two,
         Umap::new().n_epochs(2).init(UmapInit::Random),
+        |m| m.embedding().clone(),
         Neighbors
     );
     check!(
         "pacmap",
         two,
         Pacmap::new().num_iters([1, 1, 1]).init(PacmapInit::Random),
+        |m| (m.embedding().clone(), m.pairs().clone()),
         Neighbors,
         Affinities
     );
@@ -644,6 +695,90 @@ fn a_stop_at_the_last_checkpoint_of_a_trivial_fit_is_not_lost() {
         }};
     }
     check!("mds", Mds::new().n_components(1), MdsError::Interrupted);
+}
+
+/// Break at the entry and at the last unit of every segment of a fit: it
+/// answers `Interrupted`, or with a model that says it was stopped, and the
+/// observer is not called again. These fits go through the nested solvers,
+/// where a stop could be taken for a failure and recovered from.
+#[test]
+fn a_stop_inside_a_nested_solver_is_never_taken_for_a_failure() {
+    macro_rules! check {
+        ($name:literal, $params:expr, $x:expr, $error:path, $needs:expr) => {{
+            let params = $params;
+            let x = $x;
+            let (r, log) = record!(params, fit_with, x);
+            r.expect($name);
+            let needs: fn(&Progress) -> bool = $needs;
+            assert!(log.iter().any(needs), "{}: route not reached", $name);
+            let ends: Vec<usize> = (0..log.len())
+                .filter(|&i| log[i].step == 0 || log.get(i + 1).is_none_or(|next| next.step == 0))
+                .collect();
+            for index in ends {
+                let mut seen = 0;
+                let result = params.fit_with(x.view(), |_| {
+                    seen += 1;
+                    if seen > index {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                });
+                match result {
+                    Ok(model) => assert!(model.stopped_early(), "{} event {index}", $name),
+                    Err(error) => assert_eq!(error, $error, "{} event {index}", $name),
+                }
+                assert_eq!(seen, index + 1, "{}: called after Break", $name);
+            }
+        }};
+    }
+    let pacmap = || Pacmap::new().n_neighbors(4).num_iters([1, 1, 1]);
+    // More than 100 features: a truncated SVD when no wider than long, a Gram
+    // matrix otherwise.
+    check!(
+        "pacmap, reduced by SVD",
+        pacmap(),
+        overlapping(104, 102),
+        PacmapError::Interrupted,
+        |p| p.phase == Phase::Eigensolver && p.total == Total::Exact(102)
+    );
+    check!(
+        "pacmap, reduced by Gram matrix",
+        pacmap(),
+        overlapping(20, 102),
+        PacmapError::Interrupted,
+        |p| p.phase == Phase::Eigensolver && p.total == Total::Exact(20)
+    );
+    // Six tight groups, so six graph components: their centroids are laid out
+    // by an eigensolve of their own, then each component by another. The
+    // groups are near enough for the centroid affinities to be nonzero.
+    let groups = Array2::from_shape_fn((48, 3), |(i, j)| {
+        let centre = if j == 0 { (i % 6) as f64 * 1.5 } else { 0.0 };
+        centre + ((i * 13 + j * 5) % 17) as f64 / 200.0
+    });
+    check!(
+        "umap, several components",
+        Umap::new().n_neighbors(4).n_epochs(2),
+        groups,
+        UmapError::Interrupted,
+        |p| p.phase == Phase::Eigensolver && p.total == Total::Exact(6)
+    );
+    // A long chain above the dense limit: the block solver, which takes more
+    // than one restart cycle on its clustered eigenvalues.
+    let chain = Array2::from_shape_fn((600, 2), |(i, j)| {
+        if j == 0 {
+            i as f64
+        } else {
+            (i as f64 * 0.618_034).fract()
+        }
+    });
+    check!(
+        "umap, block solver",
+        Umap::new().n_neighbors(4).n_epochs(2),
+        chain,
+        UmapError::Interrupted,
+        |p| p.phase == Phase::Eigensolver && matches!(p.total, Total::AtMost(_)) && p.step > 0
+    );
 }
 
 /// Stop after unit `k` of the first Optimization segment.
