@@ -26,7 +26,7 @@
     "build:ts": "tsc -p tsconfig.json && mkdir -p dist/wasm && cp src/wasm/raso.js src/wasm/raso.d.ts src/wasm/raso_bg.wasm src/wasm/raso_bg.wasm.d.ts dist/wasm/",
     "build": "bun run build:wasm && bun run build:ts",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tests/types/tsconfig.json",
-    "test": "bun test tests/api.test.ts tests/fixtures.test.ts tests/options.test.ts tests/validation.test.ts tests/declarations.test.ts && bun test tests/lifecycle.test.ts && bun test tests/finalizers.test.ts && bun test tests/precedence.test.ts && bun test tests/contracts.test.ts && bun test tests/progress.test.ts && bun test tests/progress-lifecycle.test.ts"
+    "test": "bun test tests/api.test.ts tests/fixtures.test.ts tests/options.test.ts tests/validation.test.ts tests/declarations.test.ts && bun test tests/lifecycle.test.ts && bun test tests/finalizers.test.ts && bun test tests/precedence.test.ts && bun test tests/contracts.test.ts && bun test tests/progress.test.ts && bun test tests/progress-lifecycle.test.ts && bun test tests/progress-mutation.test.ts"
   },
   "devDependencies": {
     "typescript": "^5.7.0"
