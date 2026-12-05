@@ -76,8 +76,12 @@ models is planned.
 
 - On CPython 3.11, a `pickle.PickleBuffer` that wraps a `memoryview` crashes the
   interpreter when the garbage collector frees it as part of a reference cycle,
-  for example through a retained exception traceback. This is a CPython 3.11
-  defect ([gh-122306](https://github.com/python/cpython/issues/122306)), absent
-  from 3.12 on, and happens without raso too. raso refuses such input with a
-  `ValueError`, but if the caller keeps that exception in a cycle, the crash
-  can still follow when it is collected.
+  for example through a retained exception traceback. This happens without raso:
+  `c = [pickle.PickleBuffer(memoryview(b"12"))]; c.append(c); del c;
+  gc.collect()` crashed CPython 3.11.14 (and the same crash appeared in CI on
+  3.11.18), and did not crash the 3.12.12, 3.13.11, 3.14.3 or 3.15.0 builds we
+  tested. A related CPython report is
+  [gh-122306](https://github.com/python/cpython/issues/122306). Whether raso
+  accepts or refuses the buffer does not matter: raso accepts one over numeric
+  memory and refuses one over bytes, and a refusal's `ValueError`, if the caller
+  keeps it in a cycle, can itself be what holds the buffer when the crash comes.

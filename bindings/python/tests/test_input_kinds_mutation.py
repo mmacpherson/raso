@@ -106,13 +106,13 @@ def test_a_buffer_exporter_is_inspected_like_a_memoryview() -> None:
 
 def test_a_view_nested_behind_an_exporter_is_followed() -> None:
     # CPython 3.11 segfaults when the garbage collector frees a PickleBuffer
-    # that wraps a memoryview as part of a reference cycle (CPython issue
-    # gh-122306, "Crash after error in PickleBuffer"; 3.12 and later are not
-    # affected): `c = [pickle.PickleBuffer(memoryview(b"12"))]; c.append(c);
-    # del c; gc.collect()` crashes 3.11 without raso. A retained exception
-    # forms such a cycle: pytest.raises keeps it, and its traceback frames,
-    # raso's included, hold the buffer. So this test catches the error itself
-    # and lets it go, and no cycle forms.
+    # that wraps a memoryview as part of a reference cycle, without raso:
+    # `c = [pickle.PickleBuffer(memoryview(b"12"))]; c.append(c); del c;
+    # gc.collect()` crashed 3.11.14 and did not crash the 3.12.12, 3.13.11,
+    # 3.14.3 or 3.15.0 builds tested (related report: CPython gh-122306). A
+    # retained exception forms such a cycle: pytest.raises keeps raso's
+    # ValueError, and its traceback frames, raso's included, hold the buffer.
+    # So this test catches the error itself and lets it go: no cycle forms.
     buffer = pickle.PickleBuffer(memoryview(b"12"))
     try:
         as_f64(buffer)
