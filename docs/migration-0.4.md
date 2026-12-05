@@ -34,6 +34,7 @@ raso = { version = "0.4", default-features = false }
 ### Rust parameters and fitted models
 
 From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `KMeans`, ...) holds only settings, with builder setters, and is `Clone`, `Debug` and `Default`. `fit(&self, x)` returns `Result<Model, Error>`: the model type (`PcaModel`, `UmapModel`, `KMeansModel`, ...) holds the fitted results behind plain getters and has the out-of-sample methods (`transform`, `inverse_transform`, `predict`, ...), and nothing else. A model has no setters, so its results and its `transform` cannot change after fitting, and one parameters value can fit many datasets. The conveniences `fit_transform` (projections), `fit_predict` (all five clusterers), `fit_transform_distances` (MDS) and `fit_transform_affinity` (spectral embedding) remain and return owned arrays. Every clusterer's labels are an `Array1<i32>`.
+
 | 0.3 | 0.4 |
 | --- | --- |
 | `let mut p = Pca::new().n_components(2); p.fit(x.view())?; p.components().unwrap()` | `let m = Pca::new().n_components(2).fit(x.view())?; m.components()` |
@@ -54,8 +55,6 @@ From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `K
 | `raso::projection::umap::{graph, layout, nn, distance}`, `raso::projection::tsne::{affinity, distance}`, `raso::cluster::hdbscan::distance`, `pacmap::{phase_weights, pair_objective_gradient, PairKind}`, `tsne::joint_probabilities` | no longer public; the `DistanceMetric` enums stay public |
 
 Models with an embedding or labels also have a consuming `into_embedding()` or `into_labels()`, so the result can be taken without a copy.
-
-Parameter types are `Clone`, `Debug` and `Default`, and not all are `Copy`.
 
 ### Array results
 

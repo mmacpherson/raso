@@ -53,6 +53,7 @@ labels = HDBSCAN(min_cluster_size=5).fit_predict(coords)
 kpca = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
 pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
+
 All fifteen estimators take dense array-like input and follow scikit-learn's estimator protocol without requiring
 scikit-learn at runtime ([details](docs/methods.md#the-python-estimator-protocol)).
 
@@ -91,6 +92,7 @@ let clusters = Hdbscan::new()
 let hdbscan_labels = clusters.labels();
 let km = KMeans::new().n_clusters(2).random_state(42).fit_predict(data.view())?;
 ```
+
 Each estimator is a settings value: `fit(&self)` returns a fitted model that holds the results and any
 out-of-sample methods. See [Parameters and fitted models](#parameters-and-fitted-models).
 
@@ -159,6 +161,7 @@ terms are per sweep. Every method takes dense input. Details and caveats are in 
 ## Parameters and fitted models
 
 From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `KMeans`, ...) holds only settings, with builder setters, and is `Clone`, `Debug` and `Default`. `fit(&self, x)` returns `Result<Model, Error>`: the model type (`PcaModel`, `UmapModel`, `KMeansModel`, ...) holds the fitted results behind plain getters and has the out-of-sample methods (`transform`, `inverse_transform`, `predict`, ...), and nothing else. A model has no setters, so its results and its `transform` cannot change after fitting, and one parameters value can fit many datasets. The conveniences `fit_transform` (projections), `fit_predict` (all five clusterers), `fit_transform_distances` (MDS) and `fit_transform_affinity` (spectral embedding) remain and return owned arrays. Every clusterer's labels are an `Array1<i32>`.
+
 Models with an embedding or labels also have a consuming `into_embedding()` or `into_labels()`, so the result can be taken without a copy.
 
 The [migration guide](docs/migration-0.4.md#rust-parameters-and-fitted-models) maps each 0.3 call to its 0.4 form.
