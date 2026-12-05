@@ -1,5 +1,7 @@
 mod cluster;
 mod dr_suite;
+mod progress;
+use progress::observed;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -125,29 +127,23 @@ impl PyUmapModel {
         })
     }
 
-    fn fit_transform<'py>(
+    #[pyo3(signature = (data, callback=None))]
+    fn fit(
         &mut self,
-        py: Python<'py>,
-        data: PyReadonlyArray2<'py, f64>,
-    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let owned = data.as_array().to_owned();
         let params = &self.params;
-        let model = py
-            .detach(|| params.fit(owned.view()))
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let embedding = model.embedding().to_owned();
-        self.model = Some(model);
-        Ok(embedding.into_pyarray(py))
-    }
-
-    fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
-        let owned = data.as_array().to_owned();
-        let params = &self.params;
-        let model = py
-            .detach(|| params.fit(owned.view()))
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let model = observed(py, callback, |watch| params.fit_with(owned.view(), watch))?;
         self.model = Some(model);
         Ok(())
+    }
+
+    /// Whether a callback stopped the last fit early.
+    fn stopped_early(&self) -> Option<bool> {
+        self.model.as_ref().map(RustUmapModel::stopped_early)
     }
 
     fn transform<'py>(
@@ -203,32 +199,18 @@ impl PyPcaModel {
         }
     }
 
-    fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+    #[pyo3(signature = (data, callback=None))]
+    fn fit(
+        &mut self,
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let owned = data.as_array().to_owned();
         let params = &self.params;
-        let model = py
-            .detach(|| params.fit(owned.view()))
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let model = observed(py, callback, |watch| params.fit_with(owned.view(), watch))?;
         self.model = Some(model);
         Ok(())
-    }
-
-    fn fit_transform<'py>(
-        &mut self,
-        py: Python<'py>,
-        data: PyReadonlyArray2<'py, f64>,
-    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        let owned = data.as_array().to_owned();
-        let params = &self.params;
-        let (model, scores) = py
-            .detach(|| {
-                let model = params.fit(owned.view())?;
-                let scores = model.transform(owned.view())?;
-                Ok::<_, raso::projection::pca::PcaError>((model, scores))
-            })
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        self.model = Some(model);
-        Ok(scores.into_pyarray(py))
     }
 
     fn transform<'py>(
@@ -327,32 +309,18 @@ impl PyPpcaModel {
         })
     }
 
-    fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+    #[pyo3(signature = (data, callback=None))]
+    fn fit(
+        &mut self,
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let owned = data.as_array().to_owned();
         let params = &self.params;
-        let model = py
-            .detach(|| params.fit(owned.view()))
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let model = observed(py, callback, |watch| params.fit_with(owned.view(), watch))?;
         self.model = Some(model);
         Ok(())
-    }
-
-    fn fit_transform<'py>(
-        &mut self,
-        py: Python<'py>,
-        data: PyReadonlyArray2<'py, f64>,
-    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        let owned = data.as_array().to_owned();
-        let params = &self.params;
-        let (model, latent) = py
-            .detach(|| {
-                let model = params.fit(owned.view())?;
-                let latent = model.transform(owned.view())?;
-                Ok::<_, raso::projection::pca::PpcaError>((model, latent))
-            })
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        self.model = Some(model);
-        Ok(latent.into_pyarray(py))
     }
 
     fn transform<'py>(
@@ -418,13 +386,19 @@ impl PyPpcaModel {
         })
     }
 
-    /// "converged", "stalled" or "max_iter": why the fit stopped.
+    /// "converged", "stalled", "max_iter" or "stopped": why the fit ended.
     fn stop_reason(&self) -> Option<&'static str> {
         self.model.as_ref().map(|m| match m.stop_reason() {
             PpcaStop::Stalled => "stalled",
             PpcaStop::MaxIter => "max_iter",
+            PpcaStop::Stopped => "stopped",
             _ => "converged",
         })
+    }
+
+    /// Whether a callback stopped the last fit early.
+    fn stopped_early(&self) -> Option<bool> {
+        self.model.as_ref().map(RustPpcaModel::stopped_early)
     }
 
     fn converged(&self) -> Option<bool> {
@@ -449,7 +423,7 @@ type HdbscanFitTuple<'py> = (
 );
 
 #[pyfunction]
-#[pyo3(signature = (data, min_cluster_size=5, min_samples=None, metric="euclidean", cluster_selection_epsilon=0.0, cluster_selection_method="eom", allow_single_cluster=false))]
+#[pyo3(signature = (data, min_cluster_size=5, min_samples=None, metric="euclidean", cluster_selection_epsilon=0.0, cluster_selection_method="eom", allow_single_cluster=false, callback=None))]
 #[allow(clippy::too_many_arguments)]
 fn _hdbscan_fit<'py>(
     py: Python<'py>,
@@ -460,6 +434,7 @@ fn _hdbscan_fit<'py>(
     cluster_selection_epsilon: f64,
     cluster_selection_method: &str,
     allow_single_cluster: bool,
+    callback: Option<Py<PyAny>>,
 ) -> PyResult<HdbscanFitTuple<'py>> {
     let metric = parse_hdbscan_metric(metric)?;
     let method = parse_selection_method(cluster_selection_method)?;
@@ -474,9 +449,7 @@ fn _hdbscan_fit<'py>(
     }
 
     let owned = data.as_array().to_owned();
-    let result = py
-        .detach(|| model.fit(owned.view()))
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let result = observed(py, callback, |watch| model.fit_with(owned.view(), watch))?;
 
     let probabilities = result.probabilities().to_owned().into_pyarray(py);
     let cluster_persistence = result.cluster_persistence().to_owned().into_pyarray(py);
@@ -490,31 +463,30 @@ fn _hdbscan_fit<'py>(
 type MdsFitTuple<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray1<f64>>);
 
 #[pyfunction]
-#[pyo3(signature = (data, n_components=2, precomputed=false))]
+#[pyo3(signature = (data, n_components=2, precomputed=false, callback=None))]
 fn _mds_fit_transform<'py>(
     py: Python<'py>,
     data: PyReadonlyArray2<'py, f64>,
     n_components: usize,
     precomputed: bool,
+    callback: Option<Py<PyAny>>,
 ) -> PyResult<MdsFitTuple<'py>> {
     let owned = data.as_array().to_owned();
-    let (embedding, eigenvalues) = py
-        .detach(|| {
-            let params = RustMds::new().n_components(n_components);
-            let model = if precomputed {
-                params.fit_distances(owned.view())?
-            } else {
-                params.fit(owned.view())?
-            };
-            let evals = model.eigenvalues().clone();
-            Ok::<_, raso::projection::mds::MdsError>((model.into_embedding(), evals))
-        })
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let params = RustMds::new().n_components(n_components);
+    let model = observed(py, callback, |watch| {
+        if precomputed {
+            params.fit_distances_with(owned.view(), watch)
+        } else {
+            params.fit_with(owned.view(), watch)
+        }
+    })?;
+    let eigenvalues = model.eigenvalues().clone();
+    let embedding = model.into_embedding();
     Ok((embedding.into_pyarray(py), eigenvalues.into_pyarray(py)))
 }
 
 #[pyfunction]
-#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, early_exaggeration_iter=250, metric="euclidean", random_state=None, init=None))]
+#[pyo3(signature = (data, n_components=2, perplexity=30.0, learning_rate=200.0, n_iter=1000, early_exaggeration=12.0, early_exaggeration_iter=250, metric="euclidean", random_state=None, init=None, callback=None))]
 #[allow(clippy::too_many_arguments)]
 fn _tsne_fit_transform<'py>(
     py: Python<'py>,
@@ -528,7 +500,8 @@ fn _tsne_fit_transform<'py>(
     metric: &str,
     random_state: Option<u64>,
     init: Option<PyReadonlyArray2<'py, f64>>,
-) -> PyResult<(Bound<'py, PyArray2<f64>>, f64)> {
+    callback: Option<Py<PyAny>>,
+) -> PyResult<TsneFitTuple<'py>> {
     let metric = parse_tsne_metric(metric)?;
     let mut model = RustTsne::new()
         .n_components(n_components)
@@ -545,18 +518,25 @@ fn _tsne_fit_transform<'py>(
         model = model.initial_embedding(init.as_array().to_owned());
     }
     let owned = data.as_array().to_owned();
-    let (embedding, kl) = py
-        .detach(|| {
-            let fitted = model.fit(owned.view())?;
-            let kl = fitted.kl_divergence();
-            Ok::<_, raso::projection::tsne::TsneError>((fitted.into_embedding(), kl))
-        })
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok((embedding.into_pyarray(py), kl))
+    let fitted = observed(py, callback, |watch| model.fit_with(owned.view(), watch))?;
+    let kl = fitted.kl_divergence();
+    let n_iter = fitted.n_iter();
+    let stopped_early = fitted.stopped_early();
+    Ok((
+        fitted.into_embedding().into_pyarray(py),
+        kl,
+        n_iter,
+        stopped_early,
+    ))
 }
+
+/// Embedding, KL divergence, iterations run and whether a callback stopped
+/// the fit early.
+type TsneFitTuple<'py> = (Bound<'py, PyArray2<f64>>, f64, usize, bool);
 
 #[pymodule]
 fn _raso(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    progress::register(m)?;
     dr_suite::register(m)?;
     cluster::register(m)?;
     m.add_class::<PyUmapModel>()?;

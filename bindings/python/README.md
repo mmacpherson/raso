@@ -26,6 +26,13 @@ after fitting); projections add `fit_transform`, and `PCA`, `PPCA`,
 Disconnected Isomap/spectral graphs raise an explicit error rather than
 inventing links.
 
+Every `fit`, `fit_transform` and `fit_predict` takes `callback=`, called with a
+`raso.Progress` at each checkpoint. It returns `None` to continue or exactly
+`"stop"` to stop; anything else raises `TypeError`. A stop before a usable model
+raises `raso.Interrupted`; after one, the fit returns it with `stopped_early_`
+true. A fit commits its attributes only if it succeeds, and Ctrl-C stops a fit
+on the main thread at its next checkpoint.
+
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
 method semantics, complexity, feature flags, and the interactive WebAssembly demo.
 

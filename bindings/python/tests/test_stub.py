@@ -52,6 +52,14 @@ def test_stub_matches_the_compiled_module() -> None:
     for name, node in functions.items():
         assert _stub_parameters(node) == _runtime_parameters(getattr(compiled, name))
 
+    # The exception and the event class have no constructor to compare.
+    assert issubclass(compiled.Interrupted, RuntimeError)
+    progress = classes.pop("Progress")
+    stub_properties = {n.name for n in progress.body if isinstance(n, ast.FunctionDef)}
+    runtime_properties = {m for m in dir(compiled.Progress) if not m.startswith("__")}
+    assert stub_properties == runtime_properties
+    classes.pop("Interrupted")
+
     for name, node in classes.items():
         runtime = getattr(compiled, name)
         methods = {n.name: n for n in node.body if isinstance(n, ast.FunctionDef)}
