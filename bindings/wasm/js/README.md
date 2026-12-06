@@ -165,6 +165,14 @@ methods, throws `Poisoned`; a freed model throws `Disposed` first.
 `isReady()`, `isPoisoned()`, a model's `disposed` and `free()` stay usable.
 The remedy is a fresh worker or a page reload.
 
+## Tested environments
+
+CI runs the full API suite against the packed package on Node 20.6 (the oldest
+version `engines` allows) and on Node 22, 24 and 26, and builds the demo with
+Vite 6 from the packed package and drives it in Chromium. Not tested: Deno,
+Bun as a consumer, webpack and other bundlers, server-side rendering, Vite's
+dev server, and browsers other than Chromium.
+
 ## More
 
 The [repository README](https://github.com/mmacpherson/raso#readme) describes

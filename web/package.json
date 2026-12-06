@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "bun test tests",
-    "test:browser": "node tests/browser/verify-playground.mjs"
+    "test:browser": "node tests/browser/verify-playground.mjs",
+    "test:tarball": "node scripts/tarball-demo.mjs"
   },
   "dependencies": {
     "@mmacpherson/raso": "file:../bindings/wasm/js",
