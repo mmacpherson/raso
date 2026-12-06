@@ -1,11 +1,12 @@
 # raso
 
 Pure-Rust dimensionality reduction and density clustering for Python, shipped as
-a single `cp311-abi3` wheel (Python 3.11+) without Numba, LLVM, or native
+one `cp311-abi3` wheel per platform (Python 3.11+) without Numba, LLVM, or native
 BLAS/LAPACK dependencies.
 
 Available estimators: `PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`,
-`SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, and `HDBSCAN`.
+`SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, `HDBSCAN`, `KMeans`,
+`DBSCAN`, `AgglomerativeClustering`, and `GaussianMixture`.
 
 ```python
 import numpy as np
@@ -30,7 +31,8 @@ its values. Buffers and `memoryview`s are accepted in numeric formats only;
 bytes, `bytearray`s and views of them are refused, not read as byte codes.
 Everything else raises `ValueError` rather than being converted with a loss:
 complex numbers, masked arrays (anywhere, masked values or not), datetimes and
-timedeltas, strings, nested arrays, SciPy sparse matrices, and polars or
+timedeltas, strings, object arrays whose elements are arrays, ragged nested
+sequences, SciPy sparse matrices, and polars or
 pyarrow tables with a date or string column (tables whose columns are all
 numeric convert). pandas sparse columns are densified by pandas itself and
 accepted, like any numeric column.
@@ -91,9 +93,9 @@ package. (The import initialises the NumPy C API, so no fit does.)
 
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
 the cost of each method and the interactive WebAssembly demo,
-[methods and implementation notes](https://github.com/mmacpherson/raso/blob/main/docs/methods.md)
+[methods and implementation notes](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/methods.md)
 for what each method computes, and the
-[migration guide](https://github.com/mmacpherson/raso/blob/main/docs/migration-0.4.md)
+[migration guide](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/migration-0.4.md)
 if you used 0.3.
 
 ## Clustering

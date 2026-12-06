@@ -6,11 +6,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ## [Unreleased]
 
-To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
+## [0.4.0] - 2026-12-06
+
+See [Migrating from 0.3 to 0.4](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/migration-0.4.md).
 
 ### Added
-
-<!-- npm publication: added by its own pull request. -->
 
 - Rust: progress reporting and early stop. Every estimator has `fit_with(x, observer)`, with `fit_predict_with` or
   `fit_transform_with` where the plain form exists, and `raso` exports `Progress`, `Phase`, `Total` and `Restart`. Once
@@ -19,14 +19,14 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   the estimator's ordinary numerical error); before that, and from the other estimators, a stop returns the new
   `Interrupted` error. A stopped EM fit reports `PpcaStop::Stopped` if EM would have continued. `fit` takes the same
   path as before, and an observer that always continues gives bit-identical results. UMAP's `transform` cannot be
-  stopped (#33). See [Progress and early stop](docs/methods.md#progress-and-early-stop).
+  stopped (#33). See [Progress and early stop](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/methods.md#progress-and-early-stop).
 - Python: progress reporting and early stop. Every `fit`, `fit_transform` and `fit_predict` takes `callback=`, called
   with a `raso.Progress`; it returns `None` to continue or exactly `"stop"` to stop, anything else raises `TypeError`,
   and an `async` callback is rejected before the fit starts. A stop before a usable model raises `raso.Interrupted` (a
   `RuntimeError`); after one, `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA` return it with
   `stopped_early_` true, if finalizing it succeeds. `TSNE` and `PaCMAP` gain `n_iter_`, and `UMAP` gains
   `n_epochs_run_`. UMAP's `transform` cannot be stopped (#35). See [Progress and early
-  stop](docs/methods.md#progress-and-early-stop).
+  stop](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/methods.md#progress-and-early-stop).
 - JavaScript and TypeScript: progress reporting and early stop. Every `fit`, `fitTransform` and `fitPredict`, the
   distance and affinity forms included, takes `{ onProgress }` as a third argument. The callback receives a frozen
   `Progress` with all seven keys (`null` for absence) and returns nothing to continue or exactly `"stop"` to stop;
@@ -36,11 +36,13 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   runs, with no checkpoints. An exception thrown by the callback is rethrown unchanged and does not poison the module; a
   real WebAssembly trap poisons it and wins, one during cleanup included. A call from inside the callback that enters
   the module throws `Reentrant`. t-SNE and PaCMAP models gain `nIter`, UMAP models `nEpochsRun`, and PPCA's `stopReason`
-  can be `"stopped"` (#37). See [Progress and early stop](docs/methods.md#progress-and-early-stop).
+  can be `"stopped"` (#37). See [Progress and early stop](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/methods.md#progress-and-early-stop).
 - Browser playground: progress of the real run, by phase. A time shown for it is an estimate scoped to the current phase
   or run, never a bound (#37).
 - The JavaScript and TypeScript package `@mmacpherson/raso`, compiled to WebAssembly, covering every parameter, fitted
-  result and out-of-sample method; not yet published to npm (#30).
+  result and out-of-sample method (#30). It is published to npm by the release workflow, from the tarball that CI
+  built and tested, with provenance, and the release's other publishers are idempotent (#44). Its API suites also run
+  under Node against the packed package, and the browser demo is built from that tarball (#45).
 - Python: the wheels and the sdist carry, as PEP 639 licence files (in a wheel, under `.dist-info/licenses/licenses/`),
   `LICENSE` and `THIRD_PARTY_NOTICES`; the second holds the licence texts of the Rust crates compiled into the
   extension module. The metadata's licence is the SPDX expression `MIT AND BSD-2-Clause`, raso's MIT and the Rust
@@ -71,12 +73,12 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   - known limitation: on CPython 3.11, a `pickle.PickleBuffer` over a `memoryview` that is freed as part of a reference
     cycle crashes the interpreter; this happens without raso.
 
-  The [Python README](bindings/python/README.md) states what is accepted and records the limitation.
+  The [Python README](https://github.com/mmacpherson/raso/blob/v0.4.0/bindings/python/README.md) states what is accepted and records the limitation.
 - Python: a fit publishes its fitted attributes as its last step, after computing `fit_transform`'s or `fit_predict`'s
   result. For an ordinary estimator a failure before then leaves the previous fit; publication is a commit point, so a
   signal raised after it can leave the new fit installed while the exception propagates. Attributes stored in the
   instance dict are all old or all new wherever Python code can run in the fitting thread. Refitting an estimator from
-  inside its own fit raises `RuntimeError` (#35). The [Python README](bindings/python/README.md) covers subclass hooks
+  inside its own fit raises `RuntimeError` (#35). The [Python README](https://github.com/mmacpherson/raso/blob/v0.4.0/bindings/python/README.md) covers subclass hooks
   and other threads.
 - Python: Ctrl-C stops a fit on the main thread at a checkpoint. Without a callback, signal checks at checkpoints are
   throttled to one per 100 ms; with a callback, signals are checked before and after every callback. Neither bounds how
@@ -90,6 +92,14 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 - Results change for: t-SNE (early exaggeration length, bandwidth tolerance), UMAP (spectral initialisation), PaCMAP
   (PCA start and reduction), agglomerative ties, cosine distance with zero vectors, and, at round-off level, PCA,
   truncated SVD and kernel PCA (#14, #19).
+- Results change for Gaussian mixtures in Rust, Python and JavaScript: the EM loop follows scikit-learn 1.9.1's order.
+  Each iteration takes the E step of the current parameters, then the M step, then tests the change in that likelihood
+  against `tol`, so a converged fit returns the parameters one M step past the first change below `tol`. With the same
+  seed, the parameters, `n_iter` and `converged` can differ from 0.3.0: one component with `tol=1e100` and
+  `max_iter=5` reports `n_iter` 2, where 0.3.0 reported 1 (#19).
+- Results change for HDBSCAN in Rust, Python and JavaScript: an exact tie between a cluster's stability and the summed
+  stability of its children selects the parent (as HDBSCAN* and hdbscan 0.8.44 do), where 0.3.0 selected the children.
+  Labels can differ on such data (#19).
 - UMAP rejects `min_dist` above `spread` and negative learning rates; HDBSCAN rejects an explicit `min_samples` of the
   sample count or more (#19).
 - Agglomerative clustering is faster and uses less memory (#19).
@@ -98,12 +108,11 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 - The published crate contains the library only: the reference tests and their fixtures (`tests/`), the programs that
   write them, and the repository's tool settings are left out. `cargo test` works in a clone of the repository, not in
   the unpacked crate.
-
 - PCA and TruncatedSVD (Rust, Python, JavaScript) are documented as covariance (Gram) solvers whose accuracy is
   limited on ill-conditioned data: small covariance eigenvalues or squared singular values may lose all
   relative accuracy or be reported as zero. The notes give the cause, what TruncatedSVD's `explained_variance_`
   is, and what to do instead. The docstrings no longer call the solvers "exact". Results are unchanged. See
-  [the PCA section of docs/methods.md](docs/methods.md#pca-probabilistic-pca-and-classical-mds) (#42).
+  [the PCA section of docs/methods.md](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/methods.md#pca-probabilistic-pca-and-classical-mds) (#42).
 
 ### Removed
 
@@ -142,6 +151,7 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   PaCMAP, t-SNE, UMAP and HDBSCAN as Rust crates (#1 to #9).
 - Python bindings as an `abi3` wheel, and a browser demo on WebAssembly.
 
-[Unreleased]: https://github.com/mmacpherson/raso/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mmacpherson/raso/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mmacpherson/raso/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mmacpherson/raso/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mmacpherson/raso/releases/tag/v0.2.0

@@ -1,6 +1,6 @@
 # Migrating from raso 0.3 to 0.4
 
-0.4 is not released yet; this guide describes `main`. Changes that affect results are listed even where no code
+This guide covers the changes from 0.3 to 0.4. Changes that affect results are listed even where no code
 needs to change. The full list of changes is in the [changelog](../CHANGELOG.md).
 
 - [Rust](#rust): [Cargo features](#cargo-features), [parameters and fitted models](#rust-parameters-and-fitted-models),
@@ -48,7 +48,7 @@ From 0.4 every estimator is split in two. The parameters type (`Pca`, `Umap`, `K
 | `gmm.fit(x)?; gmm.predict(x)?` for training labels | also `GaussianMixture::new().fit_predict(x)?`, which is `fit` then `predict` on the same rows (as scikit-learn's `fit_predict`) |
 | `gmm.fit(x)?; gmm.predict(y)?; gmm.converged()` | `let m = GaussianMixture::new().fit(x)?; m.predict(y)?; m.converged()` |
 | `let r = Hdbscan::new().fit(x)?; r.labels` | `let m = Hdbscan::new().fit(x)?; m.labels()`, or `Hdbscan::new().fit_predict(x)?` (`HdbscanResult` is now `HdbscanModel`; `labels`, `probabilities` and `cluster_persistence` are `Array1`, not `Vec`) |
-| `ppca.log_likelihood_history()` returned `&[f64]` (0.4 development) | `m.log_likelihood_history()` returns `&Array1<f64>` |
+| `ppca.log_likelihood_history()`, which returned `Option<&[f64]>` | `m.log_likelihood_history()` returns `&Array1<f64>` |
 | `pacmap.pairs().unwrap().neighbors` (a public `Vec<[usize; 2]>` field; also `mid_near`, `further`) | `m.pairs().neighbors()`: a getter returning an `(m, 2)` `Array2<usize>` of `[i, j]` rows, as in the Python binding |
 | `match e { PcaError::NotFitted => .. }` | removed from every error enum |
 | `umap.n_neighbors(..)` after `fit` changed what `transform` used | `UmapModel::transform` uses the settings of its fit |
@@ -121,6 +121,8 @@ The same call can give different numbers, or an error, in 0.4.
 | UMAP parameters | | `min_dist` above `spread` and a negative or non-finite `learning_rate` are rejected |
 | PaCMAP | random start, no reduction | PCA start, and reduction to 100 dimensions above 100 features, as pacmap 0.9.1 does; `apply_pca(false)` and `init(PacmapInit::Random)` turn them off. Pair counts for small `n` follow the reference |
 | HDBSCAN with `allow_single_cluster` | when the root was the only cluster, every point got its label | only points that persist are labelled; the rest are noise, as in hdbscan 0.8.44 |
+| Gaussian mixtures | the likelihood after each M step was compared with the one before it, and the fit stopped at that M step | scikit-learn 1.9.1's order: the E step's likelihood is compared, and the M step that follows is kept, so a converged fit returns the parameters one M step later. Parameters, `n_iter` and `converged` can differ with the same seed (one component, `tol=1e100`, `max_iter=5`: `n_iter` 2, where 0.3.0 gave 1). Applies to Rust, Python and JavaScript |
+| HDBSCAN exact stability tie | the children were selected | the parent is selected, as in HDBSCAN* and hdbscan 0.8.44. Labels can differ on data with such a tie. Applies to Rust, Python and JavaScript |
 | HDBSCAN `min_samples` | an explicit value of `n` or more was reduced to `n - 1` | rejected |
 | Cosine distance (UMAP, t-SNE, HDBSCAN) | a zero vector was at distance 0 from any other | distance 1 from any nonzero vector; two zero vectors stay at 0 |
 | PCA, truncated SVD, kernel PCA | | one shared eigensolver: differences at round-off level, and the basis may rotate within a degenerate eigenspace |
@@ -174,7 +176,7 @@ on data that had been changed on the way in:
 | strings and bytes, numeric strings included | numeric ones were cast to numbers | refused |
 | objects that only define `__float__` | converted | refused |
 
-Also refused are structured dtypes, SciPy sparse matrices, non-numeric dataframe columns and every mapping.
+Also refused are structured dtypes, SciPy sparse matrices, non-numeric dataframe columns, every mapping, object arrays whose elements are arrays, and ragged nested sequences. A list of numeric NumPy arrays that form a rectangle is accepted.
 
 - If you relied on a conversion, make it yourself before calling raso, for example `X.real`, `X.filled(value)` or
   `X.astype(float)`, once you have decided that it is what you mean.
@@ -211,7 +213,7 @@ other threads.
 ## JavaScript and TypeScript
 
 raso 0.3.0 had no JavaScript package: its WebAssembly crate exported flat functions for the demo. 0.4 adds the package
-`@mmacpherson/raso`, which is not published to npm yet. Code written against the 0.3.0 exports has to move to it:
+`@mmacpherson/raso`. Code written against the 0.3.0 exports has to move to it:
 
 - call and await `init()` once;
 - each estimator has `fit(x, options)`, which returns a model with getters and out-of-sample methods, and a one-shot

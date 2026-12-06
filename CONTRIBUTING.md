@@ -90,7 +90,8 @@ This checklist is the one place the release steps are written down, for all thre
 
 1. **Versions.** Set the same version in `Cargo.toml`, `bindings/python/pyproject.toml`,
    `bindings/python/Cargo.toml`, `bindings/wasm/Cargo.toml` and `bindings/wasm/js/package.json`, and refresh the
-   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree. A
+   lockfiles (`cargo check` in the root and in each binding, and `uv lock` in `bindings/python`; only raso's own entries
+   should change). `make check-versions` confirms they agree. A
    prerelease is `X.Y.Z-rc.N` (or `-beta.N`, `-alpha.N`) everywhere except `pyproject.toml`, which takes the PEP 440
    form `X.Y.ZrcN` (`bN`, `aN`); a prerelease goes to npm's `next` dist-tag, a release to `latest`. If a
    binding's dependencies changed, regenerate the packages' third-party notices with
@@ -98,6 +99,12 @@ This checklist is the one place the release steps are written down, for all thre
 2. **Documents.** Move `Unreleased` in `CHANGELOG.md` under the new version with its date; update the comparison links.
    Remove the notes in `README.md` and the migration guide that call the version unreleased, and update the version
    in the install instructions (replacing the git dependencies in `README.md`'s Rust blocks) and in `SECURITY.md`.
+   The date is the day the tag is pushed: change it if the tag moves to another day. As a last check, search for
+   leftovers: `grep -rnIiE "0\.3\.0|unreleased|not (yet )?published|once it is published|planned for" .` (leave out
+   `target`, `node_modules` and the lockfiles). Each remaining hit should be history, such as the changelog's entries
+   and the migration guide's comparison with 0.3.0; list them in the pull request. `CHANGELOG.md` and the PyPI README
+   (`bindings/python/README.md`) link to repository files with absolute `blob/vX.Y.Z` URLs, because no registry renders
+   them; move the version in those links with each release (`grep -rn 'blob/v' CHANGELOG.md bindings/python/README.md`).
 3. **Merge** to `main`.
 4. **Check the packages' contents**: `make check-crate`, `make check-dist`, and `make test-npm-pack`, which packs
    the npm package without a registry and fails if its files, dependencies or sizes are not as expected

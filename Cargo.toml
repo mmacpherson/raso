@@ -1,6 +1,6 @@
 [package]
 name = "raso"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 # The minimum for building the library, which CI checks. The test suite needs a
 # newer toolchain because of dev-dependencies (proptest 1.12 requires 1.88).
