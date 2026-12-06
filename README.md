@@ -54,8 +54,9 @@ kpca = KernelPCA(n_components=2, kernel="rbf", gamma=0.1).fit_transform(X)
 pacmap = PaCMAP(n_neighbors=10, random_state=42).fit_transform(X)
 ```
 
-All fifteen estimators take dense array-like input and follow scikit-learn's estimator protocol without requiring
-scikit-learn at runtime ([details](docs/methods.md#the-python-estimator-protocol)).
+All fifteen estimators take dense array-like input of real numbers ([what is accepted](bindings/python/README.md)) and
+follow scikit-learn's estimator protocol without requiring scikit-learn at runtime
+([details](docs/methods.md#the-python-estimator-protocol)).
 
 ### Rust
 

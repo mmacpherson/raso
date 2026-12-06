@@ -23,7 +23,7 @@ All algorithms live in one `raso` crate, organized into two namespaces, and are 
 
 ## The Python estimator protocol
 
-All 15 estimators (`PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`, `SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, `HDBSCAN`, `KMeans`, `DBSCAN`, `AgglomerativeClustering`, `GaussianMixture`) accept dense NumPy-compatible array-like inputs and follow scikit-learn's estimator protocol without requiring `scikit-learn` at runtime: `fit`, `get_params` and `set_params`, cloning with `sklearn.base.clone`, `__sklearn_tags__`, and fitted attributes (ending in `_`, plus `n_features_in_`) that exist only after fitting. Projections also have `fit_transform`, and `PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `Isomap` and `UMAP` have `transform` for new samples; clusterers have `fit_predict`, and `KMeans` and `GaussianMixture` have `predict`.
+All 15 estimators (`PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `MDS`, `SpectralEmbedding`, `Isomap`, `PaCMAP`, `UMAP`, `TSNE`, `HDBSCAN`, `KMeans`, `DBSCAN`, `AgglomerativeClustering`, `GaussianMixture`) accept dense array-like inputs of real numbers ([what is accepted and refused](../bindings/python/README.md)) and follow scikit-learn's estimator protocol without requiring `scikit-learn` at runtime: `fit`, `get_params` and `set_params`, cloning with `sklearn.base.clone`, `__sklearn_tags__`, and fitted attributes (ending in `_`, plus `n_features_in_`) that exist only after fitting. Projections also have `fit_transform`, and `PCA`, `PPCA`, `TruncatedSVD`, `KernelPCA`, `Isomap` and `UMAP` have `transform` for new samples; clusterers have `fit_predict`, and `KMeans` and `GaussianMixture` have `predict`.
 
 ## Progress and early stop
 

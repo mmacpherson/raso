@@ -29,7 +29,7 @@ Add the targets for what you touched, and run all of them for packaging, CI or r
 
 | Command | Runs |
 | --- | --- |
-| `make test-python` | builds the abi3 wheel and runs the Python tests against it |
+| `make test-python` | builds the abi3 wheel and runs the Python tests against it on Python 3.11 and 3.15, with the optional libraries required |
 | `make check-dist` | builds the sdist, checks its metadata, and runs the tests against an install from it |
 | `make test-web` | builds and tests the WebAssembly package, then checks, tests and builds the demo |
 | `make test-browser` | `test-web`, then drives the built demo in Chromium |

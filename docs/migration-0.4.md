@@ -133,7 +133,7 @@ New settings: k-means and Gaussian mixtures accept initial parameters; `Tsne` ac
   2. Parameters are validated when fitting, not in the constructor. For example, `UMAP(metric="bad")` raises at `fit`, and `PCA(n_components=-1)` raises its `OverflowError` at `fit`.
   3. Setting a parameter attribute after construction (`pca.n_components = 3`, or `set_params`) takes effect at the next `fit`. In 0.3.0, `PCA`, `PPCA` and `UMAP` built their native model in the constructor and ignored such changes.
   4. A method that needs a fitted model (`transform`, `inverse_transform`, `observation_mean`), called before `fit`, raises `NotFittedError("Estimator is not fitted")` instead of `ValueError("model has not been fitted")`. With scikit-learn installed this is `sklearn.exceptions.NotFittedError`, which subclasses both `ValueError` and `AttributeError`, so `except ValueError` still catches it. Without scikit-learn it is a plain `ValueError`. Code that matched the old message text needs updating.
-- `HDBSCAN` rejects complex input with `ValueError("Complex data is not supported")`, as the other clusterers do. In 0.3.0 it converted such input with NumPy's `ComplexWarning`, dropping the imaginary part.
+- Input that is not real numbers is now refused: see [Input that is refused](#input-that-is-refused).
 - New parameters:
   - `UMAP(init="spectral" | "random")`;
   - `PPCA(solver="closed_form" | "em")`;
@@ -154,6 +154,50 @@ Further changes for Python:
 - `TSNE` gains `early_exaggeration_iter` and `init`; `PaCMAP` gains `apply_pca` and `init`; `KMeans` gains `init`;
   `GaussianMixture` gains `weights_init`, `means_init` and `precisions_init`.
 - The package ships type annotations and a stub for the compiled module.
+
+### Input that is refused
+
+All fifteen estimators now raise `ValueError` for input that is not real numbers. Several such inputs fitted in 0.3.0,
+on data that had been changed on the way in:
+
+| Input | 0.3.0 | 0.4 |
+| --- | --- | --- |
+| complex data | the ten projections and `HDBSCAN` kept only the real part, with NumPy's `ComplexWarning` | `ValueError("Complex data is not supported")` from all fifteen |
+| NumPy masked arrays | the mask was lost | refused, with or without masked values |
+| `datetime64` and `timedelta64` arrays | cast to numbers | refused |
+| Python date objects | `TypeError` | `ValueError` |
+| strings and bytes, numeric strings included | numeric ones were cast to numbers | refused |
+| objects that only define `__float__` | converted | refused |
+
+Also refused are structured dtypes, SciPy sparse matrices, non-numeric dataframe columns and every mapping.
+
+- If you relied on a conversion, make it yourself before calling raso, for example `X.real`, `X.filled(value)` or
+  `X.astype(float)`, once you have decided that it is what you mean.
+- Still accepted: boolean, integer and float arrays, and object arrays and nested sequences of real numbers, including
+  `Fraction` and `decimal.Decimal`. `None` and `pd.NA` become NaN and are then rejected as non-finite. Integers above
+  2**53 round to the nearest float64.
+- raso inspects what it can see before and after NumPy's conversion. An object that converts its own contents before
+  handing them over is taken at its word.
+- Nested sequences are scanned to at most 64 levels; deeper or self-referential input is a `ValueError`.
+
+The [Python README](../bindings/python/README.md) has the full rules and, under "Known limitations", a CPython 3.11
+crash involving `pickle.PickleBuffer` that happens with or without raso.
+
+### Progress, early stop and failed fits
+
+- `fit`, `fit_transform` and `fit_predict` take `callback=`. It receives a `raso.Progress` and returns `None` to
+  continue or exactly `"stop"` to stop; anything else, `True` included, raises `TypeError`, and an `async` callback is
+  rejected before the fit starts.
+- A stop before a usable model raises `raso.Interrupted` (a `RuntimeError`); after one, the fit returns it with
+  `stopped_early_` true.
+- A fit commits its fitted attributes only if it succeeds: after an error the estimator is as it was. Parameters are
+  read once at the start of a fit.
+- Ctrl-C stops a fit on the main thread at its next checkpoint. A fit in another thread is not cancelled by Ctrl-C;
+  return `"stop"` from a callback instead.
+- Refitting an estimator from inside its own fit raises `RuntimeError`.
+
+See [Progress and early stop](methods.md#progress-and-early-stop), and the
+[Python README](../bindings/python/README.md) for what publication covers with subclasses and other threads.
 
 ## JavaScript and TypeScript
 

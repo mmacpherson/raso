@@ -10,7 +10,6 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 
 ### Added
 
-<!-- Progress reporting and early stop in Python: added by its own pull request. -->
 <!-- Progress reporting and early stop in JavaScript: added by its own pull request. -->
 <!-- npm publication: added by its own pull request. -->
 
@@ -21,6 +20,12 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   stopped EM fit reports `PpcaStop::Stopped` if EM would have continued. `fit` takes the same path as before, and an
   observer that always continues gives bit-identical results. UMAP's `transform` cannot be stopped (#33). See
   [Progress and early stop](docs/methods.md#progress-and-early-stop).
+- Python: progress reporting and early stop. Every `fit`, `fit_transform` and `fit_predict` takes `callback=`, called
+  with a `raso.Progress`; it returns `None` to continue or exactly `"stop"` to stop, anything else raises `TypeError`,
+  and an `async` callback is rejected before the fit starts. A stop before a usable model raises `raso.Interrupted` (a
+  `RuntimeError`); after one, `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA` return it with
+  `stopped_early_` true. `TSNE` and `PaCMAP` gain `n_iter_`, and `UMAP` gains `n_epochs_run_`. UMAP's `transform`
+  cannot be stopped (#35). See [Progress and early stop](docs/methods.md#progress-and-early-stop).
 - The JavaScript and TypeScript package `@mmacpherson/raso`, compiled to WebAssembly, covering every parameter, fitted
   result and out-of-sample method; not yet published to npm (#30).
 - `GaussianMixture::fit_predict` and `Hdbscan::fit_predict` (#27).
@@ -35,6 +40,24 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 
 ### Changed
 
+- **Breaking:** Python: input that is not real numbers raises `ValueError` instead of being converted (#34):
+  - refused: complex data, NumPy masked arrays (with or without masked values), datetimes, timedeltas and date objects,
+    strings and bytes (numeric strings and byte buffers too), structured dtypes, SciPy sparse matrices, non-numeric
+    dataframe columns, every mapping, and objects that only define `__float__`;
+  - accepted: boolean, integer and float arrays; object arrays and nested sequences of real numbers, including
+    `Fraction` and `decimal.Decimal`, which round to float64; `None` and `pd.NA` become NaN and are then rejected as
+    non-finite;
+  - trust boundary: raso inspects what it can see before and after NumPy's conversion, but an object that converts its
+    own contents before handing them over is taken at its word;
+  - nested sequences are scanned to at most 64 levels; deeper or self-referential input is a `ValueError`;
+  - known limitation: on CPython 3.11, a `pickle.PickleBuffer` over a `memoryview` that is freed as part of a reference
+    cycle crashes the interpreter; this happens without raso.
+
+  The [Python README](bindings/python/README.md) states what is accepted and records the limitation.
+- Python: a fit commits its fitted attributes only if it succeeds, and Ctrl-C stops a fit on the main thread at its
+  next checkpoint, with or without a callback; signals are polled at most every 100 ms, which is a throttle, not a
+  latency bound. Refitting an estimator from inside its own fit raises `RuntimeError` (#35). The
+  [Python README](bindings/python/README.md) states what this covers for subclasses and other threads.
 - **Breaking:** every estimator is split into parameters and a fitted model; `fit(&self)` returns the model (#26).
 - **Breaking:** array results of fitted models are `ndarray` arrays, including HDBSCAN's results, PPCA's likelihood
   history and PaCMAP's pairs; `HdbscanResult` is `HdbscanModel` (#26, #27).
@@ -60,6 +83,8 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 - HDBSCAN with `allow_single_cluster` labelled every point when the root was the only cluster (#14).
 - HDBSCAN reported non-finite input as `DegenerateDistances` (#19).
 - Python: `HDBSCAN` silently dropped the imaginary part of complex input (#28).
+- Python: the ten projections kept only the real part of complex input, masked arrays lost their mask on all fifteen
+  estimators, and `datetime64` and `timedelta64` values, numeric strings and byte strings were cast to numbers (#34).
 
 ### Security
 
