@@ -35,10 +35,46 @@ function nestedCovariances(c: raso.Tagged): unknown {
   }
 }
 
-export function createBackend() {
+/**
+ * An estimator whose fits pass `hooks()` as their third argument, so the
+ * demo's positional backend can report progress without changing shape.
+ */
+function hooked<T extends object>(estimator: T, hooks: () => raso.FitHooks | undefined): T {
+  const out: Record<string, unknown> = {};
+  for (const [name, method] of Object.entries(estimator)) {
+    out[name] =
+      typeof method === "function" && name.startsWith("fit")
+        ? (x: unknown, options: unknown) => method.call(estimator, x, options, hooks())
+        : method;
+  }
+  return out as T;
+}
+
+/**
+ * The backend. `hooks` is read at each fit: the worker returns an
+ * `onProgress` during the real run and nothing during the timing probes.
+ */
+export function createBackend(hooks: () => raso.FitHooks | undefined = () => undefined) {
+  const est = {
+    Agglomerative: hooked(raso.Agglomerative, hooks),
+    Dbscan: hooked(raso.Dbscan, hooks),
+    GaussianMixture: hooked(raso.GaussianMixture, hooks),
+    Hdbscan: hooked(raso.Hdbscan, hooks),
+    Isomap: hooked(raso.Isomap, hooks),
+    KMeans: hooked(raso.KMeans, hooks),
+    KernelPca: hooked(raso.KernelPca, hooks),
+    Mds: hooked(raso.Mds, hooks),
+    Pacmap: hooked(raso.Pacmap, hooks),
+    Pca: hooked(raso.Pca, hooks),
+    Ppca: hooked(raso.Ppca, hooks),
+    SpectralEmbedding: hooked(raso.SpectralEmbedding, hooks),
+    TruncatedSvd: hooked(raso.TruncatedSvd, hooks),
+    Tsne: hooked(raso.Tsne, hooks),
+    Umap: hooked(raso.Umap, hooks),
+  };
   return {
     pca_fit_transform: (data: Data, n: number, d: number, k: number) =>
-      raso.Pca.fitTransform(m(data, n, d), { nComponents: k }).data,
+      est.Pca.fitTransform(m(data, n, d), { nComponents: k }).data,
     ppca_fit_transform: (
       data: Data,
       n: number,
@@ -48,16 +84,16 @@ export function createBackend() {
       tol: number,
       seed: bigint,
     ) =>
-      raso.Ppca.fitTransform(m(data, n, d), {
+      est.Ppca.fitTransform(m(data, n, d), {
         nComponents: k,
         maxIter,
         tol,
         randomState: seed,
       }).data,
     mds_fit_transform: (data: Data, n: number, d: number, k: number) =>
-      raso.Mds.fitTransform(m(data, n, d), { nComponents: k }).data,
+      est.Mds.fitTransform(m(data, n, d), { nComponents: k }).data,
     svd_fit_transform: (data: Data, n: number, d: number, k: number) =>
-      raso.TruncatedSvd.fitTransform(m(data, n, d), { nComponents: k }).data,
+      est.TruncatedSvd.fitTransform(m(data, n, d), { nComponents: k }).data,
     kernel_pca_fit_transform: (
       data: Data,
       n: number,
@@ -68,7 +104,7 @@ export function createBackend() {
       degree: number,
       coef0: number,
     ) =>
-      raso.KernelPca.fitTransform(m(data, n, d), {
+      est.KernelPca.fitTransform(m(data, n, d), {
         nComponents: k,
         kernel: kernel as "rbf" | "poly" | "cosine",
         gamma,
@@ -76,10 +112,10 @@ export function createBackend() {
         coef0,
       }).data,
     spectral_fit_transform: (data: Data, n: number, d: number, k: number, neighbors: number) =>
-      raso.SpectralEmbedding.fitTransform(m(data, n, d), { nComponents: k, nNeighbors: neighbors })
+      est.SpectralEmbedding.fitTransform(m(data, n, d), { nComponents: k, nNeighbors: neighbors })
         .data,
     isomap_fit_transform: (data: Data, n: number, d: number, k: number, neighbors: number) =>
-      raso.Isomap.fitTransform(m(data, n, d), { nComponents: k, nNeighbors: neighbors }).data,
+      est.Isomap.fitTransform(m(data, n, d), { nComponents: k, nNeighbors: neighbors }).data,
     /** `iterations` is split 100:100:250 over the three phases, at least one each. */
     pacmap_fit_transform: (
       data: Data,
@@ -92,7 +128,7 @@ export function createBackend() {
     ) => {
       if (!(iterations >= 3)) throw new Error("PaCMAP needs at least three iterations");
       const first = Math.max(1, Math.floor(iterations / 9) * 2 + Math.floor(((iterations % 9) * 2) / 9));
-      return raso.Pacmap.fitTransform(m(data, n, d), {
+      return est.Pacmap.fitTransform(m(data, n, d), {
         nComponents: k,
         nNeighbors: neighbors,
         numIters: [first, first, iterations - 2 * first],
@@ -111,7 +147,7 @@ export function createBackend() {
       epochs: number,
       seed: bigint,
     ) =>
-      raso.Umap.fitTransform(m(data, n, d), {
+      est.Umap.fitTransform(m(data, n, d), {
         nNeighbors: neighbors,
         nComponents: k,
         minDist,
@@ -132,7 +168,7 @@ export function createBackend() {
       earlyExaggeration?: number,
       earlyExaggerationIter?: number,
     ) =>
-      raso.Tsne.fitTransform(m(data, n, d), {
+      est.Tsne.fitTransform(m(data, n, d), {
         nComponents: k,
         perplexity,
         learningRate,
@@ -154,7 +190,7 @@ export function createBackend() {
       epsilon: number,
       allowSingleCluster: boolean,
     ) => {
-      const model = raso.Hdbscan.fit(m(data, n, d), {
+      const model = est.Hdbscan.fit(m(data, n, d), {
         minClusterSize,
         minSamples: minSamples > 0 ? minSamples : undefined,
         metric: metric as raso.Metric,
@@ -182,7 +218,7 @@ export function createBackend() {
       tol: number,
       seed: bigint,
     ) => {
-      const model = raso.KMeans.fit(m(data, n, d), {
+      const model = est.KMeans.fit(m(data, n, d), {
         nClusters,
         nInit,
         maxIter,
@@ -201,7 +237,7 @@ export function createBackend() {
       }
     },
     dbscan_fit: (data: Data, n: number, d: number, eps: number, minSamples: number, metric: string) => {
-      const model = raso.Dbscan.fit(m(data, n, d), { eps, minSamples, metric: metric as raso.Metric });
+      const model = est.Dbscan.fit(m(data, n, d), { eps, minSamples, metric: metric as raso.Metric });
       try {
         return {
           labels: Array.from(model.labels),
@@ -219,7 +255,7 @@ export function createBackend() {
       linkage: string,
       metric: string,
     ) => {
-      const model = raso.Agglomerative.fit(m(data, n, d), {
+      const model = est.Agglomerative.fit(m(data, n, d), {
         nClusters,
         linkage: linkage as "ward" | "complete" | "average" | "single",
         metric: metric as raso.Metric,
@@ -247,7 +283,7 @@ export function createBackend() {
       seed: bigint,
     ) => {
       const x = m(data, n, d);
-      const model = raso.GaussianMixture.fit(x, {
+      const model = est.GaussianMixture.fit(x, {
         nComponents,
         covarianceType: covarianceType as raso.Tagged["type"],
         regCovar,

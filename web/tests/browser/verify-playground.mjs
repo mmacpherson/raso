@@ -429,7 +429,22 @@ try {
     {},
     { timeout: 30000 },
   );
-  assert.equal(await page.locator(".timing progress").count(), 1);
+  assert.equal(
+    await page.locator('.timing progress[aria-label^="Estimated progress"]').count(),
+    1,
+  );
+  // Stage 2D: the fit's own bar and line, from the worker's progress events.
+  await page
+    .locator(".timing .fit-progress")
+    .waitFor({ state: "visible", timeout: 30000 });
+  assert.match(
+    await page.locator(".timing .fit-progress").innerText(),
+    /^(Neighbors|Affinities|Initialization|Optimization|Eigensolver|Shortest paths|Tree|Expansion)\b/,
+  );
+  assert.equal(
+    await page.locator('.timing progress[aria-label^="Progress of the current step"]').count(),
+    1,
+  );
   await page.screenshot({
     path: `${output}/desktop-long-fit.png`,
     fullPage: true,

@@ -1,7 +1,8 @@
 // The ten projections. Each has `fit` (returns a model to free) and a
 // one-shot convenience that returns the result array directly.
 import * as raw from "./wasm/raso.js";
-import { call } from "./lifecycle.js";
+import { type Handle, fitTransaction } from "./lifecycle.js";
+import { type FitHooks, type Progress, adapter } from "./progress.js";
 import { type IndexMatrix, type Matrix, type MatrixInput, type Seed, type SpecFor, matrix, normalize } from "./input.js";
 import { INTERNAL, Model, oneShot } from "./model.js";
 
@@ -11,14 +12,27 @@ export type Metric = "euclidean" | "cosine" | "manhattan";
 
 const METRIC: { readonly [K in Metric]: true } = { euclidean: true, cosine: true, manhattan: true };
 
-function fitWith<R>(
+/**
+ * One fit through the transaction: hooks are validated (after the options),
+ * the input is converted, and the raw fit runs with the progress adapter,
+ * or without one when there is no `onProgress`.
+ */
+function fitWith<R extends Handle>(
   estimator: string,
-  fit: (data: Float64Array, rows: number, cols: number, options: unknown) => R,
+  fit: (
+    data: Float64Array,
+    rows: number,
+    cols: number,
+    options: unknown,
+    progress: ((progress: Progress) => number) | undefined,
+  ) => R,
   x: MatrixInput,
   options: Record<string, unknown> | undefined,
+  hooks: FitHooks | undefined,
 ): R {
+  const hook = adapter(estimator, hooks);
   const m = matrix(estimator, x);
-  return call(estimator, () => fit(m.data, m.rows, m.cols, options));
+  return fitTransaction(estimator, hook, () => fit(m.data, m.rows, m.cols, options, hook?.call));
 }
 
 // ---------------------------------------------------------------------- PCA
@@ -66,14 +80,14 @@ export class PcaModel extends Model {
 /** Exact centred PCA (covariance with an exact symmetric eigensolver). */
 export const Pca = Object.freeze({
   /** Fit PCA to `x`. */
-  fit(x: MatrixInput, options?: PcaOptions): PcaModel {
+  fit(x: MatrixInput, options?: PcaOptions, hooks?: FitHooks): PcaModel {
     const o = normalize("Pca", options, COMPONENTS_ONLY);
-    return new PcaModel(INTERNAL, "Pca", fitWith("Pca", raw.pca_fit, x, o));
+    return new PcaModel(INTERNAL, "Pca", fitWith("Pca", raw.pca_fit, x, o, hooks));
   },
   /** Fit and return the component scores of `x`. */
-  fitTransform(x: MatrixInput, options?: PcaOptions): Matrix {
+  fitTransform(x: MatrixInput, options?: PcaOptions, hooks?: FitHooks): Matrix {
     const m = matrix("Pca", x);
-    return oneShot(Pca.fit(m, options), (model) => model.transform(m));
+    return oneShot(Pca.fit(m, options, hooks), (model) => model.transform(m));
   },
 });
 
@@ -119,17 +133,17 @@ export class TruncatedSvdModel extends Model {
 
 /** Dense uncentred truncated SVD. */
 export const TruncatedSvd = Object.freeze({
-  fit(x: MatrixInput, options?: TruncatedSvdOptions): TruncatedSvdModel {
+  fit(x: MatrixInput, options?: TruncatedSvdOptions, hooks?: FitHooks): TruncatedSvdModel {
     const o = normalize("TruncatedSvd", options, COMPONENTS_ONLY);
     return new TruncatedSvdModel(
       INTERNAL,
       "TruncatedSvd",
-      fitWith("TruncatedSvd", raw.truncated_svd_fit, x, o),
+      fitWith("TruncatedSvd", raw.truncated_svd_fit, x, o, hooks),
     );
   },
-  fitTransform(x: MatrixInput, options?: TruncatedSvdOptions): Matrix {
+  fitTransform(x: MatrixInput, options?: TruncatedSvdOptions, hooks?: FitHooks): Matrix {
     const m = matrix("TruncatedSvd", x);
-    return oneShot(TruncatedSvd.fit(m, options), (model) => model.transform(m));
+    return oneShot(TruncatedSvd.fit(m, options, hooks), (model) => model.transform(m));
   },
 });
 
@@ -169,7 +183,7 @@ export class KernelPcaModel extends Model {
 
 /** Exact kernel PCA from a centred dense Gram matrix. */
 export const KernelPca = Object.freeze({
-  fit(x: MatrixInput, options?: KernelPcaOptions): KernelPcaModel {
+  fit(x: MatrixInput, options?: KernelPcaOptions, hooks?: FitHooks): KernelPcaModel {
     const o = normalize("KernelPca", options, {
       nComponents: "count",
       kernel: { rbf: true, poly: true, cosine: true },
@@ -177,10 +191,10 @@ export const KernelPca = Object.freeze({
       degree: "count",
       coef0: "number",
     });
-    return new KernelPcaModel(INTERNAL, "KernelPca", fitWith("KernelPca", raw.kernel_pca_fit, x, o));
+    return new KernelPcaModel(INTERNAL, "KernelPca", fitWith("KernelPca", raw.kernel_pca_fit, x, o, hooks));
   },
-  fitTransform(x: MatrixInput, options?: KernelPcaOptions): Matrix {
-    return oneShot(KernelPca.fit(x, options), (model) => model.embedding);
+  fitTransform(x: MatrixInput, options?: KernelPcaOptions, hooks?: FitHooks): Matrix {
+    return oneShot(KernelPca.fit(x, options, hooks), (model) => model.embedding);
   },
 });
 
@@ -202,6 +216,10 @@ export interface PpcaOptions {
 
 /** A fitted probabilistic PCA. Free it with `free()`. */
 export class PpcaModel extends Model {
+  /** Whether `onProgress` stopped the fit; the model is then the state at the last completed unit. */
+  get stoppedEarly(): boolean {
+    return this.read((r: raw.RawPpca) => r.stopped_early());
+  }
   /** Loadings, `(nComponents, nFeatures)` rows. */
   get components(): Matrix {
     return this.read((r: raw.RawPpca) => r.components());
@@ -223,7 +241,7 @@ export class PpcaModel extends Model {
     return this.read((r: raw.RawPpca) => r.solver_used()) as "closed_form" | "em";
   }
   /** Why the fit stopped. */
-  get stopReason(): "converged" | "stalled" | "max_iter" {
+  get stopReason(): "converged" | "stalled" | "max_iter" | "stopped" {
     return this.read((r: raw.RawPpca) => r.stop_reason()) as "converged" | "stalled" | "max_iter";
   }
   /** Whether the fit reached its tolerance (always for the closed form). */
@@ -256,7 +274,7 @@ export class PpcaModel extends Model {
 
 /** Probabilistic PCA (Tipping & Bishop 1999). */
 export const Ppca = Object.freeze({
-  fit(x: MatrixInput, options?: PpcaOptions): PpcaModel {
+  fit(x: MatrixInput, options?: PpcaOptions, hooks?: FitHooks): PpcaModel {
     const o = normalize("Ppca", options, {
       nComponents: "count",
       solver: { closed_form: true, em: true },
@@ -264,12 +282,12 @@ export const Ppca = Object.freeze({
       tol: "number",
       randomState: "seed",
     });
-    return new PpcaModel(INTERNAL, "Ppca", fitWith("Ppca", raw.ppca_fit, x, o));
+    return new PpcaModel(INTERNAL, "Ppca", fitWith("Ppca", raw.ppca_fit, x, o, hooks));
   },
   /** Fit and return the posterior latent means of `x`. */
-  fitTransform(x: MatrixInput, options?: PpcaOptions): Matrix {
+  fitTransform(x: MatrixInput, options?: PpcaOptions, hooks?: FitHooks): Matrix {
     const m = matrix("Ppca", x);
-    return oneShot(Ppca.fit(m, options), (model) => model.transform(m));
+    return oneShot(Ppca.fit(m, options, hooks), (model) => model.transform(m));
   },
 });
 
@@ -296,20 +314,20 @@ export class MdsModel extends Model {
 /** Classical multidimensional scaling. */
 export const Mds = Object.freeze({
   /** Embed feature rows using their Euclidean distances. */
-  fit(x: MatrixInput, options?: MdsOptions): MdsModel {
+  fit(x: MatrixInput, options?: MdsOptions, hooks?: FitHooks): MdsModel {
     const o = normalize("Mds", options, COMPONENTS_ONLY);
-    return new MdsModel(INTERNAL, "Mds", fitWith("Mds", raw.mds_fit, x, o));
+    return new MdsModel(INTERNAL, "Mds", fitWith("Mds", raw.mds_fit, x, o, hooks));
   },
   /** Embed a square, symmetric, nonnegative distance matrix with a zero diagonal. */
-  fitDistances(distances: MatrixInput, options?: MdsOptions): MdsModel {
+  fitDistances(distances: MatrixInput, options?: MdsOptions, hooks?: FitHooks): MdsModel {
     const o = normalize("Mds", options, COMPONENTS_ONLY);
-    return new MdsModel(INTERNAL, "Mds", fitWith("Mds", raw.mds_fit_distances, distances, o));
+    return new MdsModel(INTERNAL, "Mds", fitWith("Mds", raw.mds_fit_distances, distances, o, hooks));
   },
-  fitTransform(x: MatrixInput, options?: MdsOptions): Matrix {
-    return oneShot(Mds.fit(x, options), (model) => model.embedding);
+  fitTransform(x: MatrixInput, options?: MdsOptions, hooks?: FitHooks): Matrix {
+    return oneShot(Mds.fit(x, options, hooks), (model) => model.embedding);
   },
-  fitTransformDistances(distances: MatrixInput, options?: MdsOptions): Matrix {
-    return oneShot(Mds.fitDistances(distances, options), (model) => model.embedding);
+  fitTransformDistances(distances: MatrixInput, options?: MdsOptions, hooks?: FitHooks): Matrix {
+    return oneShot(Mds.fitDistances(distances, options, hooks), (model) => model.embedding);
   },
 });
 
@@ -352,31 +370,31 @@ export class SpectralEmbeddingModel extends Model {
 
 /** Laplacian eigenmaps of a symmetrised kNN graph. Disconnected graphs are rejected. */
 export const SpectralEmbedding = Object.freeze({
-  fit(x: MatrixInput, options?: GraphOptions): SpectralEmbeddingModel {
+  fit(x: MatrixInput, options?: GraphOptions, hooks?: FitHooks): SpectralEmbeddingModel {
     const o = normalize("SpectralEmbedding", options, GRAPH);
     return new SpectralEmbeddingModel(
       INTERNAL,
       "SpectralEmbedding",
-      fitWith("SpectralEmbedding", raw.spectral_embedding_fit, x, o),
+      fitWith("SpectralEmbedding", raw.spectral_embedding_fit, x, o, hooks),
     );
   },
   /**
    * Embed a precomputed affinity: square, nonnegative, zero diagonal,
    * symmetric up to rounding. `nNeighbors` does not apply and is rejected.
    */
-  fitAffinity(affinity: MatrixInput, options?: AffinityOptions): SpectralEmbeddingModel {
+  fitAffinity(affinity: MatrixInput, options?: AffinityOptions, hooks?: FitHooks): SpectralEmbeddingModel {
     const o = normalize("SpectralEmbedding", options, COMPONENTS_ONLY);
     return new SpectralEmbeddingModel(
       INTERNAL,
       "SpectralEmbedding",
-      fitWith("SpectralEmbedding", raw.spectral_embedding_fit_affinity, affinity, o),
+      fitWith("SpectralEmbedding", raw.spectral_embedding_fit_affinity, affinity, o, hooks),
     );
   },
-  fitTransform(x: MatrixInput, options?: GraphOptions): Matrix {
-    return oneShot(SpectralEmbedding.fit(x, options), (model) => model.embedding);
+  fitTransform(x: MatrixInput, options?: GraphOptions, hooks?: FitHooks): Matrix {
+    return oneShot(SpectralEmbedding.fit(x, options, hooks), (model) => model.embedding);
   },
-  fitTransformAffinity(affinity: MatrixInput, options?: AffinityOptions): Matrix {
-    return oneShot(SpectralEmbedding.fitAffinity(affinity, options), (model) => model.embedding);
+  fitTransformAffinity(affinity: MatrixInput, options?: AffinityOptions, hooks?: FitHooks): Matrix {
+    return oneShot(SpectralEmbedding.fitAffinity(affinity, options, hooks), (model) => model.embedding);
   },
 });
 
@@ -405,12 +423,12 @@ export class IsomapModel extends Model {
 
 /** kNN geodesic distances followed by classical MDS. Disconnected graphs are rejected. */
 export const Isomap = Object.freeze({
-  fit(x: MatrixInput, options?: GraphOptions): IsomapModel {
+  fit(x: MatrixInput, options?: GraphOptions, hooks?: FitHooks): IsomapModel {
     const o = normalize("Isomap", options, GRAPH);
-    return new IsomapModel(INTERNAL, "Isomap", fitWith("Isomap", raw.isomap_fit, x, o));
+    return new IsomapModel(INTERNAL, "Isomap", fitWith("Isomap", raw.isomap_fit, x, o, hooks));
   },
-  fitTransform(x: MatrixInput, options?: GraphOptions): Matrix {
-    return oneShot(Isomap.fit(x, options), (model) => model.embedding);
+  fitTransform(x: MatrixInput, options?: GraphOptions, hooks?: FitHooks): Matrix {
+    return oneShot(Isomap.fit(x, options, hooks), (model) => model.embedding);
   },
 });
 
@@ -440,6 +458,14 @@ export interface PacmapOptions {
 
 /** A fitted PaCMAP layout. Free it with `free()`. It has no out-of-sample transform. */
 export class PacmapModel extends Model {
+  /** Whether `onProgress` stopped the fit; the model is then the state at the last completed unit. */
+  get stoppedEarly(): boolean {
+    return this.read((r: raw.RawPacmap) => r.stopped_early());
+  }
+  /** Iterations run: the configured count, or fewer if the fit was stopped. */
+  get nIter(): number {
+    return this.read((r: raw.RawPacmap) => r.n_iter());
+  }
   get embedding(): Matrix {
     return this.read((r: raw.RawPacmap) => r.embedding());
   }
@@ -459,7 +485,7 @@ export class PacmapModel extends Model {
 
 /** Pairwise Controlled Manifold Approximation (PaCMAP), as pacmap 0.9.1. */
 export const Pacmap = Object.freeze({
-  fit(x: MatrixInput, options?: PacmapOptions): PacmapModel {
+  fit(x: MatrixInput, options?: PacmapOptions, hooks?: FitHooks): PacmapModel {
     const o = normalize("Pacmap", options, {
       nComponents: "count",
       nNeighbors: "count",
@@ -471,10 +497,10 @@ export const Pacmap = Object.freeze({
       applyPca: "boolean",
       init: { pca: true, random: true },
     });
-    return new PacmapModel(INTERNAL, "Pacmap", fitWith("Pacmap", raw.pacmap_fit, x, o));
+    return new PacmapModel(INTERNAL, "Pacmap", fitWith("Pacmap", raw.pacmap_fit, x, o, hooks));
   },
-  fitTransform(x: MatrixInput, options?: PacmapOptions): Matrix {
-    return oneShot(Pacmap.fit(x, options), (model) => model.embedding);
+  fitTransform(x: MatrixInput, options?: PacmapOptions, hooks?: FitHooks): Matrix {
+    return oneShot(Pacmap.fit(x, options, hooks), (model) => model.embedding);
   },
 });
 
@@ -504,6 +530,14 @@ export interface TsneOptions {
 
 /** A fitted t-SNE embedding. Free it with `free()`. It has no out-of-sample transform. */
 export class TsneModel extends Model {
+  /** Whether `onProgress` stopped the fit; the model is then the state at the last completed unit. */
+  get stoppedEarly(): boolean {
+    return this.read((r: raw.RawTsne) => r.stopped_early());
+  }
+  /** Iterations run: the configured count, or fewer if the fit was stopped. */
+  get nIter(): number {
+    return this.read((r: raw.RawTsne) => r.n_iter());
+  }
   get embedding(): Matrix {
     return this.read((r: raw.RawTsne) => r.embedding());
   }
@@ -515,7 +549,7 @@ export class TsneModel extends Model {
 
 /** Exact t-SNE. */
 export const Tsne = Object.freeze({
-  fit(x: MatrixInput, options?: TsneOptions): TsneModel {
+  fit(x: MatrixInput, options?: TsneOptions, hooks?: FitHooks): TsneModel {
     const o = normalize("Tsne", options, {
       nComponents: "count",
       perplexity: "number",
@@ -527,10 +561,10 @@ export const Tsne = Object.freeze({
       randomState: "seed",
       initialEmbedding: "matrix",
     });
-    return new TsneModel(INTERNAL, "Tsne", fitWith("Tsne", raw.tsne_fit, x, o));
+    return new TsneModel(INTERNAL, "Tsne", fitWith("Tsne", raw.tsne_fit, x, o, hooks));
   },
-  fitTransform(x: MatrixInput, options?: TsneOptions): Matrix {
-    return oneShot(Tsne.fit(x, options), (model) => model.embedding);
+  fitTransform(x: MatrixInput, options?: TsneOptions, hooks?: FitHooks): Matrix {
+    return oneShot(Tsne.fit(x, options, hooks), (model) => model.embedding);
   },
 });
 
@@ -562,6 +596,17 @@ export interface UmapOptions {
 
 /** A fitted UMAP. Free it with `free()`. */
 export class UmapModel extends Model {
+  /** Whether `onProgress` stopped the fit; the model is then the state at the last completed unit. */
+  get stoppedEarly(): boolean {
+    return this.read((r: raw.RawUmap) => r.stopped_early());
+  }
+  /**
+   * Epochs of SGD run: `nEpochs` (or its default), fewer if `onProgress`
+   * stopped the fit, and 0 when the neighbour graph had no edges.
+   */
+  get nEpochsRun(): number {
+    return this.read((r: raw.RawUmap) => r.n_epochs_run());
+  }
   get embedding(): Matrix {
     return this.read((r: raw.RawUmap) => r.embedding());
   }
@@ -579,7 +624,7 @@ export class UmapModel extends Model {
 
 /** UMAP with exact k-NN and umap-learn's spectral start. */
 export const Umap = Object.freeze({
-  fit(x: MatrixInput, options?: UmapOptions): UmapModel {
+  fit(x: MatrixInput, options?: UmapOptions, hooks?: FitHooks): UmapModel {
     const o = normalize("Umap", options, {
       nNeighbors: "count",
       nComponents: "count",
@@ -592,9 +637,9 @@ export const Umap = Object.freeze({
       randomState: "seed",
       init: { spectral: true, random: true },
     });
-    return new UmapModel(INTERNAL, "Umap", fitWith("Umap", raw.umap_fit, x, o));
+    return new UmapModel(INTERNAL, "Umap", fitWith("Umap", raw.umap_fit, x, o, hooks));
   },
-  fitTransform(x: MatrixInput, options?: UmapOptions): Matrix {
-    return oneShot(Umap.fit(x, options), (model) => model.embedding);
+  fitTransform(x: MatrixInput, options?: UmapOptions, hooks?: FitHooks): Matrix {
+    return oneShot(Umap.fit(x, options, hooks), (model) => model.embedding);
   },
 });

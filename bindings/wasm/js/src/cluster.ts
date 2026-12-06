@@ -1,21 +1,35 @@
 // The five clusterers. Each has `fit` (returns a model to free) and
 // `fitPredict`, which returns the labels directly.
 import * as raw from "./wasm/raso.js";
-import { call } from "./lifecycle.js";
+import { type Handle, fitTransaction } from "./lifecycle.js";
+import { type FitHooks, type Progress, adapter } from "./progress.js";
 import { type IndexMatrix, type Matrix, type MatrixInput, type PrecisionsInput, type Seed, type SpecFor, type VectorInput, matrix, normalize } from "./input.js";
 import { INTERNAL, Model, oneShot } from "./model.js";
 import type { Metric } from "./projection.js";
 
 const METRIC: { readonly [K in Metric]: true } = { euclidean: true, cosine: true, manhattan: true };
 
-function fitWith<R>(
+/**
+ * One fit through the transaction: hooks are validated (after the options),
+ * the input is converted, and the raw fit runs with the progress adapter,
+ * or without one when there is no `onProgress`.
+ */
+function fitWith<R extends Handle>(
   estimator: string,
-  fit: (data: Float64Array, rows: number, cols: number, options: unknown) => R,
+  fit: (
+    data: Float64Array,
+    rows: number,
+    cols: number,
+    options: unknown,
+    progress: ((progress: Progress) => number) | undefined,
+  ) => R,
   x: MatrixInput,
   options: Record<string, unknown> | undefined,
+  hooks: FitHooks | undefined,
 ): R {
+  const hook = adapter(estimator, hooks);
   const m = matrix(estimator, x);
-  return call(estimator, () => fit(m.data, m.rows, m.cols, options));
+  return fitTransaction(estimator, hook, () => fit(m.data, m.rows, m.cols, options, hook?.call));
 }
 
 // ------------------------------------------------------------------ HDBSCAN
@@ -59,7 +73,7 @@ export class HdbscanModel extends Model {
 
 /** HDBSCAN density clustering. */
 export const Hdbscan = Object.freeze({
-  fit(x: MatrixInput, options?: HdbscanOptions): HdbscanModel {
+  fit(x: MatrixInput, options?: HdbscanOptions, hooks?: FitHooks): HdbscanModel {
     const o = normalize("Hdbscan", options, {
       minClusterSize: "count",
       minSamples: "count",
@@ -68,10 +82,10 @@ export const Hdbscan = Object.freeze({
       clusterSelectionMethod: { eom: true, leaf: true },
       allowSingleCluster: "boolean",
     });
-    return new HdbscanModel(INTERNAL, "Hdbscan", fitWith("Hdbscan", raw.hdbscan_fit, x, o));
+    return new HdbscanModel(INTERNAL, "Hdbscan", fitWith("Hdbscan", raw.hdbscan_fit, x, o, hooks));
   },
-  fitPredict(x: MatrixInput, options?: HdbscanOptions): Int32Array {
-    return oneShot(Hdbscan.fit(x, options), (model) => model.labels);
+  fitPredict(x: MatrixInput, options?: HdbscanOptions, hooks?: FitHooks): Int32Array {
+    return oneShot(Hdbscan.fit(x, options, hooks), (model) => model.labels);
   },
 });
 
@@ -95,6 +109,10 @@ export interface KMeansOptions {
 
 /** A fitted k-means clustering. Free it with `free()`. */
 export class KMeansModel extends Model {
+  /** Whether `onProgress` stopped the fit; the model is then the best run so far. */
+  get stoppedEarly(): boolean {
+    return this.read((r: raw.RawKMeans) => r.stopped_early());
+  }
   /** Training labels. */
   get labels(): Int32Array {
     return this.read((r: raw.RawKMeans) => r.labels());
@@ -127,7 +145,7 @@ export class KMeansModel extends Model {
 
 /** Lloyd k-means with k-means++ restarts. */
 export const KMeans = Object.freeze({
-  fit(x: MatrixInput, options?: KMeansOptions): KMeansModel {
+  fit(x: MatrixInput, options?: KMeansOptions, hooks?: FitHooks): KMeansModel {
     const o = normalize("KMeans", options, {
       nClusters: "count",
       nInit: "count",
@@ -136,10 +154,10 @@ export const KMeans = Object.freeze({
       randomState: "seed",
       initCenters: "matrix",
     });
-    return new KMeansModel(INTERNAL, "KMeans", fitWith("KMeans", raw.kmeans_fit, x, o));
+    return new KMeansModel(INTERNAL, "KMeans", fitWith("KMeans", raw.kmeans_fit, x, o, hooks));
   },
-  fitPredict(x: MatrixInput, options?: KMeansOptions): Int32Array {
-    return oneShot(KMeans.fit(x, options), (model) => model.labels);
+  fitPredict(x: MatrixInput, options?: KMeansOptions, hooks?: FitHooks): Int32Array {
+    return oneShot(KMeans.fit(x, options, hooks), (model) => model.labels);
   },
 });
 
@@ -168,12 +186,12 @@ export class DbscanModel extends Model {
 
 /** DBSCAN with closed radius neighbourhoods. */
 export const Dbscan = Object.freeze({
-  fit(x: MatrixInput, options?: DbscanOptions): DbscanModel {
+  fit(x: MatrixInput, options?: DbscanOptions, hooks?: FitHooks): DbscanModel {
     const o = normalize("Dbscan", options, { eps: "number", minSamples: "count", metric: METRIC });
-    return new DbscanModel(INTERNAL, "Dbscan", fitWith("Dbscan", raw.dbscan_fit, x, o));
+    return new DbscanModel(INTERNAL, "Dbscan", fitWith("Dbscan", raw.dbscan_fit, x, o, hooks));
   },
-  fitPredict(x: MatrixInput, options?: DbscanOptions): Int32Array {
-    return oneShot(Dbscan.fit(x, options), (model) => model.labels);
+  fitPredict(x: MatrixInput, options?: DbscanOptions, hooks?: FitHooks): Int32Array {
+    return oneShot(Dbscan.fit(x, options, hooks), (model) => model.labels);
   },
 });
 
@@ -206,7 +224,7 @@ export class AgglomerativeModel extends Model {
 
 /** Agglomerative clustering (the full merge tree, cut at `nClusters`). */
 export const Agglomerative = Object.freeze({
-  fit(x: MatrixInput, options?: AgglomerativeOptions): AgglomerativeModel {
+  fit(x: MatrixInput, options?: AgglomerativeOptions, hooks?: FitHooks): AgglomerativeModel {
     const o = normalize("Agglomerative", options, {
       nClusters: "count",
       linkage: { ward: true, complete: true, average: true, single: true },
@@ -215,11 +233,11 @@ export const Agglomerative = Object.freeze({
     return new AgglomerativeModel(
       INTERNAL,
       "Agglomerative",
-      fitWith("Agglomerative", raw.agglomerative_fit, x, o),
+      fitWith("Agglomerative", raw.agglomerative_fit, x, o, hooks),
     );
   },
-  fitPredict(x: MatrixInput, options?: AgglomerativeOptions): Int32Array {
-    return oneShot(Agglomerative.fit(x, options), (model) => model.labels);
+  fitPredict(x: MatrixInput, options?: AgglomerativeOptions, hooks?: FitHooks): Int32Array {
+    return oneShot(Agglomerative.fit(x, options, hooks), (model) => model.labels);
   },
 });
 
@@ -259,6 +277,10 @@ export interface GaussianMixtureOptions {
 
 /** A fitted Gaussian mixture. Free it with `free()`. */
 export class GaussianMixtureModel extends Model {
+  /** Whether `onProgress` stopped the fit; the model is then the best run so far. */
+  get stoppedEarly(): boolean {
+    return this.read((r: raw.RawGaussianMixture) => r.stopped_early());
+  }
   /** Component weights. */
   get weights(): Float64Array {
     return this.read((r: raw.RawGaussianMixture) => r.weights());
@@ -317,7 +339,7 @@ export class GaussianMixtureModel extends Model {
 
 /** Gaussian mixtures fitted by EM with k-means initialisation. */
 export const GaussianMixture = Object.freeze({
-  fit(x: MatrixInput, options?: GaussianMixtureOptions): GaussianMixtureModel {
+  fit(x: MatrixInput, options?: GaussianMixtureOptions, hooks?: FitHooks): GaussianMixtureModel {
     const o = normalize("GaussianMixture", options, {
       nComponents: "count",
       covarianceType: { full: true, tied: true, diag: true, spherical: true },
@@ -333,12 +355,12 @@ export const GaussianMixture = Object.freeze({
     return new GaussianMixtureModel(
       INTERNAL,
       "GaussianMixture",
-      fitWith("GaussianMixture", raw.gaussian_mixture_fit, x, o),
+      fitWith("GaussianMixture", raw.gaussian_mixture_fit, x, o, hooks),
     );
   },
   /** Fit, then predict on the same rows (as scikit-learn's `fit_predict`). */
-  fitPredict(x: MatrixInput, options?: GaussianMixtureOptions): Int32Array {
+  fitPredict(x: MatrixInput, options?: GaussianMixtureOptions, hooks?: FitHooks): Int32Array {
     const m = matrix("GaussianMixture", x);
-    return oneShot(GaussianMixture.fit(m, options), (model) => model.predict(m));
+    return oneShot(GaussianMixture.fit(m, options, hooks), (model) => model.predict(m));
   },
 });

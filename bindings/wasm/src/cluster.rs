@@ -3,8 +3,8 @@
 use crate::codes::Coded;
 use crate::projection::metric;
 use crate::{
-    MatrixOption, error, index, index_matrix, invalid_option, labels, matrix, options, tagged,
-    vector, view,
+    MatrixOption, error, index, index_matrix, invalid_option, labels, matrix, observed, options,
+    tagged, vector, view,
 };
 use js_sys::Int32Array;
 use ndarray::{Array1, Array2, Array3};
@@ -39,6 +39,7 @@ pub fn hdbscan_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawHdbscan, JsValue> {
     let o: HdbscanOptions = options("Hdbscan", opts)?;
     let mut params = Hdbscan::new();
@@ -69,10 +70,14 @@ pub fn hdbscan_fit(
     if let Some(v) = o.allow_single_cluster {
         params = params.allow_single_cluster(v);
     }
-    params
-        .fit(view("Hdbscan", data, rows, cols)?)
-        .map(RawHdbscan)
-        .map_err(|e| e.to_js("Hdbscan"))
+    let x = view("Hdbscan", data, rows, cols)?;
+    observed(
+        "Hdbscan",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawHdbscan)
 }
 
 #[wasm_bindgen]
@@ -110,6 +115,7 @@ pub fn kmeans_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawKMeans, JsValue> {
     let o: KMeansOptions = options("KMeans", opts)?;
     let mut params = KMeans::new();
@@ -131,14 +137,21 @@ pub fn kmeans_fit(
     if let Some(m) = o.init_centers {
         params = params.init_centers(m.into_array("KMeans", "initCenters")?);
     }
-    params
-        .fit(view("KMeans", data, rows, cols)?)
-        .map(RawKMeans)
-        .map_err(|e| e.to_js("KMeans"))
+    let x = view("KMeans", data, rows, cols)?;
+    observed(
+        "KMeans",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawKMeans)
 }
 
 #[wasm_bindgen]
 impl RawKMeans {
+    pub fn stopped_early(&self) -> bool {
+        self.0.stopped_early()
+    }
     pub fn predict(&self, data: &[f64], rows: usize, cols: usize) -> Result<Int32Array, JsValue> {
         let y = self
             .0
@@ -186,6 +199,7 @@ pub fn dbscan_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawDbscan, JsValue> {
     let o: DbscanOptions = options("Dbscan", opts)?;
     let mut params = Dbscan::new();
@@ -198,10 +212,14 @@ pub fn dbscan_fit(
     if let Some(m) = metric("Dbscan", o.metric.as_deref())? {
         params = params.metric(m);
     }
-    params
-        .fit(view("Dbscan", data, rows, cols)?)
-        .map(RawDbscan)
-        .map_err(|e| e.to_js("Dbscan"))
+    let x = view("Dbscan", data, rows, cols)?;
+    observed(
+        "Dbscan",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawDbscan)
 }
 
 #[wasm_bindgen]
@@ -237,6 +255,7 @@ pub fn agglomerative_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawAgglomerative, JsValue> {
     let o: AgglomerativeOptions = options("Agglomerative", opts)?;
     let mut params = Agglomerative::new();
@@ -260,10 +279,14 @@ pub fn agglomerative_fit(
     if let Some(m) = metric("Agglomerative", o.metric.as_deref())? {
         params = params.metric(m);
     }
-    params
-        .fit(view("Agglomerative", data, rows, cols)?)
-        .map(RawAgglomerative)
-        .map_err(|e| e.to_js("Agglomerative"))
+    let x = view("Agglomerative", data, rows, cols)?;
+    observed(
+        "Agglomerative",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawAgglomerative)
 }
 
 #[wasm_bindgen]
@@ -349,6 +372,7 @@ pub fn gaussian_mixture_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawGaussianMixture, JsValue> {
     let o: GmmOptions = options("GaussianMixture", opts)?;
     let mut params = GaussianMixture::new();
@@ -393,14 +417,21 @@ pub fn gaussian_mixture_fit(
     if let Some(p) = o.precisions_init {
         params = params.precisions_init(p.into_precisions()?);
     }
-    params
-        .fit(view("GaussianMixture", data, rows, cols)?)
-        .map(RawGaussianMixture)
-        .map_err(|e| e.to_js("GaussianMixture"))
+    let x = view("GaussianMixture", data, rows, cols)?;
+    observed(
+        "GaussianMixture",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawGaussianMixture)
 }
 
 #[wasm_bindgen]
 impl RawGaussianMixture {
+    pub fn stopped_early(&self) -> bool {
+        self.0.stopped_early()
+    }
     pub fn predict(&self, data: &[f64], rows: usize, cols: usize) -> Result<Int32Array, JsValue> {
         let y = self
             .0

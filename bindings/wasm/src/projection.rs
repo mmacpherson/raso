@@ -1,7 +1,9 @@
 //! The ten projections: one fit function and one model class each.
 
 use crate::codes::Coded;
-use crate::{MatrixOption, index, index_matrix, invalid_option, matrix, options, vector, view};
+use crate::{
+    MatrixOption, index, index_matrix, invalid_option, matrix, observed, options, vector, view,
+};
 use raso::DistanceMetric;
 use raso::projection::pacmap::PacmapInit;
 use raso::projection::{
@@ -44,16 +46,26 @@ struct PcaOptions {
 pub struct RawPca(PcaModel);
 
 #[wasm_bindgen]
-pub fn pca_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result<RawPca, JsValue> {
+pub fn pca_fit(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    opts: JsValue,
+    progress: Option<js_sys::Function>,
+) -> Result<RawPca, JsValue> {
     let o: PcaOptions = options("Pca", opts)?;
     let mut params = Pca::new();
     if let Some(v) = o.n_components {
         params = params.n_components(v);
     }
-    params
-        .fit(view("Pca", data, rows, cols)?)
-        .map(RawPca)
-        .map_err(|e| e.to_js("Pca"))
+    let x = view("Pca", data, rows, cols)?;
+    observed(
+        "Pca",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawPca)
 }
 
 #[wasm_bindgen]
@@ -102,16 +114,21 @@ pub fn truncated_svd_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawTruncatedSvd, JsValue> {
     let o: PcaOptions = options("TruncatedSvd", opts)?;
     let mut params = TruncatedSvd::new();
     if let Some(v) = o.n_components {
         params = params.n_components(v);
     }
-    params
-        .fit(view("TruncatedSvd", data, rows, cols)?)
-        .map(RawTruncatedSvd)
-        .map_err(|e| e.to_js("TruncatedSvd"))
+    let x = view("TruncatedSvd", data, rows, cols)?;
+    observed(
+        "TruncatedSvd",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawTruncatedSvd)
 }
 
 #[wasm_bindgen]
@@ -170,6 +187,7 @@ pub fn kernel_pca_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawKernelPca, JsValue> {
     let o: KernelPcaOptions = options("KernelPca", opts)?;
     let gamma = o.gamma.unwrap_or(1.0);
@@ -194,10 +212,14 @@ pub fn kernel_pca_fit(
     if let Some(v) = o.n_components {
         params = params.n_components(v);
     }
-    params
-        .fit(view("KernelPca", data, rows, cols)?)
-        .map(RawKernelPca)
-        .map_err(|e| e.to_js("KernelPca"))
+    let x = view("KernelPca", data, rows, cols)?;
+    observed(
+        "KernelPca",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawKernelPca)
 }
 
 #[wasm_bindgen]
@@ -233,7 +255,13 @@ struct PpcaOptions {
 pub struct RawPpca(PpcaModel);
 
 #[wasm_bindgen]
-pub fn ppca_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result<RawPpca, JsValue> {
+pub fn ppca_fit(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    opts: JsValue,
+    progress: Option<js_sys::Function>,
+) -> Result<RawPpca, JsValue> {
     let o: PpcaOptions = options("Ppca", opts)?;
     let mut params = Ppca::new();
     if let Some(v) = o.n_components {
@@ -260,10 +288,14 @@ pub fn ppca_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result
             ));
         }
     }
-    params
-        .fit(view("Ppca", data, rows, cols)?)
-        .map(RawPpca)
-        .map_err(|e| e.to_js("Ppca"))
+    let x = view("Ppca", data, rows, cols)?;
+    observed(
+        "Ppca",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawPpca)
 }
 
 #[wasm_bindgen]
@@ -322,9 +354,13 @@ impl RawPpca {
         match self.0.stop_reason() {
             PpcaStop::Stalled => "stalled",
             PpcaStop::MaxIter => "max_iter",
+            PpcaStop::Stopped => "stopped",
             _ => "converged",
         }
         .to_owned()
+    }
+    pub fn stopped_early(&self) -> bool {
+        self.0.stopped_early()
     }
     pub fn converged(&self) -> bool {
         self.0.converged()
@@ -349,11 +385,22 @@ fn mds_params(opts: JsValue) -> Result<Mds, JsValue> {
 }
 
 #[wasm_bindgen]
-pub fn mds_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result<RawMds, JsValue> {
-    mds_params(opts)?
-        .fit(view("Mds", data, rows, cols)?)
-        .map(RawMds)
-        .map_err(|e| e.to_js("Mds"))
+pub fn mds_fit(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    opts: JsValue,
+    progress: Option<js_sys::Function>,
+) -> Result<RawMds, JsValue> {
+    let params = mds_params(opts)?;
+    let x = view("Mds", data, rows, cols)?;
+    observed(
+        "Mds",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawMds)
 }
 
 #[wasm_bindgen]
@@ -362,11 +409,17 @@ pub fn mds_fit_distances(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawMds, JsValue> {
-    mds_params(opts)?
-        .fit_distances(view("Mds", data, rows, cols)?)
-        .map(RawMds)
-        .map_err(|e| e.to_js("Mds"))
+    let params = mds_params(opts)?;
+    let x = view("Mds", data, rows, cols)?;
+    observed(
+        "Mds",
+        progress,
+        || params.fit_distances(x),
+        |watch| params.fit_distances_with(x, watch),
+    )
+    .map(RawMds)
 }
 
 #[wasm_bindgen]
@@ -409,11 +462,17 @@ pub fn spectral_embedding_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawSpectralEmbedding, JsValue> {
-    spectral_params(opts)?
-        .fit(view("SpectralEmbedding", data, rows, cols)?)
-        .map(RawSpectralEmbedding)
-        .map_err(|e| e.to_js("SpectralEmbedding"))
+    let params = spectral_params(opts)?;
+    let x = view("SpectralEmbedding", data, rows, cols)?;
+    observed(
+        "SpectralEmbedding",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawSpectralEmbedding)
 }
 
 #[wasm_bindgen]
@@ -422,11 +481,17 @@ pub fn spectral_embedding_fit_affinity(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawSpectralEmbedding, JsValue> {
-    spectral_params(opts)?
-        .fit_affinity(view("SpectralEmbedding", data, rows, cols)?)
-        .map(RawSpectralEmbedding)
-        .map_err(|e| e.to_js("SpectralEmbedding"))
+    let params = spectral_params(opts)?;
+    let x = view("SpectralEmbedding", data, rows, cols)?;
+    observed(
+        "SpectralEmbedding",
+        progress,
+        || params.fit_affinity(x),
+        |watch| params.fit_affinity_with(x, watch),
+    )
+    .map(RawSpectralEmbedding)
 }
 
 #[wasm_bindgen]
@@ -456,6 +521,7 @@ pub fn isomap_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawIsomap, JsValue> {
     let o: GraphOptions = options("Isomap", opts)?;
     let mut params = Isomap::new();
@@ -465,10 +531,14 @@ pub fn isomap_fit(
     if let Some(v) = o.n_neighbors {
         params = params.n_neighbors(v);
     }
-    params
-        .fit(view("Isomap", data, rows, cols)?)
-        .map(RawIsomap)
-        .map_err(|e| e.to_js("Isomap"))
+    let x = view("Isomap", data, rows, cols)?;
+    observed(
+        "Isomap",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawIsomap)
 }
 
 #[wasm_bindgen]
@@ -516,6 +586,7 @@ pub fn pacmap_fit(
     rows: usize,
     cols: usize,
     opts: JsValue,
+    progress: Option<js_sys::Function>,
 ) -> Result<RawPacmap, JsValue> {
     let o: PacmapOptions = options("Pacmap", opts)?;
     let mut params = Pacmap::new();
@@ -555,10 +626,14 @@ pub fn pacmap_fit(
             ));
         }
     }
-    params
-        .fit(view("Pacmap", data, rows, cols)?)
-        .map(RawPacmap)
-        .map_err(|e| e.to_js("Pacmap"))
+    let x = view("Pacmap", data, rows, cols)?;
+    observed(
+        "Pacmap",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawPacmap)
 }
 
 /// `[i, j]` pairs as an `(m, 2)` index matrix.
@@ -569,6 +644,12 @@ fn pairs(list: &ndarray::Array2<usize>) -> JsValue {
 
 #[wasm_bindgen]
 impl RawPacmap {
+    pub fn stopped_early(&self) -> bool {
+        self.0.stopped_early()
+    }
+    pub fn n_iter(&self) -> usize {
+        self.0.n_iter()
+    }
     pub fn embedding(&self) -> JsValue {
         matrix(self.0.embedding())
     }
@@ -603,7 +684,13 @@ struct TsneOptions {
 pub struct RawTsne(TsneModel);
 
 #[wasm_bindgen]
-pub fn tsne_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result<RawTsne, JsValue> {
+pub fn tsne_fit(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    opts: JsValue,
+    progress: Option<js_sys::Function>,
+) -> Result<RawTsne, JsValue> {
     let o: TsneOptions = options("Tsne", opts)?;
     let mut params = Tsne::new();
     if let Some(v) = o.n_components {
@@ -633,14 +720,24 @@ pub fn tsne_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result
     if let Some(m) = o.initial_embedding {
         params = params.initial_embedding(m.into_array("Tsne", "initialEmbedding")?);
     }
-    params
-        .fit(view("Tsne", data, rows, cols)?)
-        .map(RawTsne)
-        .map_err(|e| e.to_js("Tsne"))
+    let x = view("Tsne", data, rows, cols)?;
+    observed(
+        "Tsne",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawTsne)
 }
 
 #[wasm_bindgen]
 impl RawTsne {
+    pub fn stopped_early(&self) -> bool {
+        self.0.stopped_early()
+    }
+    pub fn n_iter(&self) -> usize {
+        self.0.n_iter()
+    }
     pub fn embedding(&self) -> JsValue {
         matrix(self.0.embedding())
     }
@@ -670,7 +767,13 @@ struct UmapOptions {
 pub struct RawUmap(UmapModel);
 
 #[wasm_bindgen]
-pub fn umap_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result<RawUmap, JsValue> {
+pub fn umap_fit(
+    data: &[f64],
+    rows: usize,
+    cols: usize,
+    opts: JsValue,
+    progress: Option<js_sys::Function>,
+) -> Result<RawUmap, JsValue> {
     let o: UmapOptions = options("Umap", opts)?;
     let mut params = Umap::new();
     if let Some(v) = o.n_neighbors {
@@ -712,14 +815,24 @@ pub fn umap_fit(data: &[f64], rows: usize, cols: usize, opts: JsValue) -> Result
             ));
         }
     }
-    params
-        .fit(view("Umap", data, rows, cols)?)
-        .map(RawUmap)
-        .map_err(|e| e.to_js("Umap"))
+    let x = view("Umap", data, rows, cols)?;
+    observed(
+        "Umap",
+        progress,
+        || params.fit(x),
+        |watch| params.fit_with(x, watch),
+    )
+    .map(RawUmap)
 }
 
 #[wasm_bindgen]
 impl RawUmap {
+    pub fn stopped_early(&self) -> bool {
+        self.0.stopped_early()
+    }
+    pub fn n_epochs_run(&self) -> usize {
+        self.0.n_epochs_run()
+    }
     pub fn transform(&self, data: &[f64], rows: usize, cols: usize) -> Result<JsValue, JsValue> {
         let y = self
             .0
