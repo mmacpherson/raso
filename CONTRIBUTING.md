@@ -76,7 +76,7 @@ This checklist is the one place the release steps are written down, for all thre
    lockfiles (`cargo check` in the root and in each binding).
 2. **Documents.** Move `Unreleased` in `CHANGELOG.md` under the new version with its date; update the comparison links.
    Remove the notes in `README.md` and the migration guide that call the version unreleased, and update the version
-   in the install instructions and in `SECURITY.md`.
+   in the install instructions (replacing the git dependencies in `README.md`'s Rust blocks) and in `SECURITY.md`.
 3. **Merge** to `main`.
 4. **Check the packages' contents**: `cargo package --list`, `make check-dist`, and in `bindings/wasm/js`, after
    `make web-wasm`, `npm pack --dry-run`.

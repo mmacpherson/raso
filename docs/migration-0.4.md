@@ -58,9 +58,12 @@ Models with an embedding or labels also have a consuming `into_embedding()` or `
 
 ### Array results
 
-Every array result of a fitted model is an `ndarray` array, and all five clusterers share one convention:
+Every array result of a fitted model is an `ndarray` array:
 
-- labels are `&Array1<i32>`, and `into_labels()` returns `Array1<i32>`;
+- all five clusterers' `fit_predict` returns `Array1<i32>`;
+- the k-means, DBSCAN, agglomerative and HDBSCAN models store the training labels: `labels()` is `&Array1<i32>`, and
+  `into_labels()` returns `Array1<i32>`. `GaussianMixtureModel` stores none: use `fit_predict`, or `predict` on the
+  rows;
 - HDBSCAN's `probabilities()` and `cluster_persistence()` are `&Array1<f64>`;
 - `PpcaModel::log_likelihood_history()` is `&Array1<f64>`;
 - `PairSet` has getters `neighbors()`, `mid_near()` and `further()`, each an `(m, 2)` `Array2<usize>`;
@@ -83,6 +86,8 @@ All error enums are now `#[non_exhaustive]`, `Clone` and `PartialEq`: an exhaust
 New variants report inputs that 0.4 rejects or failures it now names, among them `UmapError::MinDistAboveSpread`,
 `UmapError::InvalidLearningRate`, `HdbscanError::MinSamplesTooLarge`, `TsneError::InvalidInitialEmbedding`,
 `TsneError::NonFiniteInitialEmbedding`, `PacmapError::NoConvergence` and `ClusterError::NumericalOverflow`.
+All eleven estimator error enums also gain `Interrupted`, which a `_with` fit returns when it is stopped before it has
+a usable model (see [Progress and early stop](methods.md#progress-and-early-stop)).
 
 ### Distance metrics
 
@@ -145,7 +150,7 @@ New settings: k-means and Gaussian mixtures accept initial parameters; `Tsne` ac
   - `Isomap`: `dist_matrix_`;
   - `PaCMAP`: `pair_neighbors_`, `pair_mid_near_`, `pair_further_`, `n_iter_`;
   - `TSNE`: `n_iter_`;
-  - `UMAP`: `n_epochs_run_` (epochs run: `n_epochs`, fewer if a callback stopped the fit, 0 when the graph has no edges);
+  - `UMAP`: `n_epochs_run_` (the epochs actually completed, out of the automatic budget when `n_epochs=None`; possibly fewer after a stop, 0 when the graph has no edges);
   - `stopped_early_` on `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA` (whose `stop_reason_` is then `"stopped"` if EM would have continued).
 
 Further changes for Python:
@@ -189,15 +194,19 @@ crash involving `pickle.PickleBuffer` that happens with or without raso.
   continue or exactly `"stop"` to stop; anything else, `True` included, raises `TypeError`, and an `async` callback is
   rejected before the fit starts.
 - A stop before a usable model raises `raso.Interrupted` (a `RuntimeError`); after one, the fit returns it with
-  `stopped_early_` true.
-- A fit commits its fitted attributes only if it succeeds: after an error the estimator is as it was. Parameters are
-  read once at the start of a fit.
-- Ctrl-C stops a fit on the main thread at its next checkpoint. A fit in another thread is not cancelled by Ctrl-C;
-  return `"stop"` from a callback instead.
+  `stopped_early_` true, if finalizing it succeeds.
+- A fit publishes its fitted attributes as its last step, after computing `fit_transform`'s or `fit_predict`'s result.
+  For an ordinary estimator a failure before then leaves the previous fit. Publication is a commit point: a signal raised
+  after it can leave the new fit installed while the exception propagates. Attributes stored in the instance dict are
+  all old or all new wherever Python code can run in the fitting thread. Parameters are read once at the start of a fit.
+- Ctrl-C stops a fit on the main thread at a checkpoint. Without a callback, signal checks at checkpoints are throttled
+  to one per 100 ms; with a callback, signals are checked before and after every callback. Neither bounds how soon a fit
+  stops. A fit in another thread is not cancelled by Ctrl-C; return `"stop"` from a callback instead.
 - Refitting an estimator from inside its own fit raises `RuntimeError`.
 
 See [Progress and early stop](methods.md#progress-and-early-stop), and the
-[Python README](../bindings/python/README.md) for what publication covers with subclasses and other threads.
+[Python README](../bindings/python/README.md) for a subclass's slots, properties and `__setattr__`, and for reads from
+other threads.
 
 ## JavaScript and TypeScript
 

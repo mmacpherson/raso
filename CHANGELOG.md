@@ -14,18 +14,20 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 <!-- npm publication: added by its own pull request. -->
 
 - Rust: progress reporting and early stop. Every estimator has `fit_with(x, observer)`, with `fit_predict_with` or
-  `fit_transform_with` where the plain form exists, and `raso` exports `Progress`, `Phase`, `Total` and `Restart`. A
-  stop returns the model reached so far, flagged by `stopped_early()`, from t-SNE, UMAP, PaCMAP, k-means, Gaussian
-  mixtures and EM-solved PPCA once a main-loop unit has completed; otherwise it returns the new `Interrupted` error. A
-  stopped EM fit reports `PpcaStop::Stopped` if EM would have continued. `fit` takes the same path as before, and an
-  observer that always continues gives bit-identical results. UMAP's `transform` cannot be stopped (#33). See
-  [Progress and early stop](docs/methods.md#progress-and-early-stop).
+  `fit_transform_with` where the plain form exists, and `raso` exports `Progress`, `Phase`, `Total` and `Restart`. Once
+  a main-loop unit has completed, a stop returns the model reached so far, flagged by `stopped_early()`, from t-SNE,
+  UMAP, PaCMAP, k-means, Gaussian mixtures and EM-solved PPCA, if finalizing it succeeds (finalization can still return
+  the estimator's ordinary numerical error); before that, and from the other estimators, a stop returns the new
+  `Interrupted` error. A stopped EM fit reports `PpcaStop::Stopped` if EM would have continued. `fit` takes the same
+  path as before, and an observer that always continues gives bit-identical results. UMAP's `transform` cannot be
+  stopped (#33). See [Progress and early stop](docs/methods.md#progress-and-early-stop).
 - Python: progress reporting and early stop. Every `fit`, `fit_transform` and `fit_predict` takes `callback=`, called
   with a `raso.Progress`; it returns `None` to continue or exactly `"stop"` to stop, anything else raises `TypeError`,
   and an `async` callback is rejected before the fit starts. A stop before a usable model raises `raso.Interrupted` (a
   `RuntimeError`); after one, `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA` return it with
-  `stopped_early_` true. `TSNE` and `PaCMAP` gain `n_iter_`, and `UMAP` gains `n_epochs_run_`. UMAP's `transform`
-  cannot be stopped (#35). See [Progress and early stop](docs/methods.md#progress-and-early-stop).
+  `stopped_early_` true, if finalizing it succeeds. `TSNE` and `PaCMAP` gain `n_iter_`, and `UMAP` gains
+  `n_epochs_run_`. UMAP's `transform` cannot be stopped (#35). See [Progress and early
+  stop](docs/methods.md#progress-and-early-stop).
 - The JavaScript and TypeScript package `@mmacpherson/raso`, compiled to WebAssembly, covering every parameter, fitted
   result and out-of-sample method; not yet published to npm (#30).
 - `GaussianMixture::fit_predict` and `Hdbscan::fit_predict` (#27).
@@ -54,10 +56,15 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
     cycle crashes the interpreter; this happens without raso.
 
   The [Python README](bindings/python/README.md) states what is accepted and records the limitation.
-- Python: a fit commits its fitted attributes only if it succeeds, and Ctrl-C stops a fit on the main thread at its
-  next checkpoint, with or without a callback; signals are polled at most every 100 ms, which is a throttle, not a
-  latency bound. Refitting an estimator from inside its own fit raises `RuntimeError` (#35). The
-  [Python README](bindings/python/README.md) states what this covers for subclasses and other threads.
+- Python: a fit publishes its fitted attributes as its last step, after computing `fit_transform`'s or `fit_predict`'s
+  result. For an ordinary estimator a failure before then leaves the previous fit; publication is a commit point, so a
+  signal raised after it can leave the new fit installed while the exception propagates. Attributes stored in the
+  instance dict are all old or all new wherever Python code can run in the fitting thread. Refitting an estimator from
+  inside its own fit raises `RuntimeError` (#35). The [Python README](bindings/python/README.md) covers subclass hooks
+  and other threads.
+- Python: Ctrl-C stops a fit on the main thread at a checkpoint. Without a callback, signal checks at checkpoints are
+  throttled to one per 100 ms; with a callback, signals are checked before and after every callback. Neither bounds how
+  soon a fit stops (#35).
 - **Breaking:** every estimator is split into parameters and a fitted model; `fit(&self)` returns the model (#26).
 - **Breaking:** array results of fitted models are `ndarray` arrays, including HDBSCAN's results, PPCA's likelihood
   history and PaCMAP's pairs; `HdbscanResult` is `HdbscanModel` (#26, #27).

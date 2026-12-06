@@ -62,7 +62,7 @@ follow scikit-learn's estimator protocol without requiring scikit-learn at runti
 
 ```toml
 [dependencies]
-raso = "0.3"   # latest release; use "0.4" once it is published
+raso = { git = "https://github.com/mmacpherson/raso" }   # main; use "0.4" once it is published
 ndarray = "0.16"
 ```
 
@@ -102,10 +102,10 @@ single-threaded or `wasm32-unknown-unknown` builds:
 
 ```toml
 [dependencies]
-raso = { version = "0.4", default-features = false }
+raso = { git = "https://github.com/mmacpherson/raso", default-features = false }
 ```
 
-In 0.3.0 the same line disables every algorithm; see [the migration guide](docs/migration-0.4.md#cargo-features).
+In 0.3.0, `default-features = false` disables every algorithm; see [the migration guide](docs/migration-0.4.md#cargo-features).
 
 ### JavaScript and TypeScript (WebAssembly)
 
@@ -170,9 +170,10 @@ The [migration guide](docs/migration-0.4.md#rust-parameters-and-fitted-models) m
 ### Progress and early stop
 
 Every fit can report progress and be stopped early. In Rust, every fit route has a `_with` twin, such as
-`fit_with(x, observer)`; some estimators then return the model reached so far, and the others return their
-`Interrupted` error. `fit` is unchanged. In Python, `fit`, `fit_transform` and `fit_predict` take `callback=`; a stop
-before a usable model raises `raso.Interrupted`. See [Progress and early stop](docs/methods.md#progress-and-early-stop).
+`fit_with(x, observer)`; some estimators then return the model reached so far, if finalizing it succeeds, and the others
+return their `Interrupted` error. `fit` is unchanged. In Python, `fit`, `fit_transform` and `fit_predict` take
+`callback=`; a stop before a usable model raises `raso.Interrupted`. See
+[Progress and early stop](docs/methods.md#progress-and-early-stop).
 
 ## Browser playground
 
