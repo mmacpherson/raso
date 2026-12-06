@@ -17,7 +17,7 @@ pub(crate) fn metric_distance(
 }
 
 /// Euclidean distance, the square root of the summed squared differences.
-pub fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
+pub(crate) fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
     a.iter()
         .zip(b.iter())
         .map(|(x, y)| (x - y).powi(2))

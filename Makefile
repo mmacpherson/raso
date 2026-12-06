@@ -1,6 +1,6 @@
 default: test
 
-.PHONY: lint lint-python lint-msrv lint-doc lint-deny lint-python-binding semver test test-wasm test-python check-dist release-check \
+.PHONY: lint lint-python lint-msrv lint-doc lint-deny lint-python-binding semver test test-wasm test-python check-dist check-crate release-check \
 	fixtures fixtures-deps fixtures-check test-deep web-wasm test-web test-browser \
 	check-versions test-npm-pack
 
@@ -78,6 +78,11 @@ test-deep: test fixtures-check
 
 test-wasm:
 	cargo check --no-default-features --target wasm32-unknown-unknown
+
+# What `cargo publish` would ship: fails on an unexpected kind of file or a
+# packed size over the budget in the script.
+check-crate:
+	python3 scripts/check_crate.py
 
 # The web demo. CI and the Pages deploy pin this wasm-pack.
 WASM_PACK_VERSION = 0.15.1

@@ -1,7 +1,16 @@
-use ndarray::{Array2, ArrayView2};
+use ndarray::{Array2, ArrayView1, ArrayView2};
 use rand::prelude::*;
 use rand_chacha::ChaCha8Rng;
 use std::collections::HashSet;
+
+/// Euclidean distance, for the quality measures below.
+fn euclidean(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
 
 /// Deterministic RNG from a seed.
 pub fn rng(seed: u64) -> ChaCha8Rng {
@@ -197,7 +206,7 @@ fn knn_indices(data: ArrayView2<'_, f64>, k: usize) -> Vec<Vec<usize>> {
             let mut dists: Vec<(usize, f64)> = (0..n)
                 .filter(|&j| j != i)
                 .map(|j| {
-                    let d = raso::__internal::euclidean(data.row(i), data.row(j));
+                    let d = euclidean(data.row(i), data.row(j));
                     (j, d)
                 })
                 .collect();
@@ -215,7 +224,7 @@ fn rank_by_distance(data: ArrayView2<'_, f64>, i: usize) -> Vec<usize> {
             let d = if i == j {
                 f64::MAX
             } else {
-                raso::__internal::euclidean(data.row(i), data.row(j))
+                euclidean(data.row(i), data.row(j))
             };
             (j, d)
         })
@@ -236,7 +245,7 @@ pub fn mean_intra_cluster_distance(data: ArrayView2<'_, f64>, labels: &[usize]) 
     for i in 0..n {
         for j in (i + 1)..n {
             if labels[i] == labels[j] {
-                total += raso::__internal::euclidean(data.row(i), data.row(j));
+                total += euclidean(data.row(i), data.row(j));
                 count += 1;
             }
         }
@@ -256,7 +265,7 @@ pub fn mean_inter_cluster_distance(data: ArrayView2<'_, f64>, labels: &[usize]) 
     for i in 0..n {
         for j in (i + 1)..n {
             if labels[i] != labels[j] {
-                total += raso::__internal::euclidean(data.row(i), data.row(j));
+                total += euclidean(data.row(i), data.row(j));
                 count += 1;
             }
         }
