@@ -120,6 +120,7 @@ check-dist:
 	rm -rf bindings/python/dist
 	cd bindings/python && uvx maturin sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
+	@if tar tzf bindings/python/dist/*.tar.gz | grep -q '/uv\.lock$$'; then echo 'uv.lock is in the sdist'; exit 1; fi
 	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest bindings/python/tests/
 
 # The crate, the Python package and the npm package carry one version; the
