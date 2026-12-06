@@ -20,6 +20,8 @@
 
 mod cluster;
 mod codes;
+#[cfg(feature = "panic-probe")]
+mod probe;
 mod projection;
 
 use codes::Coded;
@@ -66,6 +68,8 @@ pub(crate) fn view<'a>(
     rows: usize,
     cols: usize,
 ) -> Result<ArrayView2<'a, f64>, JsValue> {
+    #[cfg(feature = "panic-probe")]
+    probe::on_input(data);
     if rows.checked_mul(cols) != Some(data.len()) {
         return Err(error(
             estimator,
@@ -189,14 +193,17 @@ pub(crate) fn observed<T, E: Coded>(
         return plain().map_err(|e| e.to_js(estimator));
     };
     let mut escaped = false;
-    let result = watched(&mut |p: &raso::Progress| match adapter
-        .call1(&JsValue::NULL, &progress_object(p))
-    {
-        Ok(answer) if answer.as_f64() == Some(0.0) => ControlFlow::Continue(()),
-        Ok(_) => ControlFlow::Break(()),
-        Err(_) => {
-            escaped = true;
-            ControlFlow::Break(())
+    let result = watched(&mut |p: &raso::Progress| {
+        let answer = adapter.call1(&JsValue::NULL, &progress_object(p));
+        #[cfg(feature = "panic-probe")]
+        probe::at_checkpoint();
+        match answer {
+            Ok(answer) if answer.as_f64() == Some(0.0) => ControlFlow::Continue(()),
+            Ok(_) => ControlFlow::Break(()),
+            Err(_) => {
+                escaped = true;
+                ControlFlow::Break(())
+            }
         }
     });
     if escaped {
