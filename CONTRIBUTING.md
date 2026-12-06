@@ -13,6 +13,10 @@
 
 `uvx pre-commit install` adds the commit hooks.
 
+`bindings/python/uv.lock` is committed. It pins the `dev` dependency group in `bindings/python/pyproject.toml`; after
+changing that file run `uv lock` in `bindings/python`, and `uv lock --upgrade` to move the pins forward. The Python
+sdist leaves the lockfile out (`make check-dist` checks).
+
 ## Tests
 
 The tests run from a clone of the repository. The published crate contains the library only, without `tests/` (the

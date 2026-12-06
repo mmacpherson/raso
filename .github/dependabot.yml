@@ -32,3 +32,20 @@ updates:
       # For major updates, let's review them manually
   - dependency-name: '*'
     update-types: [version-update:semver-major]
+
+  # Maintain the Python binding's development lockfile
+- package-ecosystem: uv
+  directory: /bindings/python
+  schedule:
+    interval: monthly
+  commit-message:
+    prefix: deps
+    include: scope
+  labels:
+  - dependencies
+  - python
+  open-pull-requests-limit: 10
+  ignore:
+      # For major updates, let's review them manually
+  - dependency-name: '*'
+    update-types: [version-update:semver-major]
