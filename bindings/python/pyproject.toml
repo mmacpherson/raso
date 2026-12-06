@@ -34,6 +34,8 @@ Homepage = "https://github.com/mmacpherson/raso"
 Repository = "https://github.com/mmacpherson/raso"
 
 [tool.maturin]
+# The lockfile pins the development environment; the sdist does not ship it.
+exclude = ["uv.lock"]
 features = ["pyo3/extension-module"]
 module-name = "raso._raso"
 python-source = "python"
