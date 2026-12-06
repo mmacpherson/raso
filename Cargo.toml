@@ -11,7 +11,27 @@ license = "MIT"
 repository = "https://github.com/mmacpherson/raso"
 homepage = "https://mmacpherson.github.io/raso/"
 readme = "README.md"
-exclude = ["assets/", "bindings/", "docs/", "scripts/", "web/", ".github/", "Makefile"]
+# scripts/check_crate.py checks the result: file classes and packed size.
+exclude = [
+  "assets/",
+  "bindings/",
+  "docs/",
+  "scripts/",
+  "web/",
+  ".github/",
+  "Makefile",
+  # Tool settings.
+  "ruff.toml",
+  "clippy.toml",
+  "deny.toml",
+  ".gitignore",
+  ".gitleaks.toml",
+  ".pre-commit-config.yaml",
+  # The reference tests, their fixtures and the programs that write them live
+  # in the repository. Some unit tests and a doctest read files under tests/,
+  # so `cargo test` does not work from the unpacked crate.
+  "tests/"
+]
 categories = ["science", "algorithms"]
 keywords = ["umap", "hdbscan", "clustering", "embedding", "manifold"]
 

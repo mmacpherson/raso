@@ -15,6 +15,10 @@
 
 ## Tests
 
+The tests run from a clone of the repository. The published crate contains the library only, without `tests/` (the
+reference tests, their fixtures and the programs that write them): some unit tests and a doctest in `src/` read files
+under `tests/`, so `cargo test` does not work in the unpacked crate. `make check-crate` checks what the package holds.
+
 ### Quick tier: while working
 
 | Command | Runs |
@@ -31,6 +35,7 @@ Add the targets for what you touched, and run all of them for packaging, CI or r
 | --- | --- |
 | `make test-python` | builds the abi3 wheel and runs the Python tests against it on Python 3.11 and 3.15, with the optional libraries required |
 | `make check-dist` | builds the sdist, checks its metadata, and runs the tests against an install from it |
+| `make check-crate` | packages the crate and checks the kinds of file in it and its packed size |
 | `make test-web` | builds and tests the WebAssembly package, then checks, tests and builds the demo |
 | `make test-browser` | `test-web`, then drives the built demo in Chromium |
 | `make test-deep` | the Rust tests and a regeneration check of every fixture |
@@ -78,7 +83,7 @@ This checklist is the one place the release steps are written down, for all thre
    Remove the notes in `README.md` and the migration guide that call the version unreleased, and update the version
    in the install instructions (replacing the git dependencies in `README.md`'s Rust blocks) and in `SECURITY.md`.
 3. **Merge** to `main`.
-4. **Check the packages' contents**: `cargo package --list`, `make check-dist`, and in `bindings/wasm/js`, after
+4. **Check the packages' contents**: `make check-crate`, `make check-dist`, and in `bindings/wasm/js`, after
    `make web-wasm`, `npm pack --dry-run`.
 5. **Full CI:** `make release-check`. It prints the commit it verified.
 6. **Tag that commit** and push the tag: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`. The release workflow

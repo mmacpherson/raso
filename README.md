@@ -150,9 +150,9 @@ terms are per sweep. Every method takes dense input. Details and caveats are in 
 | Classical MDS (`Mds` / `MDS`) | no | `O(n² d + n³)` | `O(n²)` |
 | Spectral embedding (`SpectralEmbedding`) | no | `O(n² d + n³)` | `O(n²)` |
 | Isomap (`Isomap`) | `transform` | `O(n² d + n³)` | `O(n²)` |
-| t-SNE (`Tsne` / `TSNE`) | no | `O(n² d)` affinities, then `O(n²)` per output dimension per iteration | `O(n²)` |
+| t-SNE (`Tsne` / `TSNE`) | none: no `transform`; fit again with all the rows | `O(n² d)` affinities, then `O(n²)` per output dimension per iteration | `O(n²)` |
 | UMAP (`Umap` / `UMAP`) | `transform` | exact neighbours `O(n² (d + log n))` (each row's distances are sorted in full), then spectral start and SGD epochs over the neighbour graph; `transform` of `m` new rows `O(m n (d + log n))` plus its SGD | `O(n d + n k)`; the spectral start is dense up to 100 points |
-| PaCMAP (`Pacmap` / `PaCMAP`) | no | pairs `O(n² (d + log n + k))` (full sort of each row), then `O(n k)` per output dimension per iteration; above 100 features, a reduction first | `O(n²)` |
+| PaCMAP (`Pacmap` / `PaCMAP`) | none: no `transform`; fit again with all the rows | pairs `O(n² (d + log n + k))` (full sort of each row), then `O(n k)` per output dimension per iteration; above 100 features, a reduction first | `O(n²)` |
 | k-means (`KMeans`) | `predict`, `transform` | `O(n k d)` per Lloyd iteration, per restart | `O(n d + n k)` |
 | Gaussian mixtures (`GaussianMixture`) | `predict`, probabilities | per EM iteration: full `O(n k d² + k d³)`, tied `O(n k d² + d³)`, diagonal and spherical `O(n k d)` | `O(n d + n k + k d²)` |
 | Agglomerative (`Agglomerative` / `AgglomerativeClustering`) | no | `O(n² d)` | `O(n²)`; single linkage `O(n)` beside the data |
@@ -223,7 +223,9 @@ make test   # the Rust tests, with and without Rayon
 make lint   # formatting, clippy, rustdoc, Python lint and types
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) lists the prerequisites and the fuller test tiers.
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the prerequisites and the fuller test tiers. The published crate contains the
+library only: the reference test suite and its fixtures live in the repository, so `cargo test` works in a clone, not in
+the unpacked crate.
 
 ## License
 

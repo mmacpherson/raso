@@ -90,6 +90,9 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 - Agglomerative clustering is faster and uses less memory (#19).
 - Python: `GaussianMixture(random_state=None)` seeds with 0, formerly 42; parameters are validated when fitting; fitted
   attributes do not exist before `fit` (#28).
+- The published crate contains the library only: the reference tests and their fixtures (`tests/`), the programs that
+  write them, and the repository's tool settings are left out. `cargo test` works in a clone of the repository, not in
+  the unpacked crate.
 
 ### Removed
 
