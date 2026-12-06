@@ -1,7 +1,8 @@
 // Estimated fitting time, calibrated on the viewer's machine: each slow method
 // is timed on a few hundred of the selected rows and the timing is scaled to
-// all of them with the method's cost model. Nothing here tracks a running fit;
-// the WebAssembly calls report no progress.
+// all of them with the method's cost model. The estimate comes from these
+// timing probes, not from the running fit, whose own progress is shown beside
+// it (fitprogress.ts).
 import { cluster, type ClusterMethod } from "./clustering";
 import type { RunConfig } from "./playground";
 import {
