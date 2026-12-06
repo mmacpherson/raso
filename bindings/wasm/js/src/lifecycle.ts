@@ -184,13 +184,18 @@ export interface AdapterOutcome {
  * 1. Poisoned, then Reentrant, then Ready; then the fit is active.
  * 2. Rust runs, calling the adapter at checkpoints; the adapter marks the
  *    callback-busy state around user code.
- * 3. If the adapter recorded a failure, that failure is the outcome, whatever
- *    Rust returned: a returned handle is freed, a Rust error is discarded, and
- *    the failure is rethrown as itself, outside the trap classification, so a
- *    user's own `WebAssembly.RuntimeError` never poisons the module.
- * 4. A real trap during the fit poisons the module, and wins.
- * 5. Handles freed during the fit are released once it has returned, on every
- *    path; after a trap they are dropped without calling Rust.
+ * 3. Cleanup comes before the outcome is chosen. If the adapter recorded a
+ *    failure, a handle Rust returned is freed; then the handles freed during
+ *    the fit are released. After a trap, any still queued are dropped
+ *    without calling Rust.
+ * 4. A real trap, during the fit or during that cleanup, poisons the module
+ *    and wins: the fit throws `Poisoned`, over a success (whose handle is
+ *    dropped, since the module cannot run its destructor), over a Rust
+ *    error and over the callback's failure.
+ * 5. Otherwise a recorded callback failure is the outcome, whatever Rust
+ *    returned: it is rethrown as itself, outside the trap classification,
+ *    so a user's own `WebAssembly.RuntimeError` never poisons the module.
+ *    Then a Rust error; then the result.
  */
 export function fitTransaction<R extends Handle>(
   estimator: string,
@@ -199,27 +204,28 @@ export function fitTransaction<R extends Handle>(
 ): R {
   ensureReady();
   activeFit = true;
+  let result: R | undefined;
+  let thrown: unknown;
+  let threw = false;
   try {
-    let result: R | undefined;
-    let thrown: unknown;
-    let threw = false;
-    try {
-      result = guard(estimator, run);
-    } catch (error) {
-      threw = true;
-      thrown = error;
-    }
-    if (state === "poisoned") throw threw ? thrown : poisoned();
-    if (outcome?.failed) {
-      if (!threw && result !== undefined) release(result);
-      throw outcome.failure;
-    }
-    if (threw) throw thrown;
-    return result as R;
+    result = guard(estimator, run);
+  } catch (error) {
+    threw = true;
+    thrown = error;
   } finally {
     activeFit = false;
-    drain();
   }
+  const failed = outcome?.failed === true;
+  if (failed && !threw && result !== undefined && state !== "poisoned") release(result);
+  drain();
+  if (state === "poisoned") {
+    // A trap in the fit has already become this Poisoned error; a trap in
+    // cleanup has not, and poisoned() carries it as the cause.
+    throw threw && thrown instanceof RasoError && thrown.code === "Poisoned" ? thrown : poisoned();
+  }
+  if (failed) throw outcome?.failure;
+  if (threw) throw thrown;
+  return result as R;
 }
 
 /** Free a handle now, through the trap guard; a trap poisons. */
