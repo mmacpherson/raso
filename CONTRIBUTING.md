@@ -49,9 +49,10 @@ Add the targets for what you touched, and run all of them for packaging, CI or r
 | `make test-browser` | `test-web`, then drives the built demo in Chromium |
 | `make test-npm-pack` | packs the npm package offline and checks its files, dependencies, third-party notices and size budget, then installs it into a clean project, checks the installed glue's finalizers, and runs and type-checks the package README's examples against it (`test-web` runs it too) |
 | `make check-versions` | checks that the five package manifests carry one version (part of `make lint`) |
+| `make test-release-scripts` | tests the release workflow's npm, PyPI and GitHub-release checks against fake responses (part of `make lint`) |
 | `make test-deep` | the Rust tests and a regeneration check of every fixture |
 | `make semver` | API changes since the latest crates.io release |
-| `make release-check` | the whole CI matrix on `main`, or on `REF=<branch>`, on GitHub; it waits for the result |
+| `make release-check` | release.yml's dry run on `main`, or on `REF=<branch>`, on GitHub: the whole CI matrix plus the npm tarball's build and test, with no publishing; it waits for the result |
 
 CI chooses its coverage from the files a pull request changes. A documentation-only change runs no build jobs, so check
 its links and examples yourself.
@@ -89,7 +90,9 @@ This checklist is the one place the release steps are written down, for all thre
 
 1. **Versions.** Set the same version in `Cargo.toml`, `bindings/python/pyproject.toml`,
    `bindings/python/Cargo.toml`, `bindings/wasm/Cargo.toml` and `bindings/wasm/js/package.json`, and refresh the
-   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree. If a
+   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree. A
+   prerelease is `X.Y.Z-rc.N` (or `-beta.N`, `-alpha.N`) everywhere except `pyproject.toml`, which takes the PEP 440
+   form `X.Y.ZrcN` (`bN`, `aN`); a prerelease goes to npm's `next` dist-tag, a release to `latest`. If a
    binding's dependencies changed, regenerate the packages' third-party notices with
    `python3 scripts/third_party_notices.py all` (`make check-dist` and `make test-npm-pack` fail while they are stale).
 2. **Documents.** Move `Unreleased` in `CHANGELOG.md` under the new version with its date; update the comparison links.
@@ -99,10 +102,18 @@ This checklist is the one place the release steps are written down, for all thre
 4. **Check the packages' contents**: `make check-crate`, `make check-dist`, and `make test-npm-pack`, which packs
    the npm package without a registry and fails if its files, dependencies or sizes are not as expected
    (`bindings/wasm/js/scripts/size-budget.json`: raise a budget only on purpose, recording the new sizes).
-5. **Full CI:** `make release-check`. It prints the commit it verified.
+5. **Release dry run:** `make release-check`. It runs release.yml by hand on `main` (the full CI matrix, and the npm
+   tarball built and tested exactly as the release will), with its publishing jobs skipped, and prints the commit it
+   verified. The tag's run refuses a commit without a successful dry run.
 6. **Tag that commit** and push the tag: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`. The release workflow
-   checks the tag, runs CI again, publishes the Python distributions to PyPI and creates the GitHub release.
-   The tag check (`scripts/check_versions.py`) requires every manifest in step 1 to carry the tag's version.
+   checks the tag, runs CI again, builds and tests the npm tarball, then publishes the Python distributions to PyPI
+   and the tested tarball to npm (both by trusted publishing, in the `pypi` and `npm` environments), and creates
+   the GitHub release with both. The tag check (`scripts/check_versions.py`) requires every manifest in step 1 to
+   carry the tag's version. If a publishing job fails, "Re-run failed jobs" on the same run: each publisher uploads
+   only what is not yet published with the same bytes, and stops on anything published with other bytes. The run's
+   artifacts are kept for 7 days; after that a rerun cannot reuse them, and a rebuild is not promised to give the
+   same bytes, so the remedy is a new version.
 7. **crates.io:** from the tagged commit, `cargo publish`. No workflow does this.
-8. **npm:** the package is not published yet (`"private": true`). Its publication steps will be added here with it.
-9. **Verify** the new version on PyPI, crates.io and the GitHub release.
+8. **npm:** step 6 publishes it. The first publish needs Mike's one-time setup before the tag (staging the name,
+   then configuring the trusted publisher within two days of the release): [docs/releasing-npm.md](docs/releasing-npm.md).
+9. **Verify** the new version on PyPI, npm (with its provenance), crates.io and the GitHub release.

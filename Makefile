@@ -2,7 +2,7 @@ default: test
 
 .PHONY: lint lint-python lint-msrv lint-doc lint-deny lint-python-binding semver test test-wasm test-python check-dist check-crate release-check \
 	fixtures fixtures-deps fixtures-check test-deep web-wasm test-web test-browser \
-	check-versions test-npm-pack
+	check-versions test-npm-pack test-release-scripts
 
 lint: lint-python lint-msrv lint-doc lint-deny lint-python-binding
 	cargo fmt --all -- --check
@@ -54,7 +54,7 @@ lint-msrv:
 # pipefail), and `uv export --locked` fails when pyproject.toml has changed and
 # the lock has not; `uv lock --check` runs first for its plainer message.
 TY_REQUIREMENTS = target/lint-python-requirements.txt
-lint-python: check-versions check-pins
+lint-python: check-versions check-pins test-release-scripts
 	cd bindings/python && uv lock --check
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .
@@ -152,14 +152,23 @@ check-versions:
 	python3 -B scripts/check_versions.py
 	python3 -B scripts/test_check_versions.py
 
+# The release workflow's registry and GitHub-release checks, against fake
+# responses: no test opens a network connection.
+test-release-scripts:
+	python3 -B scripts/test_npm_release.py
+	python3 -B scripts/test_pypi_files.py
+	python3 -B scripts/test_github_release.py
+
 # The npm package as it would be published: pack it offline, check its files,
 # dependencies and size budget, install it into a clean project and run the
 # README examples and a TypeScript consumer against it.
 test-npm-pack: web-wasm
 	cd bindings/wasm/js && node scripts/tarball-test.mjs
 
-# Pre-release check: run the full CI matrix (including macOS and all wheels)
-# on main (or REF=<branch>) and wait for it to pass before tagging.
+# Pre-release check: run release.yml's dry run (the full CI matrix, including
+# macOS and all wheels, and the npm tarball's build and test; no publishing)
+# on main (or REF=<branch>) and wait for it to pass before tagging. The
+# workflow must be on the default branch to be dispatched.
 REF = main
 release-check:
 	scripts/release_check.sh $(REF)
