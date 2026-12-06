@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "maturin"
-requires = ["maturin>=1.12,<2"]
+requires = ["maturin>=1.16.0,<2"]
 
 [dependency-groups]
 # What the type check needs to resolve (`make lint-python`, the ty hook).
