@@ -111,16 +111,23 @@ PYTHON_TEST_VERSIONS ?= 3.11 3.15
 
 test-python:
 	cd bindings/python && uvx maturin build --release --locked --out wheels
+	python3 -B scripts/check_python_dist.py bindings/python/wheels/*.whl
 	cd bindings/python && for py in $(PYTHON_TEST_VERSIONS); do \
 		echo "=== Python $$py"; \
 		RASO_REQUIRE_OPTIONAL=1 uv run --python $$py --isolated --no-project --with wheels/*.whl --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest tests/ || exit 1; \
 	done
 
+# The sdist, and a wheel built from it as pip would: both must carry LICENSE
+# and the Python package's THIRD_PARTY_NOTICES, which must be current.
 check-dist:
 	rm -rf bindings/python/dist
 	cd bindings/python && uvx maturin sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
-	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest bindings/python/tests/
+	uv build --wheel --out-dir bindings/python/dist bindings/python/dist/*.tar.gz
+	uvx twine check --strict bindings/python/dist/*.whl
+	python3 -B scripts/third_party_notices.py python --check
+	python3 -B scripts/check_python_dist.py bindings/python/dist/*.tar.gz bindings/python/dist/*.whl
+	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.whl --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest bindings/python/tests/
 
 # The crate, the Python package and the npm package carry one version; the
 # release workflow also checks it against the tag (scripts/check_versions.py).

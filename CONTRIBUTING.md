@@ -34,7 +34,7 @@ Add the targets for what you touched, and run all of them for packaging, CI or r
 | Command | Runs |
 | --- | --- |
 | `make test-python` | builds the abi3 wheel and runs the Python tests against it on Python 3.11 and 3.15, with the optional libraries required |
-| `make check-dist` | builds the sdist, checks its metadata, and runs the tests against an install from it |
+| `make check-dist` | builds the sdist and a wheel from it, checks their metadata, licence files and third-party notices, and runs the tests against that wheel |
 | `make check-crate` | packages the crate and checks the kinds of file in it and its packed size |
 | `make test-web` | builds and tests the WebAssembly package, then checks, tests and builds the demo |
 | `make test-browser` | `test-web`, then drives the built demo in Chromium |
@@ -80,9 +80,9 @@ This checklist is the one place the release steps are written down, for all thre
 
 1. **Versions.** Set the same version in `Cargo.toml`, `bindings/python/pyproject.toml`,
    `bindings/python/Cargo.toml`, `bindings/wasm/Cargo.toml` and `bindings/wasm/js/package.json`, and refresh the
-   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree. If the
-   wasm binding's dependencies changed, regenerate the npm package's notices with
-   `python3 bindings/wasm/js/scripts/third_party_notices.py` (`make test-npm-pack` fails while they are stale).
+   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree. If a
+   binding's dependencies changed, regenerate the packages' third-party notices with
+   `python3 scripts/third_party_notices.py all` (`make check-dist` and `make test-npm-pack` fail while they are stale).
 2. **Documents.** Move `Unreleased` in `CHANGELOG.md` under the new version with its date; update the comparison links.
    Remove the notes in `README.md` and the migration guide that call the version unreleased, and update the version
    in the install instructions (replacing the git dependencies in `README.md`'s Rust blocks) and in `SECURITY.md`.

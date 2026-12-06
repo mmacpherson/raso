@@ -401,6 +401,7 @@ jobs:
           echo "expected a cp311-abi3 wheel: $(ls bindings/python/dist/*.whl)"
           exit 1
         }
+        uv run --isolated --no-project --python 3.14 python scripts/check_python_dist.py bindings/python/dist/*.whl
         for py in 3.11 3.15; do
           echo "=== Testing wheel on Python $py ==="
           RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --python "$py" \
