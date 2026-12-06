@@ -113,7 +113,8 @@ The package, `@mmacpherson/raso` in [bindings/wasm/js](bindings/wasm/js), is not
 for 0.4.0. It mirrors the Rust API: each estimator has `fit(x, options)`, which returns a model to free, plus a one-shot
 `fitTransform` or `fitPredict`. Data is a row-major `{ data, rows, cols }` matrix (a `Float32Array` or nested arrays are
 converted), options are camelCase objects whose omitted fields keep the Rust defaults, and every error the binding
-raises is a `RasoError` with a stable `code`.
+raises is a `RasoError` with a stable `code`. The package's own README,
+[bindings/wasm/js/README.md](bindings/wasm/js/README.md), is the page npm will show.
 
 ```ts
 import { init, Umap, Hdbscan } from "@mmacpherson/raso";
