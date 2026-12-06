@@ -36,6 +36,7 @@
     "test": "bun test tests/api.test.ts tests/fixtures.test.ts tests/options.test.ts tests/validation.test.ts tests/declarations.test.ts && bun test tests/lifecycle.test.ts && bun test tests/finalizers.test.ts && bun test tests/precedence.test.ts && bun test tests/contracts.test.ts && bun test tests/progress.test.ts && bun test tests/progress-lifecycle.test.ts && bun test tests/progress-mutation.test.ts && bun test tests/progress-cleanup-trap.test.ts && bun run build:probe && bun test tests/panic-probe.test.ts"
   },
   "devDependencies": {
+    "expect": "30.5.2",
     "typescript": "^5.7.0"
   }
 }

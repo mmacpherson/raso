@@ -162,16 +162,22 @@ if (failures.length === 0) {
 }
 
 // ---------------------------------------------------------------- rewrite
+// Every quoted path in the emitted code: static and dynamic imports, and
+// new URL("...", import.meta.url). (A URL resolved against another base, such
+// as finalizers.test.ts's `new URL("index.js", base)`, is not a path of the
+// suite and is left alone.)
+const PATHS = [
+  /(from\s+|import\(\s*)(["'])([^"']+)\2/g,
+  /(new URL\(\s*)(["'])([^"']+)\2(?=\s*,\s*import\.meta\.url)/g,
+];
+const TEMPLATE = /(new URL\(\s*)`([^`$]*)((?:\$\{[^`]*)?)`(?=\s*,\s*import\.meta\.url)/g;
 const toSpecifier = (from, target) => {
   const rel = relative(dirname(from), target).split(sep).join("/");
   return rel.startsWith(".") ? rel : `./${rel}`;
 };
-// Every quoted path in the emitted code: static and dynamic imports, and
-// new URL("...", import.meta.url).
-const PATH = /(from\s+|import\(\s*|new URL\(\s*)(["'])([^"']+)\2/g;
 for (const file of emitted) {
   const shimGlobal = toSpecifier(file.path, join(shimDir, "bun-global.mjs"));
-  file.text = file.text.replace(PATH, (whole, lead, quote, spec) => {
+  const rewrite = (whole, lead, quote, spec) => {
     let next = spec;
     if (spec === "bun:test") next = toSpecifier(file.path, join(shimDir, "bun-test.mjs"));
     else if (/^(\.\.\/)+src\/index$/.test(spec)) next = "@mmacpherson/raso";
@@ -182,6 +188,12 @@ for (const file of emitted) {
       next = toSpecifier(file.path, join(fixtures, spec.replace(/^(\.\.\/)+tests\/fixtures\//, "")));
     } else if (/^\.\/helpers\/[\w-]+\.ts$/.test(spec)) next = spec.replace(/\.ts$/, ".js");
     return `${lead}${quote}${next}${quote}`;
+  };
+  for (const pattern of PATHS) file.text = file.text.replace(pattern, rewrite);
+  // new URL(`../../../../tests/fixtures/${path}`, import.meta.url): a template.
+  file.text = file.text.replace(TEMPLATE, (whole, lead, prefix, rest) => {
+    const rewritten = prefix.replace(/^(\.\.\/)+tests\/fixtures\//, toSpecifier(file.path, fixtures) + "/");
+    return `${lead}\`${rewritten}${rest}\``;
   });
   // Every emitted file defines Bun before anything else runs, so a helper
   // process spawned by a suite has it too.
@@ -193,7 +205,7 @@ for (const file of emitted) {
 const inside = (p, roots) => roots.some((r) => p === r || p.startsWith(r + sep));
 const allowed = [suiteDir, inst, fixtures];
 for (const file of emitted) {
-  for (const match of file.text.matchAll(PATH)) {
+  for (const match of PATHS.flatMap((pattern) => [...file.text.matchAll(pattern)])) {
     const spec = match[3];
     if (spec.startsWith("node:") || spec === "@mmacpherson/raso") continue;
     if (spec.startsWith(".")) {
@@ -202,6 +214,10 @@ for (const file of emitted) {
     } else {
       check(false, `${file.source}: unexpected import "${spec}"`);
     }
+  }
+  for (const match of file.text.matchAll(TEMPLATE)) {
+    const resolved = resolve(dirname(file.path), match[2]);
+    check(inside(resolved, allowed), `${file.source}: a URL template starting "${match[2]}" resolves outside the installed package and the suite: ${resolved}`);
   }
   check(!file.text.includes("/src/"), `${file.source}: still mentions a src/ path`);
   check(!file.text.includes(pkgDir), `${file.source}: mentions this checkout's package directory`);
