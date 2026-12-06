@@ -30,7 +30,10 @@ In a browser, with a bundler, `init()` fetches `raso_bg.wasm` from next to the
 package's JavaScript. If your bundler does not put it there, pass its URL
 instead, for example from a bundler's `?url` import of
 `@mmacpherson/raso/raso_bg.wasm`. `init` also accepts a `Response`, the bytes,
-or a compiled `WebAssembly.Module`.
+or a compiled `WebAssembly.Module`. Vite's dependency pre-bundling moves the
+package's JavaScript away from the `.wasm` file, so with Vite either exclude
+the package, `optimizeDeps: { exclude: ["@mmacpherson/raso"] }`, or pass the
+URL.
 
 In Node or Bun, pass the bytes:
 
@@ -106,7 +109,8 @@ Umap.fit(x)` frees it at the end of the block (typing `using` needs
 TypeScript 5.2 or later with the `esnext.disposable` lib, as does checking
 this package's declarations with `skipLibCheck: false`). A model that is
 never freed is released when it is garbage collected, but collection may come
-late or not at all.
+late or not at all. `Model` is the type of any fitted model, for example
+`const models: Model[]`.
 
 ## Progress and early stop
 
@@ -131,11 +135,13 @@ tsne.free();
 - Return `"stop"` to stop, or nothing to continue. Anything else, a promise
   included, fails the fit with `RasoError` code `InvalidOption`.
 - A stop before the fit has a usable model throws code `Interrupted`. A stop
-  after one returns it with `stoppedEarly` true (t-SNE, UMAP, PaCMAP,
-  k-means, Gaussian mixtures, PPCA); `nIter`, or UMAP's `nEpochsRun`, counts
-  what ran.
+  after one finalizes the model at its last completed step and returns it
+  with `stoppedEarly` true (t-SNE, UMAP, PaCMAP, k-means, Gaussian mixtures,
+  PPCA); `nIter`, or UMAP's `nEpochsRun`, counts what ran. Finalizing can
+  still fail with the estimator's ordinary numerical error.
 - Whatever `onProgress` throws is rethrown unchanged, and the fit leaves
-  nothing behind.
+  nothing behind, unless the WebAssembly module traps during the fit or its
+  cleanup: then `Poisoned` is thrown instead.
 - Inside `onProgress`, a raso call that enters the WebAssembly module throws
   `Reentrant`; `isReady()`, `isPoisoned()`, a model's `disposed`, and
   `free()` stay usable.
@@ -147,9 +153,17 @@ tsne.free();
 
 Errors the binding raises are `RasoError`s with a stable `code`, such as
 `InvalidShape`, `InvalidOption`, `NotInitialized`, `Disposed`, `Interrupted`,
-`Reentrant` or `Poisoned`. After a Rust panic (a WebAssembly trap) the module
-cannot be used again: every call throws `Poisoned`, and the remedy is a fresh
-worker or a page reload.
+`Reentrant` or `Poisoned`. An error also carries `estimator`, the estimator
+that raised it (such as `"Umap"`) when there is one; `details`, structured
+data for some codes (such as `{ expected, got }` for `FeatureMismatch`); and
+`cause`, the underlying error where there is one, such as the trap behind
+`Poisoned`.
+
+After a Rust panic (a WebAssembly trap) the module cannot be used again. Every
+call that enters it, a fit, `init`, `version` or a model's getters and
+methods, throws `Poisoned`; a freed model throws `Disposed` first.
+`isReady()`, `isPoisoned()`, a model's `disposed` and `free()` stay usable.
+The remedy is a fresh worker or a page reload.
 
 ## More
 
