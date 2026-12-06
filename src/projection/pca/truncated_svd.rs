@@ -66,11 +66,11 @@ pub enum SvdError {
 ///
 /// `explained_variance()` is the centered variance of the scores on the fitted
 /// axes, recomputed after the fit. It is not a Gram eigenvalue, need not be in
-/// descending order, and inherits any error in the axes. Center the data or use
-/// PCA when a large mean is the cause, standardize or rescale the features when
-/// their scales differ, and use an SVD of the data matrix when trailing
-/// components matter (LAPACK). PPCA's closed form takes the same covariance or
-/// Gram approach.
+/// descending order, and can be affected by errors in the fitted axes. Center
+/// the data or use PCA when a large mean is the cause, standardize or rescale
+/// the features when their scales differ, and use an SVD of the data matrix
+/// when trailing components matter (LAPACK). PPCA's closed form takes the same
+/// covariance or Gram approach.
 #[derive(Clone, Debug)]
 pub struct TruncatedSvd {
     n_components: usize,

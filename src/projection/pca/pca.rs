@@ -60,8 +60,8 @@ pub enum PcaError {
 /// constants that depend on the data and its dimensions. Components whose
 /// variance is near or below that scale (about 1e-16 of the largest) may lose
 /// all relative accuracy, be reported as zero or be dominated by roundoff, and
-/// their axes can be wrong. The effect grows as a component's variance shrinks
-/// relative to the largest.
+/// their axes can be wrong. The potential relative error grows as a component's
+/// variance shrinks relative to the largest.
 ///
 /// Features of very different scales and nearly collinear columns are the usual
 /// cause. Standardize or rescale the features when their scales differ, and use
