@@ -58,12 +58,16 @@ still require using a smaller file/sample.
 
 ## Estimated time
 
-The WebAssembly calls report no progress, so nothing here tracks a running fit.
-For slow methods on more than a few hundred rows, the demo times each on a
-sample of the selected rows (`src/lib/estimate.ts`) and scales the timing to
-all of them: before a run in a separate worker, and again in the run's own
-worker before the fit. While fitting it shows elapsed time, and the estimated
-total and remainder; the bar is elapsed time against the estimate.
+The estimate comes from timing probes, not from the running fit. For slow
+methods on more than a few hundred rows, the demo times each on a sample of the
+selected rows (`src/lib/estimate.ts`) and scales the timing to all of them:
+before a run in a separate worker, and again in the run's own worker before the
+fit. While fitting it shows elapsed time, and the estimated total and remainder;
+the bar is elapsed time against the estimate.
+
+Beside it, the page shows the progress the running fit reports: the current
+phase and its own bar, and during a main loop an estimate of the time left in
+that phase or run (`src/lib/fitprogress.ts`). It is an estimate, never a bound.
 
 | Method | Cost model, for n rows and T iterations |
 |---|---|
