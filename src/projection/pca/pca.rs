@@ -40,7 +40,8 @@ pub enum PcaError {
     NoConvergence,
 }
 
-/// Centered, unscaled PCA with an exact symmetric Jacobi eigensolver.
+/// Centered, unscaled PCA: a symmetric Jacobi eigensolver diagonalizes the
+/// covariance matrix (deterministic, not randomized).
 ///
 /// Component rows are orthonormal feature-space axes. Variances use the sample
 /// divisor `n - 1`; ratios use total variance over **all** features, even when
@@ -48,10 +49,22 @@ pub enum PcaError {
 ///
 /// This covariance-based solver costs O(n d² + d³) work per bounded sweep count
 /// and O(d²) auxiliary storage. Input scaling avoids absolute-tolerance failures
-/// for very small/large values. As with other covariance solvers, squaring the
-/// singular-value condition number limits accuracy for nearly singular data;
-/// use PPCA when a small latent dimension and large feature count make forming
-/// the covariance matrix undesirable.
+/// for very small/large values. Use PPCA when a small latent dimension and large
+/// feature count make forming the covariance matrix undesirable.
+///
+/// # Accuracy
+///
+/// Forming the covariance matrix squares the condition number of the data. The
+/// leading components are accurate. The relative error of component `i`'s
+/// explained variance is about `ε · λ₁ / λᵢ`, where `ε` is 2.2e-16 and `λ₁` is
+/// the largest variance, so a component whose variance is below about 1e-16 of
+/// the largest has no correct digit: it can be reported as zero or as noise,
+/// and its direction can be wrong. Unstandardized features of very different
+/// scales and nearly collinear columns produce such components. scikit-learn's
+/// `svd_solver="full"` decomposes the centered data instead and is more
+/// accurate on trailing components; its default (`"auto"`) takes the same
+/// covariance route as this solver when there are fewer than 1000 features and
+/// more than ten times as many rows. PPCA's closed form uses the same route.
 #[derive(Clone, Debug)]
 pub struct Pca {
     n_components: usize,

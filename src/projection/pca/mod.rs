@@ -1,8 +1,8 @@
 //! Pure-Rust centered PCA, probabilistic PCA, uncentered SVD and kernel PCA.
 //!
-//! Exact PCA uses a scale-normalized covariance Jacobi solver; probabilistic PCA
-//! fits a low-rank latent Gaussian model in closed form or by expectation
-//! maximization.
+//! PCA uses a scale-normalized covariance Jacobi solver (see its accuracy
+//! note); probabilistic PCA fits a low-rank latent Gaussian model in closed
+//! form or by expectation maximization.
 #[allow(
     clippy::module_inception,
     reason = "the module is named after its estimator"

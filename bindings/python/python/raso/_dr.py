@@ -297,10 +297,21 @@ class _Transformer(_Estimator):
 
 
 class TruncatedSVD(_Transformer):
-    """Exact dense uncentered SVD; explained variances use population variance.
+    """Dense uncentered SVD; explained variances use population variance.
 
     Unlike PCA this preserves the mean direction. This implementation forms a
     dense feature Gram matrix, so it is not a sparse text-matrix LSA backend.
+
+    Notes
+    -----
+    Accuracy: the solver diagonalises the Gram matrix ``XᵀX``, which squares the
+    condition number of the data. The leading components are accurate. The
+    relative error of component *i*'s explained variance is about
+    ``2.2e-16 * λ₁ / λᵢ``, where ``λ₁`` is the largest, so a component whose
+    variance is below about ``1e-16`` of the largest has no correct digit: it
+    can be reported as zero or as noise, and its direction can be wrong.
+    ``numpy.linalg.svd`` of the data matrix is more accurate on trailing
+    components.
     """
 
     components_: NDArray[np.float64]
@@ -614,7 +625,23 @@ class PaCMAP(_Transformer):
 
 
 class PCA(_Transformer):
-    """Exact centered PCA (scikit-learn compatible API)."""
+    """Centered PCA (scikit-learn compatible API).
+
+    Notes
+    -----
+    Accuracy: the solver diagonalises the covariance matrix, which squares the
+    condition number of the data. The leading components are accurate. The
+    relative error of component *i*'s explained variance is about
+    ``2.2e-16 * λ₁ / λᵢ``, where ``λ₁`` is the largest, so a component whose
+    variance is below about ``1e-16`` of the largest has no correct digit: it
+    can be reported as zero or as noise, and its direction can be wrong.
+    Unstandardised features of very different scales and nearly collinear
+    columns produce such components. scikit-learn's ``svd_solver="full"``
+    decomposes the centred data instead and is more accurate on trailing
+    components; its default (``"auto"``) takes the same covariance route as
+    raso when there are fewer than 1000 features and more than ten times as
+    many rows.
+    """
 
     components_: NDArray[np.float64]
     mean_: NDArray[np.float64]

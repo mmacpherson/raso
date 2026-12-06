@@ -77,7 +77,20 @@ export class PcaModel extends Model {
   }
 }
 
-/** Exact centred PCA (covariance with an exact symmetric eigensolver). */
+/**
+ * Centred PCA: a symmetric eigensolver diagonalises the covariance matrix.
+ *
+ * Accuracy: this squares the condition number of the data. The leading
+ * components are accurate. The relative error of component `i`'s explained
+ * variance is about `2.2e-16 * λ₁ / λᵢ`, where `λ₁` is the largest, so a
+ * component whose variance is below about `1e-16` of the largest has no
+ * correct digit: it can be reported as zero or as noise, and its direction can
+ * be wrong. Unstandardised features of very different scales and nearly
+ * collinear columns produce such components. scikit-learn's `svd_solver="full"`
+ * decomposes the centred data instead and is more accurate on trailing
+ * components; its default (`"auto"`) takes the same covariance route when there
+ * are fewer than 1000 features and more than ten times as many rows.
+ */
 export const Pca = Object.freeze({
   /** Fit PCA to `x`. */
   fit(x: MatrixInput, options?: PcaOptions, hooks?: FitHooks): PcaModel {
@@ -131,7 +144,18 @@ export class TruncatedSvdModel extends Model {
   }
 }
 
-/** Dense uncentred truncated SVD. */
+/**
+ * Dense uncentred truncated SVD: a symmetric eigensolver diagonalises the Gram
+ * matrix `XᵀX`.
+ *
+ * Accuracy: this squares the condition number of the data. The leading
+ * components are accurate. The relative error of component `i`'s explained
+ * variance is about `2.2e-16 * λ₁ / λᵢ`, where `λ₁` is the largest, so a
+ * component whose variance is below about `1e-16` of the largest has no
+ * correct digit: it can be reported as zero or as noise, and its direction can
+ * be wrong. A LAPACK SVD of the data matrix is more accurate on trailing
+ * components.
+ */
 export const TruncatedSvd = Object.freeze({
   fit(x: MatrixInput, options?: TruncatedSvdOptions, hooks?: FitHooks): TruncatedSvdModel {
     const o = normalize("TruncatedSvd", options, COMPONENTS_ONLY);

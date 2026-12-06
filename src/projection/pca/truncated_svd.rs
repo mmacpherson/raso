@@ -47,10 +47,20 @@ pub enum SvdError {
 ///
 /// Axes are ordered by singular value, not by centered score variance. Reported
 /// explained variances use the population divisor `n`, as in scikit-learn's
-/// TruncatedSVD. Constant inputs have zero variance ratios. This exact solver
-/// forms a scaled `XᵀX` matrix (O(n d² + d³) work, O(d²) auxiliary storage).
-/// Squaring the condition number limits accuracy for nearly singular inputs;
-/// sparse storage and randomized SVD are not implemented.
+/// TruncatedSVD. Constant inputs have zero variance ratios. This deterministic
+/// solver forms a scaled `XᵀX` matrix (O(n d² + d³) work, O(d²) auxiliary
+/// storage) and diagonalizes it; sparse storage and randomized SVD are not
+/// implemented.
+///
+/// # Accuracy
+///
+/// Forming `XᵀX` squares the condition number of the data. The leading
+/// components are accurate. The relative error of component `i`'s explained
+/// variance is about `ε · λ₁ / λᵢ`, where `ε` is 2.2e-16 and `λ₁` is the
+/// largest, so a component whose variance is below about 1e-16 of the largest
+/// has no correct digit: it can be reported as zero or as noise, and its
+/// direction can be wrong. A LAPACK SVD of the data matrix is more accurate on
+/// trailing components.
 #[derive(Clone, Debug)]
 pub struct TruncatedSvd {
     n_components: usize,
