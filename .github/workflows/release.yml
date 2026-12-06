@@ -1,6 +1,7 @@
-# Release: push a v* tag on main whose version matches Cargo.toml and
-# bindings/python/pyproject.toml, after `make release-check` has passed on
-# that exact commit:
+# Release: push a v* tag on main whose version matches every package manifest
+# (the crates, bindings/python/pyproject.toml and bindings/wasm/js/package.json;
+# see scripts/check_versions.py), after `make release-check` has passed on that
+# exact commit:
 #
 #   make release-check
 #   git tag v0.2.0 && git push origin v0.2.0
@@ -29,18 +30,9 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
-    - name: Check the tag matches Cargo.toml and pyproject.toml and is on main
+    - name: Check the tag matches every package version and is on main
       run: |
-        cargo_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-        py_version=$(python3 -c 'import tomllib; print(tomllib.load(open("bindings/python/pyproject.toml", "rb"))["project"]["version"])')
-        if [ "$cargo_version" != "$py_version" ]; then
-          echo "::error::Cargo.toml ($cargo_version) and bindings/python/pyproject.toml ($py_version) versions differ"
-          exit 1
-        fi
-        if [ "$GITHUB_REF_NAME" != "v$py_version" ]; then
-          echo "::error::tag $GITHUB_REF_NAME does not match version $py_version"
-          exit 1
-        fi
+        python3 scripts/check_versions.py "$GITHUB_REF_NAME"
         if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
           echo "::error::$GITHUB_REF_NAME is not on origin/main"
           exit 1

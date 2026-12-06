@@ -268,6 +268,17 @@ jobs:
       run: |
         bunx playwright install --with-deps chromium
         bun run test:browser
+    # Last, since it switches Node: the tarball test, its consumer and the
+    # README examples run on the oldest Node that package.json's engines
+    # names (import.meta.resolve, used in the README, needs 20.6).
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 20.6.0
+    - name: Pack the npm package and test the tarball offline, on Node 20.6.0
+      working-directory: bindings/wasm/js
+      run: |
+        test "$(node --version)" = v20.6.0
+        node scripts/tarball-test.mjs "$RUNNER_TEMP/tarball-test"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
       if: failure()
       with:

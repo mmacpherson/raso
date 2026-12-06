@@ -17,6 +17,13 @@ serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
 wasm-bindgen = "0.2"
 
+[features]
+# Test-only: forces a real Rust panic on sentinel input (src/probe.rs), so the
+# package tests can check that a panic poisons the module. Never enabled by
+# `bun run build` or a release; the tarball test checks that the packed wasm
+# lacks the probe's export.
+panic-probe = []
+
 [profile.release]
 opt-level = "s"
 lto = true

@@ -25,9 +25,17 @@ class Recorder {
 }
 (globalThis as { FinalizationRegistry: unknown }).FinalizationRegistry = Recorder;
 
-const { init, isPoisoned, Pca, Umap } = await import("../src/index");
-const { call } = await import("../src/lifecycle");
-await init(await Bun.file(new URL("../src/wasm/raso_bg.wasm", import.meta.url)).arrayBuffer());
+// RASO_PACKAGE_DIST runs the same checks against a packed and installed
+// package's dist/ (scripts/tarball-test.mjs); by default, the sources.
+const base = process.env.RASO_PACKAGE_DIST
+  ? new URL(`file://${process.env.RASO_PACKAGE_DIST.replace(/\/?$/, "/")}`)
+  : new URL("../src/", import.meta.url);
+const { init, isPoisoned, Pca, Umap } = (await import(new URL("index.js", base).href)) as typeof import("../src/index");
+const { call } = (await import(new URL("lifecycle.js", base).href)) as typeof import("../src/lifecycle");
+await init(await Bun.file(new URL("wasm/raso_bg.wasm", base)).arrayBuffer());
+test("the package under test is the one asked for", () => {
+  expect(new URL("index.js", base).pathname.startsWith(process.env.RASO_PACKAGE_DIST ?? "")).toBe(true);
+});
 const X = [[0, 1], [1, 0], [2, 2], [3, 1], [4, 5], [5, 3], [1, 4], [2, 5]];
 
 /** Spy on each held handle's destructor; returns how many ran. */
