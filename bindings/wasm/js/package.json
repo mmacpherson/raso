@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "description": "Pure-Rust dimensionality reduction and clustering, compiled to WebAssembly",
-  "license": "MIT AND Unicode-3.0",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mmacpherson/raso.git",

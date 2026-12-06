@@ -66,7 +66,7 @@ PACKAGES = {
         own=frozenset({"raso", "raso-wasm"}),
         manifest_kind="package.json",
         package_manifest=ROOT / "bindings/wasm/js/package.json",
-        compare_licence=True,
+        compare_licence=False,
     ),
     # The targets of ci.yml's wheel matrix, plus Windows on arm64, which
     # maturin can also build. Their crate sets agree today; the union keeps

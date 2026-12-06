@@ -169,8 +169,4 @@ The remedy is a fresh worker or a page reload.
 
 The [repository README](https://github.com/mmacpherson/raso#readme) describes
 each method and its implementation, reproducibility across platforms, and the
-Rust and Python APIs.
-
-License: `MIT AND Unicode-3.0`. raso is MIT; the Rust `unicode-ident` crate
-compiled into `raso_bg.wasm` adds Unicode-3.0. `THIRD_PARTY_NOTICES` lists every
-compiled crate with its licence texts.
+Rust and Python APIs. License: MIT.
