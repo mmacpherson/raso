@@ -22,7 +22,7 @@ classifiers = [
 ]
 dependencies = ["numpy>=1.24"]
 description = "Pure-Rust dimensionality reduction and clustering"
-license = "MIT"
+license = "MIT AND BSD-2-Clause"
 license-files = ["licenses/*"]
 name = "raso"
 readme = "README.md"

@@ -51,7 +51,7 @@ jobs:
       run: |
         tier=full
         if [ "$EVENT" = pull_request ]; then
-          builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/|\.cargo/|rust-toolchain(\.toml)?$))'
+          builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|LICENSE$|THIRD_PARTY_NOTICES$|bindings/python/(pyproject\.toml|README\.md|licenses/)|\.github/|\.cargo/|rust-toolchain(\.toml)?$))'
           # Lint configuration counts as code, so a change to it runs the checks that read it.
           code='^(src/|tests/|bindings/|web/|(clippy|deny|ruff|\.?rustfmt)\.toml$)'
           if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD"); then

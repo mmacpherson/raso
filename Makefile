@@ -108,9 +108,12 @@ test-browser: test-web
 # The Python tests run on the lowest and the newest supported Python: the
 # interpreters, NumPy and the optional libraries differ between them.
 PYTHON_TEST_VERSIONS ?= 3.11 3.15
+# The range bindings/python/pyproject.toml's build-system requires.
+MATURIN = uvx --from 'maturin>=1.12,<2' maturin
 
 test-python:
-	cd bindings/python && uvx maturin build --release --locked --out wheels
+	rm -rf bindings/python/wheels
+	cd bindings/python && $(MATURIN) build --release --locked --out wheels
 	python3 -B scripts/check_python_dist.py bindings/python/wheels/*.whl
 	cd bindings/python && for py in $(PYTHON_TEST_VERSIONS); do \
 		echo "=== Python $$py"; \
@@ -121,7 +124,7 @@ test-python:
 # and the Python package's THIRD_PARTY_NOTICES, which must be current.
 check-dist:
 	rm -rf bindings/python/dist
-	cd bindings/python && uvx maturin sdist --out dist
+	cd bindings/python && $(MATURIN) sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
 	uv build --wheel --out-dir bindings/python/dist bindings/python/dist/*.tar.gz
 	uvx twine check --strict bindings/python/dist/*.whl

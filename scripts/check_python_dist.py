@@ -1,68 +1,77 @@
 #!/usr/bin/env python3
-"""Check that built Python distributions carry the licence files.
+"""Check that built Python distributions carry the licence files and metadata.
 
     python3 scripts/check_python_dist.py DIST...
 
-Each DIST is a wheel (.whl) or an sdist (.tar.gz). A wheel must hold
-LICENSE and THIRD_PARTY_NOTICES under .dist-info/licenses/licenses/ and an
-sdist under licenses/, as pyproject.toml's license-files ships them; both
-must name them in License-File metadata, and each file must equal the
-repository's: bindings/python/licenses/LICENSE must equal the root LICENSE,
-and THIRD_PARTY_NOTICES is the one scripts/third_party_notices.py writes
-(its --check says whether that is current). It uses the standard library
-only.
+Each DIST is a wheel (.whl) or an sdist (.tar.gz). Each must hold exactly
+LICENSE and THIRD_PARTY_NOTICES under its licence directory
+(.dist-info/licenses/licenses/ in a wheel, licenses/ in an sdist), as
+pyproject.toml's license-files ships them, each equal to the repository's
+bindings/python/licenses/ copy; its metadata must name exactly those two in
+License-File, give pyproject.toml's licence as License-Expression, and carry
+no licence classifier. bindings/python/licenses/ must hold exactly those two
+files, and its LICENSE must equal the root LICENSE. Whether
+THIRD_PARTY_NOTICES and the licence expression are current is
+scripts/third_party_notices.py's --check. It uses the standard library only.
 """
 
 from __future__ import annotations
 
 import sys
 import tarfile
+import tomllib
 import zipfile
 from email.parser import HeaderParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LICENSES = ROOT / "bindings/python/licenses"
+PYPROJECT = ROOT / "bindings/python/pyproject.toml"
 NAMES = ("LICENSE", "THIRD_PARTY_NOTICES")
+DECLARED = sorted(f"licenses/{name}" for name in NAMES)
 
 
 def wheel_files(path: Path) -> tuple[dict[str, bytes], str]:
-    """Return a wheel's licence files by name, and its METADATA."""
+    """Return every file under a wheel's licence directory, and its METADATA."""
     with zipfile.ZipFile(path) as wheel:
         names = wheel.namelist()
         info = next(
             n.split("/")[0] for n in names if n.split("/")[0].endswith(".dist-info")
         )
+        prefix = f"{info}/licenses/"
         found = {
-            name: wheel.read(f"{info}/licenses/licenses/{name}")
-            for name in NAMES
-            if f"{info}/licenses/licenses/{name}" in names
+            name.removeprefix(prefix): wheel.read(name)
+            for name in names
+            if name.startswith(prefix) and not name.endswith("/")
         }
         return found, wheel.read(f"{info}/METADATA").decode()
 
 
 def sdist_files(path: Path) -> tuple[dict[str, bytes], str]:
-    """Return an sdist's licence files by name, and its PKG-INFO."""
+    """Return every file under an sdist's licences/ directory, and its PKG-INFO.
+
+    Keys are relative to the sdist root, like the wheel's to its licence root.
+    """
     with tarfile.open(path) as sdist:
         top = sdist.getnames()[0].split("/")[0]
+        found = {}
+        metadata = ""
+        for member in sdist.getmembers():
+            if not member.isfile():
+                continue
+            name = member.name.removeprefix(f"{top}/")
+            handle = sdist.extractfile(member)
+            if handle is None:
+                continue
+            if name.startswith("licenses/"):
+                found[name] = handle.read()
+            elif name == "PKG-INFO":
+                metadata = handle.read().decode()
+        return found, metadata
 
-        def read(member: str) -> bytes | None:
-            try:
-                handle = sdist.extractfile(f"{top}/{member}")
-            except KeyError:
-                return None
-            return handle.read() if handle else None
 
-        found = {
-            name: data
-            for name in NAMES
-            if (data := read(f"licenses/{name}")) is not None
-        }
-        return found, (read("PKG-INFO") or b"").decode()
-
-
-def check(path: Path) -> list[str]:
-    """Return what is wrong with one distribution's licence files."""
+def check(path: Path, expression: str) -> list[str]:
+    """Return what is wrong with one distribution's licence files and metadata."""
     if path.suffix == ".whl":
         found, metadata = wheel_files(path)
     elif path.name.endswith(".tar.gz"):
@@ -70,18 +79,28 @@ def check(path: Path) -> list[str]:
     else:
         return [f"{path.name}: not a wheel or an sdist"]
     problems = []
-    declared = HeaderParser().parsestr(metadata).get_all("License-File") or []
+    if sorted(found) != DECLARED:
+        problems.append(
+            f"{path.name}: licence files {sorted(found)}, expected {DECLARED}"
+        )
     for name in NAMES:
-        if name not in found:
-            problems.append(f"{path.name}: no {name}")
-        elif found[name] != (LICENSES / name).read_bytes():
+        data = found.get(f"licenses/{name}")
+        if data is not None and data != (LICENSES / name).read_bytes():
             problems.append(
                 f"{path.name}: {name} differs from bindings/python/licenses/{name}"
             )
-        if f"licenses/{name}" not in declared:
-            problems.append(
-                f"{path.name}: no License-File: licenses/{name} in its metadata"
-            )
+    headers = HeaderParser().parsestr(metadata)
+    declared = sorted(headers.get_all("License-File") or [])
+    if declared != DECLARED:
+        problems.append(f"{path.name}: License-File {declared}, expected {DECLARED}")
+    expressions = headers.get_all("License-Expression") or []
+    if expressions != [expression]:
+        problems.append(
+            f"{path.name}: License-Expression {expressions}, expected [{expression!r}]"
+        )
+    classifiers = headers.get_all("Classifier") or []
+    if any(c.startswith("License ::") for c in classifiers):
+        problems.append(f"{path.name}: a licence classifier beside License-Expression")
     return problems
 
 
@@ -91,15 +110,23 @@ def main(argv: list[str]) -> int:
     if not paths:
         print(__doc__, file=sys.stderr)
         return 2
+    with PYPROJECT.open("rb") as handle:
+        expression = tomllib.load(handle)["project"]["license"]
     problems = []
+    present = sorted(p.name for p in LICENSES.iterdir())
+    if present != sorted(NAMES):
+        problems.append(f"bindings/python/licenses/ holds {present}, expected {NAMES}")
     if (LICENSES / "LICENSE").read_bytes() != (ROOT / "LICENSE").read_bytes():
         problems.append("bindings/python/licenses/LICENSE differs from LICENSE")
     for arg in paths:
-        problems += check(Path(arg))
+        problems += check(Path(arg), expression)
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:
-        print(f"licence files present and current in {len(paths)} distribution(s)")
+        print(
+            f"licence files and License-Expression {expression!r} correct "
+            f"in {len(paths)} distribution(s)"
+        )
     return 1 if problems else 0
 
 
