@@ -4,6 +4,8 @@ version = "0.3.0"
 edition = "2024"
 license = "MIT"
 publish = false
+# The licence files reach the sdist through pyproject.toml's license-files.
+exclude = ["licenses"]
 description = "Python (PyO3 abi3) bindings for raso dimensionality reduction and clustering"
 
 [lib]
