@@ -124,7 +124,7 @@ fn pair_array(pairs: &[[usize; 2]]) -> Array2<usize> {
 ///
 /// - With [`apply_pca`](Pacmap::apply_pca) (the default) and more than 100
 ///   features (strictly), the columns are centred and reduced to
-///   `min(100, n)` dimensions by an exact truncated SVD; pairs are sampled on
+///   `min(100, n)` dimensions by a deterministic truncated SVD; pairs are sampled on
 ///   the SVD scores. The reference uses scikit-learn's randomized
 ///   `TruncatedSVD` in float32, so its reduction is approximate and its pairs
 ///   vary slightly with its seed.
@@ -538,7 +538,7 @@ impl Adam {
 }
 
 /// Centred truncated SVD scores, `min(100, n)` columns, as the reference's
-/// `TruncatedSVD(100).fit_transform(X - mean)` but exact. Uses raso's
+/// `TruncatedSVD(100).fit_transform(X - mean)` but deterministic. Uses raso's
 /// [`TruncatedSvd`] (`XᵀX`, d×d) when `d <= n` and the n×n Gram matrix
 /// otherwise, with the same sign rule: each axis's largest-magnitude feature
 /// loading is positive.

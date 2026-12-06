@@ -54,17 +54,28 @@ pub enum PcaError {
 ///
 /// # Accuracy
 ///
-/// Forming the covariance matrix squares the condition number of the data. The
-/// leading components are accurate. The relative error of component `i`'s
-/// explained variance is about `ε · λ₁ / λᵢ`, where `ε` is 2.2e-16 and `λ₁` is
-/// the largest variance, so a component whose variance is below about 1e-16 of
-/// the largest has no correct digit: it can be reported as zero or as noise,
-/// and its direction can be wrong. Unstandardized features of very different
-/// scales and nearly collinear columns produce such components. scikit-learn's
-/// `svd_solver="full"` decomposes the centered data instead and is more
-/// accurate on trailing components; its default (`"auto"`) takes the same
-/// covariance route as this solver when there are fewer than 1000 features and
-/// more than ten times as many rows. PPCA's closed form uses the same route.
+/// The solver forms the covariance matrix and diagonalizes it, which
+/// squares the condition number of the data. This can introduce eigenvalue
+/// errors on the scale of machine precision (2.2e-16) times the largest
+/// eigenvalue, with constants that depend on the data and its dimensions.
+/// Variances near or below that scale (about 1e-16 of the largest) may lose all
+/// relative accuracy, be clamped to zero or be dominated by roundoff, and the
+/// axes of such components can be wrong. Variances, and the span of a group of
+/// components, are accurate where that group is well separated from the rest of
+/// the spectrum. An individual axis is well determined only when its variance
+/// is well separated from its neighbours'; nearly tied components, anywhere in
+/// the spectrum, have ill-determined axes while their span and variances stay
+/// accurate, as with any solver. Transformed coordinates are not at full
+/// precision either. Unstandardized features of very different scales and
+/// nearly collinear columns are the usual cause. Standardize or rescale the
+/// features when their scales differ; use an SVD of the centered data when
+/// trailing components matter (scikit-learn's svd_solver="full",
+/// numpy.linalg.svd or LAPACK). scikit-learn's default (svd_solver="auto") uses
+/// the same kind of covariance solver for dense input with at most 1000
+/// features and at least ten times as many rows; its "full" solver is usually
+/// more accurate on small singular values, though not always (raso's centering
+/// is more accurate under a large common offset). PPCA's closed form uses the
+/// same covariance or Gram route.
 #[derive(Clone, Debug)]
 pub struct Pca {
     n_components: usize,

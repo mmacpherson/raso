@@ -54,13 +54,27 @@ pub enum SvdError {
 ///
 /// # Accuracy
 ///
-/// Forming `XᵀX` squares the condition number of the data. The leading
-/// components are accurate. The relative error of component `i`'s explained
-/// variance is about `ε · λ₁ / λᵢ`, where `ε` is 2.2e-16 and `λ₁` is the
-/// largest, so a component whose variance is below about 1e-16 of the largest
-/// has no correct digit: it can be reported as zero or as noise, and its
-/// direction can be wrong. A LAPACK SVD of the data matrix is more accurate on
-/// trailing components.
+/// The solver forms the Gram matrix XᵀX of the uncentered data and
+/// diagonalizes it, which squares the condition number: its eigenvalues are the
+/// squared singular values. This can introduce errors on the scale of machine
+/// precision (2.2e-16) times the largest eigenvalue, with constants that depend
+/// on the data and its dimensions, so singular values below about 1e-8 of the
+/// largest may lose all relative accuracy, be clamped to zero or be dominated
+/// by roundoff, and their axes can be wrong. Variances, and the span of a group
+/// of components, are accurate where that group is well separated from the rest
+/// of the spectrum. An individual axis is well determined only when its
+/// variance is well separated from its neighbours'; nearly tied components,
+/// anywhere in the spectrum, have ill-determined axes while their span and
+/// variances stay accurate, as with any solver. Transformed coordinates are not
+/// at full precision either. explained_variance is not a Gram eigenvalue: it is
+/// the centered variance of the scores on the fitted axes, recomputed after the
+/// fit. It need not be in descending order and it is affected through
+/// inaccurate axes; with a large nonzero mean the largest singular value is
+/// much larger than any centered variance. Center the data or use PCA when a
+/// large mean is the cause, standardize or rescale the features when their
+/// scales differ, and use an SVD of the data matrix when trailing components
+/// matter (numpy.linalg.svd or LAPACK). PPCA's closed form uses the same
+/// covariance or Gram route.
 #[derive(Clone, Debug)]
 pub struct TruncatedSvd {
     n_components: usize,
