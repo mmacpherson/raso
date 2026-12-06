@@ -48,12 +48,19 @@ lint-msrv:
 # ruff (ruff.toml) lints and checks the format of every Python file; ty checks
 # the package's annotations, which ruff's ANN rules require. ty needs the
 # third-party packages, so it is pointed at the throwaway environment's
-# site-packages.
-PY_TYPES = uv run --python 3.11 --isolated --no-project --with ty==1.0.0 --with numpy --with pytest --with scikit-learn
-lint-python: check-versions
+# site-packages. The environment comes from bindings/python/uv.lock (the `dev`
+# group, exported without raso itself, so no maturin build). The export goes to
+# a file, not a pipe, so that its failure fails the recipe (make's shell has no
+# pipefail), and `uv export --locked` fails when pyproject.toml has changed and
+# the lock has not; `uv lock --check` runs first for its plainer message.
+TY_REQUIREMENTS = target/lint-python-requirements.txt
+lint-python: check-versions check-pins
+	cd bindings/python && uv lock --check
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .
-	cd bindings/python && $(PY_TYPES) sh -c 'ty check --extra-search-path "$$(python -c "import numpy, pathlib; print(pathlib.Path(numpy.__file__).parents[1])")"'
+	mkdir -p target
+	cd bindings/python && uv export --locked --python 3.11 --only-group dev --no-emit-project --no-header --quiet --output-file ../../$(TY_REQUIREMENTS)
+	cd bindings/python && uv run --python 3.11 --isolated --no-project --with-requirements ../../$(TY_REQUIREMENTS) sh -c 'ty check --extra-search-path "$$(python -c "import numpy, pathlib; print(pathlib.Path(numpy.__file__).parents[1])")"'
 
 test:
 	cargo test
@@ -120,7 +127,14 @@ check-dist:
 	rm -rf bindings/python/dist
 	cd bindings/python && uvx maturin sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
+	@if tar tzf bindings/python/dist/*.tar.gz | grep -q '/uv\.lock$$'; then echo 'uv.lock is in the sdist'; exit 1; fi
 	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest bindings/python/tests/
+
+# ty and ruff are pinned in two places each (the lock or the Makefile, and the
+# pre-commit hook); this fails when the two differ.
+check-pins:
+	python3 -B scripts/check_tool_pins.py
+	python3 -B scripts/test_check_tool_pins.py
 
 # The crate, the Python package and the npm package carry one version; the
 # release workflow also checks it against the tag (scripts/check_versions.py).
