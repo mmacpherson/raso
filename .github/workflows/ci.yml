@@ -268,6 +268,13 @@ jobs:
       run: |
         bunx playwright install --with-deps chromium
         bun run test:browser
+    # The demo again, built and driven from the packed package (what npm would
+    # publish) in place of web/'s copy of the package directory.
+    - name: Build the demo from the packed package and drive it in Chromium
+      working-directory: web
+      env:
+        SCREENSHOT_DIR: ${{ runner.temp }}/browser-tarball
+      run: node scripts/tarball-demo.mjs
     # Last, since it switches Node: the tarball test, its consumer and the
     # README examples run on the oldest Node that package.json's engines
     # names (import.meta.resolve, used in the README, needs 20.6).
@@ -279,11 +286,39 @@ jobs:
       run: |
         test "$(node --version)" = v20.6.0
         node scripts/tarball-test.mjs "$RUNNER_TEMP/tarball-test"
+    - name: API suite against the packed package, on Node 20.6.0
+      working-directory: bindings/wasm/js
+      run: node scripts/node-suite.mjs
+    # The rest of the Node matrix: 22 and 24 on the full tier, 26 on every run.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      if: needs.scope.outputs.full == 'true'
+      with:
+        node-version: 22
+    - name: API suite against the packed package, on Node 22
+      if: needs.scope.outputs.full == 'true'
+      working-directory: bindings/wasm/js
+      run: node scripts/node-suite.mjs
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      if: needs.scope.outputs.full == 'true'
+      with:
+        node-version: 24
+    - name: API suite against the packed package, on Node 24
+      if: needs.scope.outputs.full == 'true'
+      working-directory: bindings/wasm/js
+      run: node scripts/node-suite.mjs
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 26
+    - name: API suite against the packed package, on Node 26
+      working-directory: bindings/wasm/js
+      run: node scripts/node-suite.mjs
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
       if: failure()
       with:
         name: web-browser-screenshots
-        path: ${{ runner.temp }}/browser
+        path: |
+          ${{ runner.temp }}/browser
+          ${{ runner.temp }}/browser-tarball
         retention-days: 7
         if-no-files-found: ignore
 
