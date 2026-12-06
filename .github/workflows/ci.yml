@@ -151,6 +151,8 @@ jobs:
       run: cargo test --no-default-features
     - name: Check wasm32-unknown-unknown build
       run: cargo check --no-default-features --target wasm32-unknown-unknown
+    - name: Check the packaged crate's files and size
+      run: make check-crate
 
   python-lint:
     name: Python lint, format and types (ruff, ty)
