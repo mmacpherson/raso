@@ -11,7 +11,8 @@ never empty. It reads ``GET https://pypi.org/pypi/<project>/<V>/json`` once:
 - 404: nothing is uploaded yet; every file is missing.
 - 200: each of our files is compared by filename and SHA-256 with the
   release's ``urls``. Equal: already uploaded, skipped. Absent: missing.
-  Different: an error.
+  Different: an error. Every entry needs a non-empty filename and a
+  64-hex-digit SHA-256, and no filename may appear twice.
 - Any other status, a network error, a malformed document (not JSON, no
   ``info`` or ``urls``, an entry without ``filename`` or ``digests.sha256``),
   or another project or version: an error.
@@ -43,6 +44,7 @@ INDEX = "https://pypi.org/pypi/"
 TIMEOUT = 30
 NOT_FOUND = 404
 OK = 200
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 Fetch = Callable[[str], tuple[int, bytes]]
 
@@ -131,19 +133,22 @@ def recorded(fetched: tuple[int, bytes], project: str, version: str) -> dict[str
             f"PyPI's document is for {info.get('name')} {info.get('version')}, "
             f"not {project} {version}"
         )
-    digests = {}
+    digests: dict[str, str] = {}
     for entry in urls:
+        # Every entry is validated, including files this run did not build.
         filename = entry.get("filename") if isinstance(entry, dict) else None
-        sha256 = (
-            (entry.get("digests") or {}).get("sha256")
-            if isinstance(entry, dict)
-            else None
-        )
-        if not isinstance(filename, str) or not isinstance(sha256, str):
+        found = entry.get("digests") if isinstance(entry, dict) else None
+        sha256 = found.get("sha256") if isinstance(found, dict) else None
+        if not isinstance(filename, str) or not filename:
             raise ReleaseError(
-                "PyPI's document has a file entry without a filename or sha256: "
-                f"{entry!r}"
+                f"PyPI's document has an entry without a filename: {entry!r}"
             )
+        if not isinstance(sha256, str) or not SHA256.fullmatch(sha256):
+            raise ReleaseError(
+                f"PyPI's document has no valid sha256 for {filename}: {entry!r}"
+            )
+        if filename in digests:
+            raise ReleaseError(f"PyPI's document lists {filename} twice")
         digests[filename] = sha256
     return digests
 

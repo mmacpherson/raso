@@ -117,17 +117,57 @@ class Release(unittest.TestCase):
     def test_malformed_view_fails(self) -> None:
         """A view without an assets list is refused."""
         with self.assertRaises(gr.ReleaseError):
-            self.publish(Gh({"isPrerelease": False}))
+            self.publish(Gh({"isDraft": False, "isPrerelease": False}))
+
+    def test_flags_must_be_booleans(self) -> None:
+        """A missing or non-boolean isDraft or isPrerelease is refused."""
+        for release in (
+            {"isPrerelease": False, "assets": []},
+            {"isDraft": False, "assets": []},
+            {"isDraft": None, "isPrerelease": False, "assets": []},
+            {"isDraft": False, "isPrerelease": "false", "assets": []},
+        ):
+            gh = Gh(release)
+            with self.subTest(release=release), self.assertRaises(gr.ReleaseError):
+                self.publish(gh)
+            self.assertEqual(gh.subcommands(), ["view"])
+
+    def test_draft_is_refused(self) -> None:
+        """A draft, complete or partial, fails with recovery steps and no change."""
+        for assets in ([], [self.asset(p) for p in self.files]):
+            gh = Gh({"isDraft": True, "isPrerelease": False, "assets": assets})
+            with self.subTest(n=len(assets)), self.assertRaises(gr.ReleaseError) as e:
+                self.publish(gh)
+            self.assertIn("gh release delete", str(e.exception))
+            self.assertEqual(gh.subcommands(), ["view"])
+
+    def test_view_asks_for_draft(self) -> None:
+        """The view requests isDraft."""
+        gh = Gh(None)
+        self.publish(gh)
+        self.assertIn("isDraft,isPrerelease,assets", gh.calls[0])
 
     def test_complete_release_uploads_nothing(self) -> None:
         """Every asset there with our bytes: nothing to do."""
-        gh = Gh({"isPrerelease": False, "assets": [self.asset(p) for p in self.files]})
+        gh = Gh(
+            {
+                "isDraft": False,
+                "isPrerelease": False,
+                "assets": [self.asset(p) for p in self.files],
+            }
+        )
         self.assertEqual(self.publish(gh), [])
         self.assertEqual(gh.subcommands(), ["view"])
 
     def test_partial_release_uploads_the_rest(self) -> None:
         """A rerun after a partial upload uploads only what is missing."""
-        gh = Gh({"isPrerelease": False, "assets": [self.asset(self.files[0])]})
+        gh = Gh(
+            {
+                "isDraft": False,
+                "isPrerelease": False,
+                "assets": [self.asset(self.files[0])],
+            }
+        )
         self.assertEqual(self.publish(gh), self.files[1:])
         self.assertEqual(gh.subcommands(), ["view", "upload"])
         self.assertNotIn(str(self.files[0]), gh.calls[1])
@@ -135,7 +175,11 @@ class Release(unittest.TestCase):
     def test_digest_by_download(self) -> None:
         """Without gh's digest, the asset is downloaded and hashed."""
         gh = Gh(
-            {"isPrerelease": False, "assets": [self.asset(self.files[0], digest=False)]}
+            {
+                "isDraft": False,
+                "isPrerelease": False,
+                "assets": [self.asset(self.files[0], digest=False)],
+            }
         )
         gh.downloads[self.files[0].name] = self.files[0].read_bytes()
         self.assertEqual(self.publish(gh), self.files[1:])
@@ -154,7 +198,7 @@ class Release(unittest.TestCase):
             [unfinished],
             [self.asset(self.files[0], digest=False)],
         ):
-            gh = Gh({"isPrerelease": False, "assets": assets})
+            gh = Gh({"isDraft": False, "isPrerelease": False, "assets": assets})
             gh.downloads[self.files[0].name] = b"other bytes"
             with self.subTest(assets=assets), self.assertRaises(gr.ReleaseError):
                 self.publish(gh)
@@ -162,7 +206,7 @@ class Release(unittest.TestCase):
 
     def test_prerelease_flag_mismatch_fails(self) -> None:
         """An existing release with the other flag is reported, not changed."""
-        gh = Gh({"isPrerelease": True, "assets": []})
+        gh = Gh({"isDraft": False, "isPrerelease": True, "assets": []})
         with self.assertRaises(gr.ReleaseError):
             self.publish(gh, prerelease=False)
         self.assertEqual(gh.subcommands(), ["view"])
@@ -175,6 +219,7 @@ class Release(unittest.TestCase):
             self.publish(Gh(None, upload=1))
         gh = Gh(
             {
+                "isDraft": False,
                 "isPrerelease": False,
                 "assets": [self.asset(self.files[0], digest=False)],
             },
@@ -192,6 +237,7 @@ class Release(unittest.TestCase):
         }
         gh = Gh(
             {
+                "isDraft": False,
                 "isPrerelease": False,
                 "assets": [stray, *(self.asset(p) for p in self.files)],
             }
@@ -208,6 +254,14 @@ class Release(unittest.TestCase):
         (twin / self.files[0].name).write_bytes(b"x")
         with self.assertRaises(gr.ReleaseError):
             gr.publish(gh, REPO, TAG, False, [self.files[0], twin / self.files[0].name])
+        self.assertEqual(gh.calls, [])
+
+    def test_assets_must_be_files(self) -> None:
+        """An unexpanded glob, a directory or a missing path: no gh call at all."""
+        gh = Gh(None)
+        for bad in (self.dir / "*", self.dir, self.dir / "missing.whl"):
+            with self.subTest(bad=bad), self.assertRaises(gr.ReleaseError):
+                gr.publish(gh, REPO, TAG, False, [*self.files, bad])
         self.assertEqual(gh.calls, [])
 
     def test_main_annotates_failures(self) -> None:

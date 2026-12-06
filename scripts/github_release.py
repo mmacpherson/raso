@@ -5,12 +5,21 @@
 
 Through the ``gh`` CLI with the job's token:
 
-1. ``gh release view <tag> --json isPrerelease,assets``. "release not found"
-   means absent; any other failure stops the run (never treated as absent).
+0. Every FILE must be a regular file, checked before any gh call, so an
+   empty or missing assets directory cannot create an empty release.
+1. ``gh release view <tag> --json isDraft,isPrerelease,assets``. "release not
+   found" means absent; any other failure stops the run (never treated as
+   absent). ``isDraft`` and ``isPrerelease`` must be real booleans.
 2. Absent: ``gh release create <tag> --verify-tag --title <tag>
    --generate-notes`` (plus ``--prerelease`` for a prerelease), with no assets.
-   Present: its prerelease flag must be the expected one, or the run fails and
-   reports it (it is not repaired).
+   ``gh release create`` without ``--draft`` publishes the release at once.
+   Present as a draft: the run fails. This workflow never makes drafts, so a
+   draft for the tag was made by hand; publishing it would publish notes and
+   assets nobody here checked. The error says how to recover: delete the draft
+   (``gh release delete <tag>``, which keeps the tag) and re-run the job, or
+   publish it by hand after checking it.
+   Present and published: its prerelease flag must be the expected one, or
+   the run fails and reports it (it is not repaired).
 3. Every asset already on the release is compared with our file of that name
    by SHA-256, from the asset's ``digest`` when gh reports one, else by
    downloading it. All comparisons finish before anything is uploaded: a
@@ -55,7 +64,16 @@ def sha256_of(path: Path) -> str:
 def view(sh: Run, repo: str, tag: str) -> dict | None:
     """Return the release's prerelease flag and assets, or None if it does not exist."""
     code, out, err = sh(
-        ["gh", "release", "view", tag, "--repo", repo, "--json", "isPrerelease,assets"]
+        [
+            "gh",
+            "release",
+            "view",
+            tag,
+            "--repo",
+            repo,
+            "--json",
+            "isDraft,isPrerelease,assets",
+        ]
     )
     if code != 0:
         if "release not found" in err.lower():
@@ -67,6 +85,9 @@ def view(sh: Run, repo: str, tag: str) -> dict | None:
         raise ReleaseError(f"gh release view gave no JSON: {error}") from error
     if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
         raise ReleaseError("gh release view gave no assets list")
+    for flag in ("isDraft", "isPrerelease"):
+        if not isinstance(release.get(flag), bool):
+            raise ReleaseError(f"gh release view gave no boolean {flag}")
     return release
 
 
@@ -134,6 +155,9 @@ def publish(
     """Create or complete the release; return the files uploaded."""
     if not files:
         raise ReleaseError("no assets given")
+    not_files = [str(p) for p in files if not p.is_file()]
+    if not_files:
+        raise ReleaseError(f"not regular files: {', '.join(not_files)}")
     names = [p.name for p in files]
     if len(set(names)) != len(names):
         raise ReleaseError(f"two assets share a name: {sorted(names)}")
@@ -151,8 +175,15 @@ def publish(
                 f"gh release create {tag} failed ({code}): {err.strip()}"
             )
         missing = list(files)
+    elif release["isDraft"]:
+        raise ReleaseError(
+            f"a draft release exists for {tag}; this workflow never makes drafts, "
+            "so it was made by hand and is not published by the workflow. Check it, "
+            f"then either delete it (`gh release delete {tag} --repo {repo}`, which "
+            "keeps the tag) and re-run this job, or publish it by hand"
+        )
     else:
-        if bool(release.get("isPrerelease")) != prerelease:
+        if release["isPrerelease"] != prerelease:
             raise ReleaseError(
                 f"the release {tag} exists with "
                 f"prerelease={release.get('isPrerelease')}, "

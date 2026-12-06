@@ -99,7 +99,21 @@ def packed_manifest(path: Path) -> dict:
             handle = None
         if handle is None:
             raise ReleaseError(f"{path.name} has no package/package.json")
-        return json.loads(handle.read())
+        try:
+            manifest = json.loads(handle.read())
+        except ValueError as error:
+            raise ReleaseError(f"{path.name}'s package.json is not JSON") from error
+    if not isinstance(manifest, dict):
+        raise ReleaseError(f"{path.name}'s package.json is not an object")
+    return manifest
+
+
+def package_name(path: Path) -> str:
+    """Return the packed package's name; raise unless it is a non-empty string."""
+    name = packed_manifest(path).get("name")
+    if not isinstance(name, str) or not name:
+        raise ReleaseError(f"{path.name}'s package.json has no name")
+    return name
 
 
 def inspect(path: Path, version: str) -> list[str]:
@@ -155,12 +169,17 @@ def state(
         raise ReleaseError(
             f"the registry's document for {name} lacks versions or dist-tags"
         )
-    entry = versions.get(version)
-    if entry is None:
+    if not all(isinstance(v, str) for v in tags.values()):
+        raise ReleaseError(f"the registry's dist-tags for {name} are malformed")
+    # Absent means no such key; a key with a malformed entry is an error.
+    if version not in versions:
         return State("absent", f"{name}@{version} is not published")
+    entry = versions[version]
     dist = entry.get("dist") if isinstance(entry, dict) else None
-    recorded = dist.get("integrity") if isinstance(dist, dict) else None
-    if not isinstance(recorded, str):
+    if not isinstance(dist, dict):
+        raise ReleaseError(f"the registry's entry for {name}@{version} is malformed")
+    recorded = dist.get("integrity")
+    if not isinstance(recorded, str) or not recorded:
         raise ReleaseError(f"{name}@{version} has no recorded integrity")
     if recorded != integrity:
         raise ReleaseError(
@@ -272,7 +291,7 @@ def main(argv: list[str], get: Fetch = fetch) -> int:
                 )
             log(f"npm {text.strip()}")
             return 0
-        name = packed_manifest(args.tarball).get("name", "")
+        name = package_name(args.tarball)
         integrity = integrity_of(args.tarball)
         if args.command == "inspect":
             errors = inspect(args.tarball, args.version)

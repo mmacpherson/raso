@@ -106,9 +106,14 @@ class CheckVersions(unittest.TestCase):
             "v0.4",
             "0.4.0",
             "v0.4.0-bootstrap.0",
+            "v0.4.0\n",
+            "v0.4.0-rc.1\n",
         ]:
             with self.subTest(tag=tag):
                 self.assertIsNone(cv.release(tag))
+        # fullmatch: a trailing newline is not accepted in a manifest either.
+        self.assertIsNone(cv.semver_of(cv.PEP440, "0.4.0\n"))
+        self.assertIsNone(cv.semver_of("Cargo.toml", "0.4.0\n"))
 
     def test_prerelease_manifests_agree_across_forms(self) -> None:
         """Cargo and npm in semver form and pyproject in PEP 440 agree, with the tag."""

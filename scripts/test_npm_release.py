@@ -160,6 +160,22 @@ class State(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(nr.ReleaseError):
                 self.classify(200, body)
 
+    def test_malformed_version_entries_fail(self) -> None:
+        """A version key that is present but null, not an object, or without dist."""
+        for entry in (None, "x", [], {}, {"dist": None}, {"dist": "x"}):
+            body = json.dumps(
+                {"name": NAME, "dist-tags": {}, "versions": {VERSION: entry}}
+            ).encode()
+            with self.subTest(entry=entry), self.assertRaises(nr.ReleaseError):
+                self.classify(200, body)
+
+    def test_malformed_integrity_or_tags_fail(self) -> None:
+        """An empty integrity, or a dist-tag that is not a version string."""
+        with self.assertRaises(nr.ReleaseError):
+            self.classify(200, document(""))
+        with self.assertRaises(nr.ReleaseError):
+            self.classify(200, document(self.integrity, tags={"latest": None}))
+
     def test_version_absent(self) -> None:
         """The package exists without this version (the placeholder case): publish."""
         found = self.classify(200, document(self.integrity, version="0.0.0-stage"))
@@ -328,6 +344,23 @@ class Command(unittest.TestCase):
             self.run_main(argv, Fake((200, document(self.integrity)))),
             (0, "action=skip\n"),
         )
+
+    def test_name_required(self) -> None:
+        """A tarball without a usable name is refused before any request."""
+        for manifest in (
+            {"version": VERSION},
+            {"name": "", "version": VERSION},
+            {"name": 7, "version": VERSION},
+        ):
+            tgz = make_tarball(self.dir, manifest)
+            fake = Fake()
+            for command in ("check", "verify"):
+                argv = [command, str(tgz), "--version", VERSION, "--dist-tag", TAG]
+                with self.subTest(manifest=manifest, command=command):
+                    status, out = self.run_main(argv, fake)
+                    self.assertEqual(status, 1)
+                    self.assertTrue(out.startswith("::error::"))
+            self.assertEqual(fake.urls, [])
 
     def test_errors_are_annotations(self) -> None:
         """A failure exits 1 with a GitHub error annotation."""

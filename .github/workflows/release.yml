@@ -7,14 +7,24 @@
 #   git tag v0.4.0 <sha> && git push origin v0.4.0
 #
 # On the tag it runs the full CI matrix (including macOS and all wheels),
-# builds the npm tarball once and tests that tarball, and then publishes:
-# the Python distributions to PyPI (trusted publisher: this workflow,
-# environment `pypi`), the npm tarball to npm (trusted publisher: this
-# workflow, environment `npm`), and the GitHub Release with both. A rerun is
-# safe: each publisher compares what is already published with what it holds
-# and uploads only what is missing (scripts/pypi_files.py,
-# scripts/npm_release.py, scripts/github_release.py). docs/releasing-npm.md
-# is the runbook, including npm's first publish.
+# builds the npm tarball once and tests that tarball, and then publishes, one
+# registry after the other:
+#
+#   1. publish-npm: the tested tarball to npm (trusted publisher: this
+#      workflow, environment `npm`);
+#   2. publish: the Python distributions to PyPI (trusted publisher: this
+#      workflow, environment `pypi`), only after npm succeeded;
+#   3. github-release: the GitHub Release with both, only after both.
+#
+# npm goes first because its publish (the OIDC exchange, the trusted
+# publisher's match, provenance) is the one step no dry run rehearses. If it
+# fails, nothing is published anywhere: the tag can be deleted, the workflow
+# fixed and the tag pushed again. Once npm has published, the release is
+# completed with "Re-run failed jobs", never with a new tag of that version.
+# A rerun is safe: each publisher compares what is already published with
+# what it holds and uploads only what is missing (scripts/npm_release.py,
+# scripts/pypi_files.py, scripts/github_release.py). docs/releasing-npm.md
+# is the runbook, including npm's first publish and every failure point.
 #
 # workflow_dispatch is the dry run (`make release-check` starts it, and the
 # tag's check-tag job requires a successful one on the tagged commit): every
@@ -35,11 +45,13 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Trusted publishing needs Node >= 22.14.0 and npm >= 11.5.1
-  # (https://docs.npmjs.com/trusted-publishers/). The npm this Node bundles
-  # is asserted by scripts/npm_release.py npm-version, in the dry run
-  # (build-npm) and again before publishing.
-  PUBLISH_NODE: '24'
+  # The publisher's exact Node, so that the dry run (build-npm) proves the
+  # toolchain publish-npm uses. Trusted publishing needs Node >= 22.14.0 and
+  # npm >= 11.5.1 (https://docs.npmjs.com/trusted-publishers/); the npm this
+  # Node bundles is asserted by scripts/npm_release.py npm-version in both
+  # jobs. 24.23.0 is the newest Node 24 in setup-node's manifest
+  # (actions/node-versions) on 2026-12-06.
+  PUBLISH_NODE: 24.23.0
 
 jobs:
   check-tag:
@@ -81,12 +93,9 @@ jobs:
       if: github.event_name == 'push'
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |
-        passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?event=workflow_dispatch&head_sha=$GITHUB_SHA&status=success&per_page=1" --jq .total_count)
-        if [ "$passed" = 0 ]; then
-          echo "::error::no successful make release-check (manual workflow_dispatch run of release.yml) on $GITHUB_SHA; run make release-check on main first, then tag the commit it names"
-          exit 1
-        fi
+      # Positive evidence only: a successful workflow_dispatch run of
+      # release.yml on this exact commit (scripts/release_evidence.py).
+      run: python3 scripts/release_evidence.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
 
   ci:
     needs: check-tag
@@ -118,6 +127,7 @@ jobs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
       with:
         node-version: 20.6.0
+        package-manager-cache: false
     - name: Build from the lockfiles
       working-directory: bindings/wasm/js
       run: |
@@ -132,7 +142,8 @@ jobs:
         npm_config_ignore_scripts: 'true'
       run: |
         mkdir -p "$RUNNER_TEMP/npm"
-        name=$(npm pack --json --pack-destination "$RUNNER_TEMP/npm" | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["filename"])')
+        # npm <= 11 prints a list, npm 12 an object keyed by package name.
+        name=$(npm pack --json --pack-destination "$RUNNER_TEMP/npm" | python3 -c 'import json, sys; d = json.load(sys.stdin); d = list(d.values()) if isinstance(d, dict) else d; print(d[0]["filename"])')
         echo "tarball=$name" >> "$GITHUB_OUTPUT"
     - name: Check the packed manifest and record the digest
       id: inspect
@@ -152,13 +163,16 @@ jobs:
           ${{ runner.temp }}/npm/${{ steps.pack.outputs.tarball }}.sha512
         if-no-files-found: error
         retention-days: 7
-    # The publisher's toolchain, checked here so that the dry run proves it.
+    # The publisher's toolchain, set up as publish-npm sets it up, so that
+    # the dry run proves it.
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
       with:
         node-version: ${{ env.PUBLISH_NODE }}
+        registry-url: https://registry.npmjs.org
+        package-manager-cache: false
     - name: The publisher's npm is new enough for trusted publishing
       run: |
-        node --version
+        test "$(node --version)" = "v$PUBLISH_NODE"
         python3 scripts/npm_release.py npm-version
 
   test-npm:
@@ -193,6 +207,7 @@ jobs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
       with:
         node-version: 20.6.0
+        package-manager-cache: false
     - name: The tarball test, on that tarball, on Node 20.6.0
       working-directory: bindings/wasm/js
       env:
@@ -211,12 +226,13 @@ jobs:
 
   # The three publishing jobs run only on a v* tag push: the `if` below, and
   # the environments' deployment-tag rule (docs/releasing-npm.md). A dry run
-  # (workflow_dispatch) skips them.
+  # (workflow_dispatch) skips them. They run in turn: publish-npm, then
+  # publish (PyPI), then github-release (see the header).
 
   # Job id, environment and permission as PyPI's trusted publisher knows them.
   publish:
     name: Publish Python wheels & sdist to PyPI
-    needs: [check-tag, gate]
+    needs: [check-tag, gate, publish-npm]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
@@ -269,11 +285,17 @@ jobs:
     - name: Verify the digest
       working-directory: ${{ runner.temp }}/npm
       run: sha512sum -c ./*.sha512
+    # As npm's trusted-publisher guide and setup-node's OIDC example show:
+    # the registry named, and no package-manager cache in a publishing job.
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
       with:
         node-version: ${{ env.PUBLISH_NODE }}
-    - name: npm is new enough for trusted publishing
-      run: python3 scripts/npm_release.py npm-version
+        registry-url: https://registry.npmjs.org
+        package-manager-cache: false
+    - name: The toolchain the dry run proved, and npm new enough
+      run: |
+        test "$(node --version)" = "v$PUBLISH_NODE"
+        python3 scripts/npm_release.py npm-version
     - name: Look the version up on the registry
       id: check
       env:

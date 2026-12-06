@@ -158,6 +158,7 @@ test-release-scripts:
 	python3 -B scripts/test_npm_release.py
 	python3 -B scripts/test_pypi_files.py
 	python3 -B scripts/test_github_release.py
+	python3 -B scripts/test_release_evidence.py
 
 # The npm package as it would be published: pack it offline, check its files,
 # dependencies and size budget, install it into a clean project and run the

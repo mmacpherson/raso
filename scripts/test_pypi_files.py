@@ -203,6 +203,39 @@ class Files(unittest.TestCase):
             with self.subTest(body=body[:40]):
                 self.assert_fails_before_upload(Fake((200, body)))
 
+    def test_invalid_entries_fail(self) -> None:
+        """Empty filenames, bad digests (also on files we did not build)."""
+        info = {"name": "raso", "version": VERSION}
+        good = {"filename": SDIST, "digests": {"sha256": self.sha(SDIST)}}
+        extra = f"raso-{VERSION}-cp311-abi3-musllinux_1_2_x86_64.whl"
+        bad_entries = [
+            [{"filename": "", "digests": {"sha256": "0" * 64}}],
+            [{"filename": SDIST, "digests": "sha256"}],
+            [{"filename": SDIST, "digests": ["x"]}],
+            [{"filename": extra, "digests": {"sha256": "not-hex"}}],
+            [{"filename": extra, "digests": {"sha256": "A" * 64}}],
+            [{"filename": extra, "digests": {"sha256": "0" * 63}}],
+            [good, {"filename": extra, "digests": {}}],
+        ]
+        for urls in bad_entries:
+            body = json.dumps({"info": info, "urls": urls}).encode()
+            with self.subTest(urls=urls):
+                self.assert_fails_before_upload(Fake((200, body)))
+
+    def test_duplicate_filename_cannot_hide_a_conflict(self) -> None:
+        """A conflicting entry followed by a matching one for the same file fails."""
+        info = {"name": "raso", "version": VERSION}
+        urls = [
+            {"filename": SDIST, "digests": {"sha256": "f" * 64}},
+            {"filename": SDIST, "digests": {"sha256": self.sha(SDIST)}},
+        ]
+        body = json.dumps({"info": info, "urls": urls}).encode()
+        self.assert_fails_before_upload(Fake((200, body)))
+
+    def test_empty_release_is_absent(self) -> None:
+        """A 200 with urls [] (no files yet) means every file is missing."""
+        self.assertEqual(self.run_main(Fake((200, document({})))), (0, "missing=6\n"))
+
     def test_other_project_or_version_fails(self) -> None:
         """A document for another project or version is refused."""
         self.assert_fails_before_upload(Fake((200, document({}, name="other"))))

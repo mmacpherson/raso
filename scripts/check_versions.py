@@ -48,8 +48,8 @@ PEP440 = "bindings/python/pyproject.toml"
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 CORE = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
-TAG = re.compile(rf"^v(?P<core>{CORE})(?:-(?P<kind>alpha|beta|rc)\.(?P<n>{NUMBER}))?$")
-PYPI = re.compile(rf"^(?P<core>{CORE})(?:(?P<kind>a|b|rc)(?P<n>{NUMBER}))?$")
+TAG = re.compile(rf"v(?P<core>{CORE})(?:-(?P<kind>alpha|beta|rc)\.(?P<n>{NUMBER}))?")
+PYPI = re.compile(rf"(?P<core>{CORE})(?:(?P<kind>a|b|rc)(?P<n>{NUMBER}))?")
 PEP440_KIND = {"alpha": "a", "beta": "b", "rc": "rc"}
 SEMVER_KIND = {short: kind for kind, short in PEP440_KIND.items()}
 
@@ -67,7 +67,7 @@ class Release:
 
 def release(tag: str) -> Release | None:
     """Return what ``tag`` releases, or None if it is not a release tag."""
-    match = TAG.match(tag)
+    match = TAG.fullmatch(tag)
     if match is None:
         return None
     core, kind, n = match["core"], match["kind"], match["n"]
@@ -103,7 +103,7 @@ def semver_of(path: str, version: str) -> str | None:
     if path != PEP440:
         meant = release(f"v{version}")
         return meant.version if meant is not None else None
-    match = PYPI.match(version)
+    match = PYPI.fullmatch(version)
     if match is None:
         return None
     if match["kind"] is None:

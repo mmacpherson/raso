@@ -27,7 +27,12 @@ Where they say nothing, this page says so.
 | `vX.Y.Z` | `X.Y.Z` | `latest` | normal |
 | `vX.Y.Z-rc.N`, `-beta.N`, `-alpha.N` | the same | `next` | prerelease |
 
-On a tag push, the `publish-npm` job runs as follows.
+On a tag push, the registries are published one after the other, each only after the one before succeeded:
+`publish-npm`, then `publish` (PyPI), then `github-release`. npm goes first because its publish (the OIDC exchange,
+the trusted publisher's match, provenance) is the one step no dry run rehearses. If it fails, nothing is published
+anywhere, and the tag can still be deleted and pushed again (section 4).
+
+The `publish-npm` job runs as follows.
 
 1. It runs in the `npm` environment with `id-token: write`.
 2. It downloads the tarball that `build-npm` packed and `test-npm` tested, and checks its SHA-512.
@@ -43,7 +48,9 @@ On a tag push, the `publish-npm` job runs as follows.
    npm publish ./mmacpherson-raso-<version>.tgz --access public --tag <dist-tag> --ignore-scripts
    ```
 
-   npm authenticates the command by trusted publishing (OIDC) and attaches provenance.
+   npm authenticates the command by trusted publishing (OIDC) and attaches provenance. Node is set up as npm's
+   trusted-publisher guide and setup-node's OIDC example show: the registry URL named, and no package-manager cache.
+   Its exact version (`PUBLISH_NODE` in `release.yml`) is the one the dry run checked.
 5. It reads the document again, up to 5 times, 30 seconds apart, until the version and its tag are visible.
 
 The registry requests the workflow makes itself are these, and only on a tag push, never in a dry run:
@@ -76,7 +83,7 @@ So the name is created first by staging a throwaway bootstrap version. Then the 
 real release follows straight away.
 
 **The release version must not be staged.** npm keeps staged and published versions in one index, so a staged
-`0.4.0` would block the workflow from publishing `0.4.0`. Approving it would make a local build the release, without
+`0.4.0` (or `0.4.0-rc.1`) would block the workflow from publishing it. Approving it would make a local build the release, without
 provenance. The bootstrap is therefore `0.0.0-bootstrap.0`, two small text files and no raso code.
 
 **Staging a new name is a public act.** "When you stage a package that does not yet exist, npm publishes a
@@ -87,14 +94,35 @@ but the staged version and its contents are not publicly available."
 - npm's pages do not say what the placeholder contains or which dist-tags it carries.
 - A version identity, once used, can never be used again (unpublish policy).
 
+**Which tag comes first.** The first release tag may be a release candidate (`v0.4.0-rc.1`) or the release itself
+(`v0.4.0`). This page calls it **the first tag**. Whichever it is, its successful npm publish is the one that
+validates the trusted publisher within the 2-day window. Later tags need no setup.
+
 **What you need:**
 
 - npm CLI 11.20.0 or later (stage-only tokens) and Node 22.14.0 or later. npm's staged publishing needs at least
   11.15.0 and 22.14.0.
 - 2FA enabled on the npm account.
+- bash for the commands in steps 3 and 9. If your shell is fish, run `bash` first and `exit` at the end of the step.
 
 The 2-day clock starts when the trusted publisher is created, step 6, and ends at a **successful publish**, not at the
 tag push. So everything that can fail is done before step 6.
+
+**No credential is left behind.** Step 3 uses a stage-only token for one command. These rules keep it out of every
+place it could persist:
+
+- It is pasted into `read -rs`, so it is never shown, never on a command line, and not in shell history or the
+  process list.
+- It is written by bash's built-in `printf`, with `umask 077`, to a config file in its own directory, **outside the
+  package directory**. So npm cannot pack it, and nothing else can read it.
+- The shell variable is unset on the next line.
+- The package has a `files` allowlist, and the last step before staging lists exactly what would be packed, with the
+  same configuration as the staging command.
+- The config file is deleted straight after staging, the token is revoked at npmjs.com, and the scratch directory is
+  removed in step 9.
+- `--userconfig` replaces `~/.npmrc` for these commands, so nothing in `~/.npmrc` is read or written.
+- Any `npm login` is followed by `npm logout`, which ends that session and removes its token from `~/.npmrc`.
+- The token is still on the clipboard after you paste it. Copy something else over it.
 
 ## 3. First publish: the steps
 
@@ -103,11 +131,11 @@ tag push. So everything that can fail is done before step 6.
 **Step 1 (fable and Mike): the release commit is ready.** These PRs have merged in order:
 
 1. the release-workflow PR;
-2. the 0.4.0 version bump.
+2. the version bump to the first tag's version (`0.4.0-rc.1` or `0.4.0`).
 
 After the release-workflow PR merged, one dry run passed on `main`.
 
-**Step 2 (Mike): the release dry run on the release commit.**
+**Step 2 (Mike): the release dry run on the release commit.** In your raso checkout:
 
 ```sh
 make release-check
@@ -127,7 +155,7 @@ node --version   # v22.14.0 or later
 npm --version    # 11.20.0 or later
 ```
 
-**Step 3 (Mike): stage the bootstrap.**
+**Step 3 (Mike): stage the bootstrap.** In bash.
 
 1. **Create a stage-only token** on npmjs.com: avatar → **Access Tokens** → **Generate New Token**, with these values:
 
@@ -143,10 +171,19 @@ npm --version    # 11.20.0 or later
 
    Click **Generate Token** and copy it. Granular tokens cannot be made from the CLI.
 
-2. **Write the bootstrap package** in an empty directory outside the repository:
+2. **Make the two scratch directories.** The package goes in `package/`, and the token's config goes in `auth/`,
+   outside it:
 
    ```sh
-   mkdir -p ~/raso-npm-bootstrap && cd ~/raso-npm-bootstrap
+   umask 077
+   B=~/raso-npm-bootstrap
+   mkdir -p "$B/package" "$B/auth"
+   ```
+
+3. **Write the bootstrap package.** Its `files` allowlist names the README; npm always adds `package.json`.
+
+   ```sh
+   cd "$B/package"
    cat > package.json <<'EOF'
    {
      "name": "@mmacpherson/raso",
@@ -158,6 +195,7 @@ npm --version    # 11.20.0 or later
        "url": "git+https://github.com/mmacpherson/raso.git",
        "directory": "bindings/wasm/js"
      },
+     "files": ["README.md"],
      "publishConfig": { "access": "public" }
    }
    EOF
@@ -166,26 +204,62 @@ npm --version    # 11.20.0 or later
 
    This version only created the package name. Install a real release: `npm install @mmacpherson/raso`.
    EOF
-   npm pack --dry-run   # lists exactly package.json and README.md
    ```
 
-3. **Stage it with the token.** The token is passed for this one command only; it is never saved to `~/.npmrc`.
+4. **Write the token's config**, outside the package:
 
    ```sh
-   read -rs NPM_STAGE_TOKEN   # paste the token, press Enter
-   npm stage publish --access public --tag bootstrap \
-     --//registry.npmjs.org/:_authToken="$NPM_STAGE_TOKEN"
+   read -rs NPM_STAGE_TOKEN   # paste the token, press Enter; nothing is shown
+   printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_STAGE_TOKEN" > "$B/auth/stage.npmrc"
    unset NPM_STAGE_TOKEN
    ```
 
-   Write down the stage ID that npm prints.
+5. **List what would be staged, with the staging command's configuration.** This is the last step before staging.
 
-   The `--//registry.npmjs.org/:_authToken=…` option is npm's per-registry token setting given on the command line
-   instead of in `~/.npmrc`. npm's staging pages do not show this form. If npm does not accept it, put the line
-   `//registry.npmjs.org/:_authToken=<token>` in a file `stage.npmrc` in this directory, run
-   `npm stage publish --access public --tag bootstrap --userconfig ./stage.npmrc`, then delete `stage.npmrc`.
+   ```sh
+   cd "$B/package"
+   npm pack --dry-run --json --userconfig "$B/auth/stage.npmrc" | python3 -c '
+   import json, sys
+   d = json.load(sys.stdin)
+   d = list(d.values()) if isinstance(d, dict) else d  # npm 12 prints an object, npm 11 a list
+   print(d[0]["id"]); print(*sorted(f["path"] for f in d[0]["files"]), sep="\n")'
+   ```
 
-4. **Revoke the token** at once: npmjs.com → **Access Tokens** → `raso-bootstrap-stage` → **Delete**.
+   Compare the output with this, exactly:
+
+   ```
+   @mmacpherson/raso@0.0.0-bootstrap.0
+   README.md
+   package.json
+   ```
+
+   If there is any other line, stop: do not stage. Delete `"$B/auth/stage.npmrc"`, revoke the token (item 7), and
+   find out why.
+
+   This listing was checked offline with npm 12.2.3 and a fake token, on 2026-12-06. Without the `files` allowlist,
+   a stray `stage.npmrc` or `notes.txt` in the package directory is packed. With it, neither is.
+
+6. **Stage it**, with the same configuration:
+
+   ```sh
+   npm stage publish --access public --tag bootstrap --userconfig "$B/auth/stage.npmrc"
+   rm "$B/auth/stage.npmrc"
+   ```
+
+   - The token does not bypass 2FA, so npm may ask for a one-time password or a browser confirmation; answer it.
+   - Write down the stage ID that npm prints.
+   - The `rm` runs whether or not staging succeeded. If staging failed, start again at item 4 with the same token,
+     or with a new one if it has been revoked.
+
+7. **Revoke the token** at once: npmjs.com → **Access Tokens** → `raso-bootstrap-stage` → **Delete**. Then copy
+   something else to clear the token from the clipboard.
+
+8. **Leave the scratch directory**, and leave bash if you started it:
+
+   ```sh
+   cd ~/projects/raso   # your raso checkout
+   exit                 # only if you ran `bash` for this step
+   ```
 
 **Step 4 (Mike): check what npm shows.**
 
@@ -214,20 +288,28 @@ values.
 
 If npm refuses the form because the package has only the placeholder, stop and see section 4.
 
-**Step 7 (Mike), immediately:**
+**Step 7 (Mike), immediately.** In your raso checkout, push the first tag on the SHA from step 2. For example, for a
+release candidate:
 
 ```sh
-git tag v0.4.0 <sha from step 2>
-git push origin v0.4.0
+git tag v0.4.0-rc.1 <sha from step 2>
+git push origin v0.4.0-rc.1
 ```
+
+For the release itself, use `v0.4.0` in both commands.
 
 **Step 8 (the workflow).**
 
-- The release run publishes `0.4.0` to `latest`. Its success is the first publish that validates the trusted
-  publisher.
-- The package page then shows `0.4.0` with its README, and `0.0.0-stage` still in the version list.
-- npm's pages do not say how provenance is displayed. Check that the release shows it.
-- If `publish-npm` fails in a way a rerun can fix, use **Re-run failed jobs** on the same run, within the window.
+- **npm first.** The release run publishes the first tag's version to npm: `0.4.0-rc.1` to `next`, or `0.4.0` to
+  `latest`. Its success is the first publish that validates the trusted publisher. Only then does it publish to
+  PyPI, and then it creates the GitHub release.
+- **The package page** then shows the version with its README, and `0.0.0-stage` still in the version list.
+- **Provenance.** npm's pages do not say how provenance is displayed. Check that the release shows it.
+- **After a release candidate, check `latest`.** The workflow never moves a dist-tag, and npm's pages do not say
+  where `latest` points after a package's first real publish is a prerelease. Check the **Versions** tab or
+  `npm view @mmacpherson/raso dist-tags`. A bare `npm install @mmacpherson/raso` installs whatever `latest` names,
+  which may be the placeholder or the candidate, until the release itself moves `latest`.
+- **If a job fails,** see "A release run fails" in section 4.
 
 ### After
 
@@ -244,12 +326,25 @@ git push origin v0.4.0
    npm logout
    ```
 
-2. Optional: deprecate the placeholder with
-   `npm deprecate @mmacpherson/raso@0.0.0-stage "placeholder; install a release"`. This needs `npm login`; the
-   website has no deprecate button. Whether `0.0.0-stage` can be unpublished is not stated by npm, so leave it.
+2. Optional: deprecate the placeholder. The website has no deprecate button, so this needs a session:
+
+   ```sh
+   npm login
+   npm deprecate @mmacpherson/raso@0.0.0-stage "placeholder; install a release"
+   npm logout
+   ```
+
+   Whether `0.0.0-stage` can be unpublished is not stated by npm, so leave it.
 
 3. On the package's **Settings → Publishing access**, choose **Require two-factor authentication and disallow
    tokens**, then **Update Package Settings**. Trusted publishing is unaffected.
+
+4. Remove the scratch directory. Its token file is already deleted:
+
+   ```sh
+   ls -A ~/raso-npm-bootstrap/auth   # prints nothing
+   rm -r ~/raso-npm-bootstrap
+   ```
 
 ## 4. If something goes wrong
 
@@ -260,12 +355,14 @@ If the form refuses, the fallback is to approve the bootstrap, so that a real ve
 that point, because it makes a public artifact:
 
 - **What approving publishes.** Approve in **Account settings → Staged Packages** (2FA). This publishes
-  `0.0.0-bootstrap.0` under the `bootstrap` dist-tag, which is fixed at staging. It is not tagged `latest`.
+  `0.0.0-bootstrap.0` under the `bootstrap` dist-tag, which is fixed at staging. It is not tagged `latest`. Its files
+  are exactly the two that step 3's listing showed.
 - **What stays public.**
   - The version identity `0.0.0-bootstrap.0` can never be reused.
   - Its two files have no provenance.
   - The bytes can be unpublished within 72 hours of publishing if nothing depends on it:
-    `npm unpublish @mmacpherson/raso@0.0.0-bootstrap.0`, after `npm login`. That also removes its tag.
+    `npm unpublish @mmacpherson/raso@0.0.0-bootstrap.0`, after `npm login`, followed by `npm logout`. That also
+    removes its tag.
   - After 72 hours, unpublishing needs no dependents, under 300 downloads in the last week and a single maintainer.
 - **Deprecation does not remove it.** `npm deprecate` leaves the version downloadable and its `bootstrap` tag in place.
   `npm dist-tag rm @mmacpherson/raso bootstrap` removes the tag.
@@ -282,13 +379,39 @@ that point, because it makes a public artifact:
 - No version is used up and the package is not removed.
 - A rerun reuses the run's artifacts only within 7 days of the run.
 
-### A publishing job fails
+### A release run fails
 
-- **Re-run failed jobs** on the same run. Each publisher compares first and uploads only what is missing:
-  - PyPI compares per file by SHA-256;
+The jobs publish in a fixed order: `publish-npm`, then `publish` (PyPI), then `github-release`. Each starts only
+after the one before has succeeded. So what is published depends on where the run stopped:
+
+| Where it failed | Published | Not published | What to do |
+|---|---|---|---|
+| Before `publish-npm`: `check-tag`, CI, `build-npm`, `test-npm` or `gate` | nothing | npm, PyPI, GitHub | A passing rerun is enough: **Re-run failed jobs**. Otherwise: fix it with a new tag (below). |
+| `publish-npm`, before or during `npm publish` (npm version check, registry lookup, the OIDC exchange, the trusted publisher not matching, the publish itself) | nothing | npm, PyPI, GitHub | If the fix is on npm's side (the trusted publisher's values, an expired window), fix it there and **Re-run failed jobs**. If the workflow or code must change: fix it with a new tag (below). |
+| `publish-npm`, after `npm publish` succeeded (the version or its dist-tag not visible within 5 lookups) | npm | PyPI, GitHub | **Re-run failed jobs.** The lookup then finds the version published with the same bytes and skips publishing. If the dist-tag is still elsewhere, it stops and names the `npm dist-tag add` command to run by hand. |
+| `publish` (PyPI): no files or some files uploaded | npm, perhaps some PyPI files | the rest of PyPI, GitHub | **Re-run failed jobs.** `publish-npm` succeeded and is not rerun. PyPI uploads only the files it does not have. |
+| `github-release` | npm, PyPI | GitHub (or some of its assets) | **Re-run failed jobs.** It creates the release or uploads only the missing assets. A draft release made by hand for the tag stops it, with the commands to resolve that. |
+
+**Fixing it with a new tag** is possible only while **nothing** is published, which means the first two rows. The
+workflow that runs for a tag is the one in the tagged commit, so a workflow fix needs a new commit and a new tag:
+
+1. Delete the tag: `git push origin :refs/tags/<tag>`, then `git tag -d <tag>`.
+2. Merge the fix to `main`.
+3. Run the dry run on the new commit (`make release-check`).
+4. Tag that commit with the same tag and push it (step 7).
+
+Within the first publish, the 2-day window keeps running. If it expires, see above.
+
+**Once npm has published, never tag that version again.** npm will never accept other bytes for it. Complete the
+release with **Re-run failed jobs** on the same run.
+
+**General rules for reruns:**
+
+- Each publisher compares first and uploads only what is missing:
   - npm compares the version's integrity and dist-tag;
+  - PyPI compares per file by SHA-256;
   - the GitHub release compares its assets by SHA-256 and never replaces one.
 - Anything already published with other bytes stops the job. That needs a person, not a rerun.
-- **Partial releases.** Publication across PyPI, npm and GitHub is not atomic. PyPI and npm publish independently
-  after the same gate, and the GitHub release waits for both, so a failure leaves some registries published and
-  others not until the rerun.
+- A rerun reuses the run's artifacts only within 7 days. After that, a rerun cannot download them, and a rebuild is
+  not promised to give the same bytes. If npm is published but PyPI is not by then, the remedy is a new patch
+  version.

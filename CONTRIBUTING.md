@@ -106,13 +106,22 @@ This checklist is the one place the release steps are written down, for all thre
    tarball built and tested exactly as the release will), with its publishing jobs skipped, and prints the commit it
    verified. The tag's run refuses a commit without a successful dry run.
 6. **Tag that commit** and push the tag: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`. The release workflow
-   checks the tag, runs CI again, builds and tests the npm tarball, then publishes the Python distributions to PyPI
-   and the tested tarball to npm (both by trusted publishing, in the `pypi` and `npm` environments), and creates
-   the GitHub release with both. The tag check (`scripts/check_versions.py`) requires every manifest in step 1 to
-   carry the tag's version. If a publishing job fails, "Re-run failed jobs" on the same run: each publisher uploads
-   only what is not yet published with the same bytes, and stops on anything published with other bytes. The run's
-   artifacts are kept for 7 days; after that a rerun cannot reuse them, and a rebuild is not promised to give the
-   same bytes, so the remedy is a new version.
+   checks the tag, runs CI again, and builds and tests the npm tarball. Then it publishes in turn, each step only
+   after the one before succeeded: the tested tarball to npm, then the Python distributions to PyPI (both by trusted
+   publishing, in the `npm` and `pypi` environments), then the GitHub release with both. The tag check
+   (`scripts/check_versions.py`) requires every manifest in step 1 to carry the tag's version, and
+   (`scripts/release_evidence.py`) a successful dry run on the commit.
+   - **If the run fails before npm has published,** nothing is published anywhere. A transient failure needs only
+     "Re-run failed jobs". A fix to the workflow or code needs the tag deleted, the fix merged, a new dry run, and
+     the tag pushed again.
+   - **Once npm has published,** never tag that version again. Complete the release with "Re-run failed jobs" on the
+     same run: each publisher uploads only what is not yet published with the same bytes, and stops on anything
+     published with other bytes.
+   - **Artifacts are kept for 7 days.** After that a rerun cannot reuse them, and a rebuild is not promised to give
+     the same bytes, so the remedy is a new version.
+
+   [docs/releasing-npm.md](docs/releasing-npm.md) lists every failure point, what is published at each, and its
+   recovery.
 7. **crates.io:** from the tagged commit, `cargo publish`. No workflow does this.
 8. **npm:** step 6 publishes it. The first publish needs Mike's one-time setup before the tag (staging the name,
    then configuring the trusted publisher within two days of the release): [docs/releasing-npm.md](docs/releasing-npm.md).
