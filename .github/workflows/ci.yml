@@ -51,7 +51,7 @@ jobs:
       run: |
         tier=full
         if [ "$EVENT" = pull_request ]; then
-          builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|bindings/python/(pyproject\.toml|README\.md)|\.github/|\.cargo/|rust-toolchain(\.toml)?$))'
+          builds='((^|/)Cargo\.(toml|lock)$|^(Makefile|scripts/|LICENSE$|THIRD_PARTY_NOTICES$|bindings/python/(pyproject\.toml|README\.md|licenses/)|\.github/|\.cargo/|rust-toolchain(\.toml)?$))'
           # Lint configuration counts as code, so a change to it runs the checks that read it.
           code='^(src/|tests/|bindings/|web/|(clippy|deny|ruff|\.?rustfmt)\.toml$)'
           if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD"); then
@@ -401,6 +401,7 @@ jobs:
           echo "expected a cp311-abi3 wheel: $(ls bindings/python/dist/*.whl)"
           exit 1
         }
+        uv run --isolated --no-project --python 3.14 python scripts/check_python_dist.py bindings/python/dist/*.whl
         for py in 3.11 3.15; do
           echo "=== Testing wheel on Python $py ==="
           RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --python "$py" \

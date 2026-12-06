@@ -47,7 +47,7 @@ const run = (cmd, args, cwd, env = {}) =>
 
 // THIRD_PARTY_NOTICES must match the wasm binding's locked dependencies.
 try {
-  run("python3", ["-B", join(pkgDir, "scripts", "third_party_notices.py"), "--check"], pkgDir);
+  run("python3", ["-B", join(repoRoot, "scripts", "third_party_notices.py"), "npm", "--check"], repoRoot);
 } catch (error) {
   failures.push(`THIRD_PARTY_NOTICES is stale:\n${error.stderr || error.message}`);
 }

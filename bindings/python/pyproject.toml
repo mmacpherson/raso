@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "maturin"
-requires = ["maturin>=1.7,<2"]
+requires = ["maturin>=1.12,<2"]
 
 [dependency-groups]
 # What the type check needs to resolve (`make lint-python`, the ty hook).
@@ -12,7 +12,6 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Rust",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
@@ -23,7 +22,8 @@ classifiers = [
 ]
 dependencies = ["numpy>=1.24"]
 description = "Pure-Rust dimensionality reduction and clustering"
-license = { text = "MIT" }
+license = "MIT AND BSD-2-Clause"
+license-files = ["licenses/*"]
 name = "raso"
 readme = "README.md"
 requires-python = ">=3.11"
