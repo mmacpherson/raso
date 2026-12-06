@@ -2,12 +2,9 @@
 
 ## Reporting a vulnerability
 
-> **PLACEHOLDER: the reporting route is not yet decided.** Replace this note, and confirm the paragraph below,
-> before publishing this file. The draft route is GitHub's private vulnerability reporting form, which works only
-> once private vulnerability reporting is enabled for the repository.
-
-Please report suspected vulnerabilities privately, through: **[reporting route: to be decided]**. Do not open a
-public issue or pull request for them.
+Please report suspected vulnerabilities privately, through GitHub's
+[private vulnerability reporting form](https://github.com/mmacpherson/raso/security/advisories/new), also reachable
+from the repository's Security tab under "Report a vulnerability". Do not open a public issue or pull request for them.
 
 Say which package and version you used (crate, Python or JavaScript), the platform, and how to reproduce the problem.
 A fix and an advisory are published together.
