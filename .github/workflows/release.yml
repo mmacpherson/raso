@@ -175,6 +175,8 @@ jobs:
         test "$(node --version)" = "v$PUBLISH_NODE"
         python3 scripts/npm_release.py npm-version
 
+  # Every test here runs on the one tarball build-npm packed, the bytes that
+  # publish-npm publishes, after its digest is checked. Nothing is rebuilt.
   test-npm:
     name: Test the packed npm tarball
     needs: build-npm
@@ -185,8 +187,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       with:
         persist-credentials: false
-    # The test needs cargo (for its notices check) and the package's own
-    # devDependencies (TypeScript, bun test); the package is not rebuilt.
+    # The tests need cargo (the tarball test's notices check), the package's
+    # devDependencies (TypeScript, bun test, expect), web/'s dependencies and
+    # a Chromium (the demo), all from the lockfiles, as in CI's web job.
     - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
       with:
         toolchain: stable
@@ -195,6 +198,7 @@ jobs:
     - name: Install the test tools and fetch the locked crates
       run: |
         (cd bindings/wasm/js && bun install --frozen-lockfile)
+        (cd web && bun install --frozen-lockfile && bunx playwright install --with-deps chromium)
         cargo fetch --locked --manifest-path bindings/wasm/Cargo.toml
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
       with:
@@ -203,6 +207,14 @@ jobs:
     - name: Verify the digest
       working-directory: ${{ runner.temp }}/npm
       run: sha512sum -c ./*.sha512
+    # The demo, built from that tarball and driven in Chromium, on the
+    # runner's Node as in CI's web job.
+    - name: The demo built from that tarball, in Chromium
+      working-directory: web
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+        SCREENSHOT_DIR: ${{ runner.temp }}/browser-tarball
+      run: node scripts/tarball-demo.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
     # The oldest Node that package.json's engines names, as in CI.
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
       with:
@@ -215,6 +227,46 @@ jobs:
       run: |
         test "$(node --version)" = v20.6.0
         node scripts/tarball-test.mjs "$RUNNER_TEMP/tarball-test" --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - name: API suites against that tarball, on Node 20.6.0
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    # The rest of CI's full-tier Node matrix.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 22
+        package-manager-cache: false
+    - name: API suites against that tarball, on Node 22
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: API suites against that tarball, on Node 24
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 26
+        package-manager-cache: false
+    - name: API suites against that tarball, on Node 26
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+      if: failure()
+      with:
+        name: release-browser-screenshots
+        path: ${{ runner.temp }}/browser-tarball
+        retention-days: 7
+        if-no-files-found: ignore
 
   gate:
     name: Every test passed

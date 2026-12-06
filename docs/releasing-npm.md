@@ -83,8 +83,8 @@ So the name is created first by staging a throwaway bootstrap version. Then the 
 real release follows straight away.
 
 **The release version must not be staged.** npm keeps staged and published versions in one index, so a staged
-`0.4.0` (or `0.4.0-rc.1`) would block the workflow from publishing it. Approving it would make a local build the release, without
-provenance. The bootstrap is therefore `0.0.0-bootstrap.0`, two small text files and no raso code.
+`0.4.0` would block the workflow from publishing `0.4.0`. Approving it would make a local build the release,
+without provenance. The bootstrap is therefore `0.0.0-bootstrap.0`, two small text files and no raso code.
 
 **Staging a new name is a public act.** "When you stage a package that does not yet exist, npm publishes a
 placeholder version of the package with the version `0.0.0-stage`. This placeholder version is publicly available,
@@ -94,9 +94,10 @@ but the staged version and its contents are not publicly available."
 - npm's pages do not say what the placeholder contains or which dist-tags it carries.
 - A version identity, once used, can never be used again (unpublish policy).
 
-**Which tag comes first.** The first release tag may be a release candidate (`v0.4.0-rc.1`) or the release itself
-(`v0.4.0`). This page calls it **the first tag**. Whichever it is, its successful npm publish is the one that
-validates the trusted publisher within the 2-day window. Later tags need no setup.
+**The first tag is `v0.4.0`.** Mike decided on 2026-12-06 to release 0.4.0 directly, without a release-candidate
+rehearsal. So the successful npm publish of `0.4.0` is the one that validates the trusted publisher within the 2-day
+window, and it is the first time the workflow's publishing jobs run at all. Later tags, prereleases included, need no
+setup. Section 4 lists every point where that first run can fail.
 
 **What you need:**
 
@@ -131,7 +132,7 @@ place it could persist:
 **Step 1 (fable and Mike): the release commit is ready.** These PRs have merged in order:
 
 1. the release-workflow PR;
-2. the version bump to the first tag's version (`0.4.0-rc.1` or `0.4.0`).
+2. the version bump to `0.4.0`.
 
 After the release-workflow PR merged, one dry run passed on `main`.
 
@@ -288,27 +289,21 @@ values.
 
 If npm refuses the form because the package has only the placeholder, stop and see section 4.
 
-**Step 7 (Mike), immediately.** In your raso checkout, push the first tag on the SHA from step 2. For example, for a
-release candidate:
+**Step 7 (Mike), immediately.** In your raso checkout, tag the SHA from step 2 and push the tag:
 
 ```sh
-git tag v0.4.0-rc.1 <sha from step 2>
-git push origin v0.4.0-rc.1
+git tag v0.4.0 <sha from step 2>
+git push origin v0.4.0
 ```
-
-For the release itself, use `v0.4.0` in both commands.
 
 **Step 8 (the workflow).**
 
-- **npm first.** The release run publishes the first tag's version to npm: `0.4.0-rc.1` to `next`, or `0.4.0` to
-  `latest`. Its success is the first publish that validates the trusted publisher. Only then does it publish to
-  PyPI, and then it creates the GitHub release.
+- **npm first.** The release run publishes `0.4.0` to npm with the `latest` dist-tag. Its success is the first publish
+  that validates the trusted publisher. Only then does it publish to PyPI, and then it creates the GitHub release.
 - **The package page** then shows the version with its README, and `0.0.0-stage` still in the version list.
 - **Provenance.** npm's pages do not say how provenance is displayed. Check that the release shows it.
-- **After a release candidate, check `latest`.** The workflow never moves a dist-tag, and npm's pages do not say
-  where `latest` points after a package's first real publish is a prerelease. Check the **Versions** tab or
-  `npm view @mmacpherson/raso dist-tags`. A bare `npm install @mmacpherson/raso` installs whatever `latest` names,
-  which may be the placeholder or the candidate, until the release itself moves `latest`.
+- **Check `latest`.** The **Versions** tab, or `npm view @mmacpherson/raso dist-tags`, shows `latest: 0.4.0`. The
+  workflow's verify step has already required that.
 - **If a job fails,** see "A release run fails" in section 4.
 
 ### After
@@ -381,37 +376,58 @@ that point, because it makes a public artifact:
 
 ### A release run fails
 
-The jobs publish in a fixed order: `publish-npm`, then `publish` (PyPI), then `github-release`. Each starts only
-after the one before has succeeded. So what is published depends on where the run stopped:
+The tag run's jobs go in this order. Each starts only after the jobs it needs have succeeded:
 
-| Where it failed | Published | Not published | What to do |
+1. `check-tag`;
+2. `ci` and `build-npm`, side by side, then `test-npm` after `build-npm`;
+3. `gate`, after `ci` and `test-npm`;
+4. `publish-npm`;
+5. `publish` (PyPI);
+6. `github-release`.
+
+So what is published depends only on where the run stopped.
+
+**First, before deleting a tag, confirm that npm does not have the version.** Check the package page's **Versions**
+tab, or run `npm view @mmacpherson/raso versions` (no login needed). If `0.4.0` is listed, the version is spent on
+npm: do not delete the tag. Complete the release with **Re-run failed jobs** instead.
+
+**Two recoveries cover every case:**
+
+- **Re-run failed jobs.** On the run's page on GitHub, choose **Re-run failed jobs**. GitHub reruns the failed job and
+  the jobs after it, with the same workflow file, the same commit and the same artifacts (kept for 7 days). Jobs that
+  succeeded are not rerun, so a publisher that succeeded does not publish again.
+- **Fix, then tag again.** This is possible only while nothing is published anywhere. The workflow that runs for a tag
+  is the one in the tagged commit, so a change to the workflow or to code needs a new commit:
+  1. Delete the tag: `git push origin :refs/tags/v0.4.0`, then `git tag -d v0.4.0`.
+  2. Merge the fix to `main`. The manifests still say `0.4.0`.
+  3. Run the dry run on the new commit: `make release-check`. The tag run refuses a commit without one.
+  4. Tag the commit it prints, and push the tag (step 7).
+
+  **The 2-day clock keeps running** from step 6 while you fix. If it expires before a successful npm publish, delete
+  and recreate the trusted publisher (above), which starts a new 2 days, then push the tag.
+
+**Every failure point:**
+
+| Where it fails | Published at that moment | Can the tag be deleted and pushed again? | Recovery |
 |---|---|---|---|
-| Before `publish-npm`: `check-tag`, CI, `build-npm`, `test-npm` or `gate` | nothing | npm, PyPI, GitHub | A passing rerun is enough: **Re-run failed jobs**. Otherwise: fix it with a new tag (below). |
-| `publish-npm`, before or during `npm publish` (npm version check, registry lookup, the OIDC exchange, the trusted publisher not matching, the publish itself) | nothing | npm, PyPI, GitHub | If the fix is on npm's side (the trusted publisher's values, an expired window), fix it there and **Re-run failed jobs**. If the workflow or code must change: fix it with a new tag (below). |
-| `publish-npm`, after `npm publish` succeeded (the version or its dist-tag not visible within 5 lookups) | npm | PyPI, GitHub | **Re-run failed jobs.** The lookup then finds the version published with the same bytes and skips publishing. If the dist-tag is still elsewhere, it stops and names the `npm dist-tag add` command to run by hand. |
-| `publish` (PyPI): no files or some files uploaded | npm, perhaps some PyPI files | the rest of PyPI, GitHub | **Re-run failed jobs.** `publish-npm` succeeded and is not rerun. PyPI uploads only the files it does not have. |
-| `github-release` | npm, PyPI | GitHub (or some of its assets) | **Re-run failed jobs.** It creates the release or uploads only the missing assets. A draft release made by hand for the tag stops it, with the commands to resolve that. |
+| `check-tag`: a version mismatch, the tag not on `main`, no dry run on the commit, or a GitHub API failure | nothing | yes | A transient API failure: **Re-run failed jobs**. Otherwise: fix, then tag again. For a missing dry run, delete the tag, run `make release-check`, and tag the commit it prints: `make release-check` dispatches on a branch, so it tests that branch's current commit. |
+| `ci` (the full matrix) | nothing | yes | A flaky or transient job: **Re-run failed jobs**. A real failure: fix, then tag again. |
+| `build-npm`: the build, the pack, the manifest check, or the publisher toolchain check (exact Node, npm ≥ 11.5.1) | nothing | yes | Transient: **Re-run failed jobs**. Otherwise: fix, then tag again. A toolchain failure means `PUBLISH_NODE` must change in the workflow. |
+| `test-npm`: the digest, the tarball test, the API suites on Node 20.6.0, 22, 24 and 26, or the demo in Chromium | nothing | yes | Transient: **Re-run failed jobs**. Otherwise: fix, then tag again. |
+| `publish-npm`, before the publish command: the digest, the toolchain check, or the registry lookup (an error status, a network failure, a malformed document; or the version already there with other bytes) | nothing | yes, unless the lookup found `0.4.0` already on npm | A transient lookup failure: **Re-run failed jobs**. Other bytes already published means someone published `0.4.0` outside the workflow; stop and decide by hand, because the version is spent. |
+| `publish-npm`, during `npm publish`, at the OIDC exchange or the trusted publisher's match (npm answers 401, 403 or 404, or says no publisher matches) | nothing anywhere | yes | Compare the trusted publisher's form with step 6: `mmacpherson`, `raso`, `release.yml`, `npm`, and `npm publish` ticked. **If the form was wrong,** correct it (an expired one is deleted and recreated) and **Re-run failed jobs**: the workflow is unchanged, so no new tag is needed. **If the workflow must change** (for example its environment name or its Node setup), fix, then tag again, minding the 2-day clock. |
+| `publish-npm`, during `npm publish`, any other error | perhaps `0.4.0` on npm, if the registry accepted it before the error | only if npm does not list `0.4.0` | First check npm's versions. **If `0.4.0` is listed,** **Re-run failed jobs**: the lookup finds it with the same bytes and skips publishing. **If not,** as the row above. |
+| `publish-npm`, after `npm publish` succeeded: the verify step does not see `0.4.0` with `latest` within 5 lookups, 30 s apart | `0.4.0` on npm | **no: the version is spent on npm.** Do not delete the tag. | **Re-run failed jobs.** The lookup then finds `0.4.0` with the same bytes and skips publishing, then PyPI and GitHub follow. If `latest` still points elsewhere, the job stops and names the command to run by hand: `npm dist-tag add @mmacpherson/raso@0.4.0 latest` (after `npm login`, then `npm logout`). Then rerun. |
+| `publish` (PyPI), before or during the upload | `0.4.0` on npm; perhaps some PyPI files | **no** | **Re-run failed jobs.** `publish-npm` succeeded and is not rerun. The PyPI job compares each file with PyPI and uploads only those it lacks. A file already on PyPI with other bytes stops it, and that needs a person. |
+| `github-release` | `0.4.0` on npm and on PyPI | **no** | **Re-run failed jobs.** It creates the release, or uploads only the missing assets, and never replaces one. A draft release made by hand for the tag stops it, with the commands to resolve that. |
 
-**Fixing it with a new tag** is possible only while **nothing** is published, which means the first two rows. The
-workflow that runs for a tag is the one in the tagged commit, so a workflow fix needs a new commit and a new tag:
+**After 7 days** a rerun cannot download the run's artifacts, and a rebuild is not promised to give the same bytes. If
+npm has `0.4.0` but PyPI or the GitHub release is incomplete by then, the remedy is a new patch version, `0.4.1`.
 
-1. Delete the tag: `git push origin :refs/tags/<tag>`, then `git tag -d <tag>`.
-2. Merge the fix to `main`.
-3. Run the dry run on the new commit (`make release-check`).
-4. Tag that commit with the same tag and push it (step 7).
-
-Within the first publish, the 2-day window keeps running. If it expires, see above.
-
-**Once npm has published, never tag that version again.** npm will never accept other bytes for it. Complete the
-release with **Re-run failed jobs** on the same run.
-
-**General rules for reruns:**
+**What every rerun relies on:**
 
 - Each publisher compares first and uploads only what is missing:
   - npm compares the version's integrity and dist-tag;
   - PyPI compares per file by SHA-256;
   - the GitHub release compares its assets by SHA-256 and never replaces one.
 - Anything already published with other bytes stops the job. That needs a person, not a rerun.
-- A rerun reuses the run's artifacts only within 7 days. After that, a rerun cannot download them, and a rebuild is
-  not promised to give the same bytes. If npm is published but PyPI is not by then, the remedy is a new patch
-  version.
