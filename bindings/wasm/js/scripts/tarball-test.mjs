@@ -5,10 +5,13 @@
 // 1. `npm pack` into a fresh work directory (default .tarball-test, ignored by
 //    git), with npm offline and its registry pointed at a closed port, so
 //    nothing reaches a registry.
-// 2. The tarball holds exactly package.json, README.md, LICENSE and dist/;
-//    LICENSE is the repository's; the package has no runtime dependencies;
-//    the wasm is the release build, without the test-only panic probe; and
-//    the sizes are within scripts/size-budget.json.
+// 2. The tarball holds exactly package.json, README.md, LICENSE,
+//    THIRD_PARTY_NOTICES and dist/; LICENSE is the repository's; the
+//    package has no runtime dependencies.
+// 2b. Installed: the wasm is the release build, without the test-only panic
+//    probe; the glue's generated finalizers are stripped, and the recording-
+//    registry lifetime test passes against it; the sizes are within
+//    scripts/size-budget.json.
 // 3. A clean project installs the tarball offline, runs every JavaScript
 //    example in the packed README as written, and runs a consumer that checks
 //    results. TypeScript (the package's own devDependency) then type-checks
@@ -39,7 +42,15 @@ const npmEnv = {
   npm_config_ignore_scripts: "true",
 };
 const npm = (args, cwd) => execFileSync("npm", args, { cwd, env: npmEnv, encoding: "utf8" });
-const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: "pipe" });
+const run = (cmd, args, cwd, env = {}) =>
+  execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: "pipe", env: { ...process.env, ...env } });
+
+// THIRD_PARTY_NOTICES must match the wasm binding's locked dependencies.
+try {
+  run("python3", ["-B", join(pkgDir, "scripts", "third_party_notices.py"), "--check"], pkgDir);
+} catch (error) {
+  failures.push(`THIRD_PARTY_NOTICES is stale:\n${error.stderr || error.message}`);
+}
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
@@ -55,11 +66,11 @@ function walk(dir) {
     return statSync(path).isDirectory() ? walk(path) : [relative(pkgDir, path)];
   });
 }
-const expected = ["LICENSE", "README.md", "package.json", ...walk(join(pkgDir, "dist"))].sort();
+const expected = ["LICENSE", "README.md", "THIRD_PARTY_NOTICES", "package.json", ...walk(join(pkgDir, "dist"))].sort();
 const files = packed.files.map((f) => f.path).sort();
 check(
   JSON.stringify(files) === JSON.stringify(expected),
-  `tarball files differ from package.json, README.md, LICENSE and dist/:\n  packed: ${files.join(", ")}\n  expected: ${expected.join(", ")}`,
+  `tarball files differ from package.json, README.md, LICENSE, THIRD_PARTY_NOTICES and dist/:\n  packed: ${files.join(", ")}\n  expected: ${expected.join(", ")}`,
 );
 for (const required of ["dist/index.js", "dist/index.d.ts", "dist/wasm/raso.js", "dist/wasm/raso_bg.wasm"]) {
   check(files.includes(required), `tarball lacks ${required}`);
@@ -73,11 +84,38 @@ for (const field of ["dependencies", "peerDependencies", "optionalDependencies",
   check(value === undefined || Object.keys(value).length === 0, `package.json has ${field}; the package must have no runtime dependencies`);
 }
 
-// The release wasm: no test-only probe export, and nothing in the glue.
-const wasmBytes = readFileSync(join(pkgDir, "dist", "wasm", "raso_bg.wasm"));
+// ------------------------------------------------------ a clean consumer
+const app = join(work, "consumer");
+mkdirSync(app);
+writeFileSync(join(app, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }, null, 2));
+npm(["install", "--no-package-lock", tarball], app);
+const installed = readdirSync(join(app, "node_modules")).filter((n) => !n.startsWith("."));
+check(JSON.stringify(installed) === JSON.stringify(["@mmacpherson"]), `installing the tarball added ${installed.join(", ")}`);
+check(
+  JSON.stringify(readdirSync(join(app, "node_modules", "@mmacpherson"))) === JSON.stringify(["raso"]),
+  "installing the tarball added more than @mmacpherson/raso",
+);
+const inst = join(app, "node_modules", "@mmacpherson", "raso");
+
+// The installed artifact, as a consumer gets it. The wasm is the release
+// build: no test-only probe export, nothing of it in the glue.
+const wasmBytes = readFileSync(join(inst, "dist", "wasm", "raso_bg.wasm"));
 const wasmExports = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes)).map((e) => e.name);
-check(!wasmExports.includes("panic_probe"), "the packed wasm exports panic_probe: it was built with the panic-probe feature");
-check(!readFileSync(join(pkgDir, "dist", "wasm", "raso.js"), "utf8").includes("panic_probe"), "the packed glue mentions panic_probe");
+check(!wasmExports.includes("panic_probe"), "the installed wasm exports panic_probe: it was built with the panic-probe feature");
+const glue = readFileSync(join(inst, "dist", "wasm", "raso.js"), "utf8");
+check(!glue.includes("panic_probe"), "the installed glue mentions panic_probe");
+// The glue's generated finalizers are stripped (scripts/strip-finalizers.mjs):
+// each class's registry is the inert object, and no FinalizationRegistry is
+// left, so collection can never enter a poisoned instance. Rejected, never
+// repaired here.
+const GLUE_CLASSES = 15; // one raw handle class per estimator
+const classes = (glue.match(/^export class \w+ \{/gm) ?? []).length;
+const inert = (glue.match(/^const \w+Finalization = \{ register: \(\) => \{\}, unregister: \(\) => \{\} \};$/gm) ?? []).length;
+check(!glue.includes("FinalizationRegistry"), "the installed glue still creates a FinalizationRegistry: its finalizers were not stripped");
+check(
+  classes === GLUE_CLASSES && inert === classes,
+  `the installed glue has ${classes} classes (expected ${GLUE_CLASSES}) and ${inert} inert registries (expected one per class)`,
+);
 
 // ----------------------------------------------------------- size budget
 const budget = JSON.parse(readFileSync(join(pkgDir, "scripts", "size-budget.json"), "utf8"));
@@ -93,21 +131,18 @@ console.log(
       .join(", "),
 );
 
-// ------------------------------------------------------ a clean consumer
-const app = join(work, "consumer");
-mkdirSync(app);
-writeFileSync(join(app, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }, null, 2));
-npm(["install", "--no-package-lock", tarball], app);
-const installed = readdirSync(join(app, "node_modules")).filter((n) => !n.startsWith("."));
-check(JSON.stringify(installed) === JSON.stringify(["@mmacpherson"]), `installing the tarball added ${installed.join(", ")}`);
-check(
-  JSON.stringify(readdirSync(join(app, "node_modules", "@mmacpherson"))) === JSON.stringify(["raso"]),
-  "installing the tarball added more than @mmacpherson/raso",
-);
+// The lifetime test with a recording FinalizationRegistry, against the
+// installed dist/: only the package's own registry exists, and after a trap
+// collection enters nothing.
+try {
+  run("bun", ["test", "tests/finalizers.test.ts"], pkgDir, { RASO_PACKAGE_DIST: join(inst, "dist") });
+} catch (error) {
+  failures.push(`tests/finalizers.test.ts against the installed package failed:\n${error.stderr || error.stdout || error.message}`);
+}
 
 // Every JavaScript example in the packed README, as written. The first
 // loads the module itself; the others get it loaded, with sample data.
-const readme = readFileSync(join(app, "node_modules", "@mmacpherson", "raso", "README.md"), "utf8");
+const readme = readFileSync(join(inst, "README.md"), "utf8");
 const blocks = [...readme.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
 check(blocks.length >= 4, `the README has ${blocks.length} js examples`);
 const prelude = `import { readFile as __readFile } from "node:fs/promises";
@@ -210,6 +245,8 @@ const settings = [
 const resolutions = [
   ["node", { module: "nodenext", moduleResolution: "nodenext" }],
   ["bundler", { module: "esnext", moduleResolution: "bundler" }],
+  // TypeScript's legacy resolution ignores exports; the top-level "types" serves it.
+  ["node10", { module: "esnext", moduleResolution: "node10", ignoreDeprecations: "5.0" }],
 ];
 for (const [setting, libs] of settings) {
   for (const [label, resolution] of resolutions) {

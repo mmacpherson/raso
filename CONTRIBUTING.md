@@ -33,7 +33,7 @@ Add the targets for what you touched, and run all of them for packaging, CI or r
 | `make check-dist` | builds the sdist, checks its metadata, and runs the tests against an install from it |
 | `make test-web` | builds and tests the WebAssembly package, then checks, tests and builds the demo |
 | `make test-browser` | `test-web`, then drives the built demo in Chromium |
-| `make test-npm-pack` | packs the npm package offline and checks its files, dependencies and size budget, then installs it into a clean project and runs and type-checks the package README's examples against it (`test-web` runs it too) |
+| `make test-npm-pack` | packs the npm package offline and checks its files, dependencies, third-party notices and size budget, then installs it into a clean project, checks the installed glue's finalizers, and runs and type-checks the package README's examples against it (`test-web` runs it too) |
 | `make check-versions` | checks that the five package manifests carry one version (part of `make lint`) |
 | `make test-deep` | the Rust tests and a regeneration check of every fixture |
 | `make semver` | API changes since the latest crates.io release |
@@ -75,7 +75,9 @@ This checklist is the one place the release steps are written down, for all thre
 
 1. **Versions.** Set the same version in `Cargo.toml`, `bindings/python/pyproject.toml`,
    `bindings/python/Cargo.toml`, `bindings/wasm/Cargo.toml` and `bindings/wasm/js/package.json`, and refresh the
-   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree.
+   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree. If the
+   wasm binding's dependencies changed, regenerate the npm package's notices with
+   `python3 bindings/wasm/js/scripts/third_party_notices.py` (`make test-npm-pack` fails while they are stale).
 2. **Documents.** Move `Unreleased` in `CHANGELOG.md` under the new version with its date; update the comparison links.
    Remove the notes in `README.md` and the migration guide that call the version unreleased, and update the version
    in the install instructions (replacing the git dependencies in `README.md`'s Rust blocks) and in `SECURITY.md`.
