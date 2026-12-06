@@ -13,9 +13,12 @@
 
 `uvx pre-commit install` adds the commit hooks.
 
-`bindings/python/uv.lock` is committed. It pins the `dev` dependency group in `bindings/python/pyproject.toml`; after
-changing that file run `uv lock` in `bindings/python`, and `uv lock --upgrade` to move the pins forward. The Python
-sdist leaves the lockfile out (`make check-dist` checks).
+`bindings/python/uv.lock` is committed. It pins the `dev` dependency group in `bindings/python/pyproject.toml`, and the
+type check (`make lint-python`, which CI runs) installs from it: it fails if the lock is stale, and the ty version that
+runs is the locked one. The tests do not use it; they take the newest releases of their dependencies. After changing
+the `dev` group run `uv lock` in `bindings/python`, and `uv lock --upgrade` to move the pins forward. The ty pre-commit
+hook in `.pre-commit-config.yaml` pins its own ty version: keep it equal to the locked one. The Python sdist leaves the
+lockfile out (`make check-dist` checks).
 
 ## Tests
 

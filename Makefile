@@ -48,9 +48,14 @@ lint-msrv:
 # ruff (ruff.toml) lints and checks the format of every Python file; ty checks
 # the package's annotations, which ruff's ANN rules require. ty needs the
 # third-party packages, so it is pointed at the throwaway environment's
-# site-packages.
-PY_TYPES = uv run --python 3.11 --isolated --no-project --with ty==1.0.0 --with numpy --with pytest --with scikit-learn
+# site-packages. The environment comes from bindings/python/uv.lock (the `dev`
+# group, exported without raso itself, so no maturin build): `uv export
+# --locked` fails when pyproject.toml has changed and the lock has not; the
+# `uv lock --check` step first gives that failure a plain message, which a
+# pipe would otherwise hide.
+PY_TYPES = uv export --locked --python 3.11 --only-group dev --no-emit-project --no-header --quiet | uv run --python 3.11 --isolated --no-project --with-requirements -
 lint-python: check-versions
+	cd bindings/python && uv lock --check
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .
 	cd bindings/python && $(PY_TYPES) sh -c 'ty check --extra-search-path "$$(python -c "import numpy, pathlib; print(pathlib.Path(numpy.__file__).parents[1])")"'
