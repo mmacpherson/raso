@@ -305,26 +305,22 @@ class TruncatedSVD(_Transformer):
     Notes
     -----
     Accuracy: the solver forms the Gram matrix ``XᵀX`` of the uncentered data
-    and diagonalizes it, which squares the condition number: its eigenvalues are
-    the squared singular values. This can introduce errors on the scale of
-    machine precision (2.2e-16) times the largest eigenvalue, with constants
-    that depend on the data and its dimensions, so singular values below about
-    1e-8 of the largest may lose all relative accuracy, be clamped to zero or be
-    dominated by roundoff, and their axes can be wrong. Variances, and the span
-    of a group of components, are accurate where that group is well separated
-    from the rest of the spectrum. An individual axis is well determined only
-    when its variance is well separated from its neighbours'; nearly tied
-    components, anywhere in the spectrum, have ill-determined axes while their
-    span and variances stay accurate, as with any solver. Transformed
-    coordinates are not at full precision either. ``explained_variance_`` is not
-    a Gram eigenvalue: it is the centered variance of the scores on the fitted
-    axes, recomputed after the fit. It need not be in descending order and it is
-    affected through inaccurate axes; with a large nonzero mean the largest
-    singular value is much larger than any centered variance. Center the data or
-    use PCA when a large mean is the cause, standardize or rescale the features
-    when their scales differ, and use an SVD of the data matrix when trailing
-    components matter (``numpy.linalg.svd`` or LAPACK). PPCA's closed form uses
-    the same covariance or Gram route.
+    and diagonalizes it. Its eigenvalues are the squared singular values, so
+    this squares the condition number of the data, and can introduce eigenvalue
+    errors on the scale of machine precision (2.2e-16) times the largest
+    eigenvalue, with constants that depend on the data and its dimensions.
+    Singular values near or below about 1e-8 of the largest may lose all
+    relative accuracy, be reported as zero or be dominated by roundoff, and
+    their axes can be wrong. A large mean can dominate the uncentered Gram
+    spectrum without contributing to centered score variance.
+
+    ``explained_variance_`` is the centered variance of the scores on the fitted
+    axes, recomputed after the fit. It is not a Gram eigenvalue, need not be in
+    descending order, and inherits any error in the axes. Center the data or use
+    PCA when a large mean is the cause, standardize or rescale the features when
+    their scales differ, and use an SVD of the data matrix when trailing
+    components matter (``numpy.linalg.svd`` or LAPACK). PPCA's closed form takes
+    the same covariance or Gram approach.
     """
 
     components_: NDArray[np.float64]
@@ -646,24 +642,20 @@ class PCA(_Transformer):
     squares the condition number of the data. This can introduce eigenvalue
     errors on the scale of machine precision (2.2e-16) times the largest
     eigenvalue, with constants that depend on the data and its dimensions.
-    Variances near or below that scale (about 1e-16 of the largest) may lose all
-    relative accuracy, be clamped to zero or be dominated by roundoff, and the
-    axes of such components can be wrong. Variances, and the span of a group of
-    components, are accurate where that group is well separated from the rest of
-    the spectrum. An individual axis is well determined only when its variance
-    is well separated from its neighbours'; nearly tied components, anywhere in
-    the spectrum, have ill-determined axes while their span and variances stay
-    accurate, as with any solver. Transformed coordinates are not at full
-    precision either. Unstandardized features of very different scales and
-    nearly collinear columns are the usual cause. Standardize or rescale the
-    features when their scales differ; use an SVD of the centered data when
-    trailing components matter (scikit-learn's ``svd_solver="full"``,
-    ``numpy.linalg.svd`` or LAPACK). scikit-learn's default
-    (``svd_solver="auto"``) uses the same kind of covariance solver for dense
-    input with at most 1000 features and at least ten times as many rows; its
-    "full" solver is usually more accurate on small singular values, though not
-    always (raso's centering is more accurate under a large common offset).
-    PPCA's closed form uses the same covariance or Gram route.
+    Components whose variance is near or below that scale (about 1e-16 of the
+    largest) may lose all relative accuracy, be reported as zero or be dominated
+    by roundoff, and their axes can be wrong. The effect grows as a component's
+    variance shrinks relative to the largest.
+
+    Features of very different scales and nearly collinear columns are the usual
+    cause. Standardize or rescale the features when their scales differ, and use
+    an SVD of the centered data when trailing components matter (scikit-learn's
+    ``svd_solver="full"``, ``numpy.linalg.svd`` or LAPACK). scikit-learn's
+    default (``svd_solver="auto"``) uses the same kind of covariance solver for
+    dense input with at most 1000 features and at least ten times as many rows;
+    its "full" solver is usually more accurate on small singular values, though
+    not always (raso's centering is more accurate under a large common offset).
+    PPCA's closed form takes the same covariance or Gram approach.
     """
 
     components_: NDArray[np.float64]

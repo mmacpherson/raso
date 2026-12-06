@@ -54,28 +54,19 @@ pub enum PcaError {
 ///
 /// # Accuracy
 ///
-/// The solver forms the covariance matrix and diagonalizes it, which
-/// squares the condition number of the data. This can introduce eigenvalue
-/// errors on the scale of machine precision (2.2e-16) times the largest
-/// eigenvalue, with constants that depend on the data and its dimensions.
-/// Variances near or below that scale (about 1e-16 of the largest) may lose all
-/// relative accuracy, be clamped to zero or be dominated by roundoff, and the
-/// axes of such components can be wrong. Variances, and the span of a group of
-/// components, are accurate where that group is well separated from the rest of
-/// the spectrum. An individual axis is well determined only when its variance
-/// is well separated from its neighbours'; nearly tied components, anywhere in
-/// the spectrum, have ill-determined axes while their span and variances stay
-/// accurate, as with any solver. Transformed coordinates are not at full
-/// precision either. Unstandardized features of very different scales and
-/// nearly collinear columns are the usual cause. Standardize or rescale the
-/// features when their scales differ; use an SVD of the centered data when
-/// trailing components matter (scikit-learn's svd_solver="full",
-/// numpy.linalg.svd or LAPACK). scikit-learn's default (svd_solver="auto") uses
-/// the same kind of covariance solver for dense input with at most 1000
-/// features and at least ten times as many rows; its "full" solver is usually
-/// more accurate on small singular values, though not always (raso's centering
-/// is more accurate under a large common offset). PPCA's closed form uses the
-/// same covariance or Gram route.
+/// The solver forms the covariance matrix and diagonalizes it, which squares
+/// the condition number of the data. This can introduce eigenvalue errors on
+/// the scale of machine precision (2.2e-16) times the largest eigenvalue, with
+/// constants that depend on the data and its dimensions. Components whose
+/// variance is near or below that scale (about 1e-16 of the largest) may lose
+/// all relative accuracy, be reported as zero or be dominated by roundoff, and
+/// their axes can be wrong. The effect grows as a component's variance shrinks
+/// relative to the largest.
+///
+/// Features of very different scales and nearly collinear columns are the usual
+/// cause. Standardize or rescale the features when their scales differ, and use
+/// an SVD of the centered data (LAPACK) when trailing components matter. PPCA's
+/// closed form takes the same covariance or Gram approach.
 #[derive(Clone, Debug)]
 pub struct Pca {
     n_components: usize,

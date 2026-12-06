@@ -84,24 +84,15 @@ export class PcaModel extends Model {
  * squares the condition number of the data. This can introduce eigenvalue
  * errors on the scale of machine precision (2.2e-16) times the largest
  * eigenvalue, with constants that depend on the data and its dimensions.
- * Variances near or below that scale (about 1e-16 of the largest) may lose all
- * relative accuracy, be clamped to zero or be dominated by roundoff, and the
- * axes of such components can be wrong. Variances, and the span of a group of
- * components, are accurate where that group is well separated from the rest of
- * the spectrum. An individual axis is well determined only when its variance is
- * well separated from its neighbours'; nearly tied components, anywhere in the
- * spectrum, have ill-determined axes while their span and variances stay
- * accurate, as with any solver. Transformed coordinates are not at full
- * precision either. Unstandardised features of very different scales and nearly
- * collinear columns are the usual cause. Standardise or rescale the features
- * when their scales differ; use an SVD of the centred data when trailing
- * components matter (scikit-learn's `svd_solver="full"`, `numpy.linalg.svd` or
- * LAPACK). scikit-learn's default (`svd_solver="auto"`) uses the same kind of
- * covariance solver for dense input with at most 1000 features and at least ten
- * times as many rows; its "full" solver is usually more accurate on small
- * singular values, though not always (raso's centring is more accurate under a
- * large common offset). PPCA's closed form uses the same covariance or Gram
- * route.
+ * Components whose variance is near or below that scale (about 1e-16 of the
+ * largest) may lose all relative accuracy, be reported as zero or be dominated
+ * by roundoff, and their axes can be wrong. The effect grows as a component's
+ * variance shrinks relative to the largest.
+ *
+ * Features of very different scales and nearly collinear columns are the usual
+ * cause. Standardise or rescale the features when their scales differ, and use
+ * an SVD of the centred data (LAPACK) when trailing components matter. PPCA's
+ * closed form takes the same covariance or Gram approach.
  */
 export const Pca = Object.freeze({
   /** Fit PCA to `x`. */
@@ -161,26 +152,22 @@ export class TruncatedSvdModel extends Model {
  * matrix.
  *
  * Accuracy: the solver forms the Gram matrix `XᵀX` of the uncentred data and
- * diagonalises it, which squares the condition number: its eigenvalues are the
- * squared singular values. This can introduce errors on the scale of machine
- * precision (2.2e-16) times the largest eigenvalue, with constants that depend
- * on the data and its dimensions, so singular values below about 1e-8 of the
- * largest may lose all relative accuracy, be clamped to zero or be dominated by
- * roundoff, and their axes can be wrong. Variances, and the span of a group of
- * components, are accurate where that group is well separated from the rest of
- * the spectrum. An individual axis is well determined only when its variance is
- * well separated from its neighbours'; nearly tied components, anywhere in the
- * spectrum, have ill-determined axes while their span and variances stay
- * accurate, as with any solver. Transformed coordinates are not at full
- * precision either. `explainedVariance` is not a Gram eigenvalue: it is the
- * centred variance of the scores on the fitted axes, recomputed after the fit.
- * It need not be in descending order and it is affected through inaccurate
- * axes; with a large nonzero mean the largest singular value is much larger
- * than any centred variance. Centre the data or use PCA when a large mean is
- * the cause, standardise or rescale the features when their scales differ, and
- * use an SVD of the data matrix when trailing components matter
- * (`numpy.linalg.svd` or LAPACK). PPCA's closed form uses the same covariance
- * or Gram route.
+ * diagonalises it. Its eigenvalues are the squared singular values, so this
+ * squares the condition number of the data, and can introduce eigenvalue errors
+ * on the scale of machine precision (2.2e-16) times the largest eigenvalue,
+ * with constants that depend on the data and its dimensions. Singular values
+ * near or below about 1e-8 of the largest may lose all relative accuracy, be
+ * reported as zero or be dominated by roundoff, and their axes can be wrong. A
+ * large mean can dominate the uncentred Gram spectrum without contributing to
+ * centred score variance.
+ *
+ * `explainedVariance` is the centred variance of the scores on the fitted axes,
+ * recomputed after the fit. It is not a Gram eigenvalue, need not be in
+ * descending order, and inherits any error in the axes. Centre the data or use
+ * PCA when a large mean is the cause, standardise or rescale the features when
+ * their scales differ, and use an SVD of the data matrix when trailing
+ * components matter (LAPACK). PPCA's closed form takes the same covariance or
+ * Gram approach.
  */
 export const TruncatedSvd = Object.freeze({
   fit(x: MatrixInput, options?: TruncatedSvdOptions, hooks?: FitHooks): TruncatedSvdModel {

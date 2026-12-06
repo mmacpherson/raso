@@ -95,11 +95,9 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   the unpacked crate.
 
 - PCA and TruncatedSVD (Rust, Python, JavaScript) are documented as covariance (Gram) solvers whose accuracy is
-  limited on ill-conditioned data: forming the matrix can introduce eigenvalue errors on the scale of machine
-  precision times the largest eigenvalue, so variances near or below about 1e-16 of the largest may lose all
-  relative accuracy, be clamped to zero or be dominated by roundoff. The notes say when axes and spans stay
-  accurate, what TruncatedSVD's `explained_variance_` is, and what to do instead. The docstrings no longer call
-  the solvers "exact". Results are unchanged. See
+  limited on ill-conditioned data: small covariance eigenvalues or squared singular values may lose all
+  relative accuracy or be reported as zero. The notes give the cause, what TruncatedSVD's `explained_variance_`
+  is, and what to do instead. The docstrings no longer call the solvers "exact". Results are unchanged. See
   [the PCA section of docs/methods.md](docs/methods.md#pca-probabilistic-pca-and-classical-mds) (#42).
 
 ### Removed

@@ -139,7 +139,7 @@ WebAssembly trap), the module is unusable and every call throws `RasoError` code
 ## Methods
 
 `n` samples, `d` features, `k` neighbours, clusters or components as the method uses them. The figures describe the
-dense, non-randomized implementations here. "Bounded" eigensolvers are cyclic Jacobi with a fixed sweep limit, so their cubic
+dense implementations here. "Bounded" eigensolvers are cyclic Jacobi with a fixed sweep limit, so their cubic
 terms are per sweep. Every method takes dense input. Details and caveats are in [docs/methods.md](docs/methods.md).
 
 | Method (Rust / Python) | New samples | Time | Memory |
