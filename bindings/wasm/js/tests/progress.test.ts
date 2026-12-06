@@ -150,6 +150,21 @@ test("t-SNE stopped at iteration 7 reports nIter 7", () => {
   model.free();
 });
 
+test("UMAP reports the epochs it ran in nEpochsRun", () => {
+  const options = { nNeighbors: 5, nEpochs: 12, randomState: 0n };
+  const full = Umap.fit(X, options);
+  expect([full.nEpochsRun, full.stoppedEarly]).toEqual([12, false]);
+  const stopped = Umap.fit(X, options, {
+    onProgress: (p) => (p.phase === "optimization" && p.step === 4 ? "stop" : undefined),
+  });
+  expect([stopped.nEpochsRun, stopped.stoppedEarly]).toEqual([4, true]);
+  const none = Umap.fit(X, { ...options, nEpochs: 0 });
+  expect(none.nEpochsRun).toBe(0);
+  const defaulted = Umap.fit(X, { nNeighbors: 5, randomState: 0n });
+  expect(defaulted.nEpochsRun).toBe(500); // the default up to 10,000 samples
+  for (const m of [full, stopped, none, defaulted]) m.free();
+});
+
 test("a stop before any model throws Interrupted with the estimator", () => {
   for (const fit of [
     () => Pca.fit(X, {}, { onProgress: () => "stop" }),

@@ -18,6 +18,10 @@ declare const pca: PcaModel;
 declare const umap: UmapModel;
 const models: Model[] = [pca, umap];
 for (const m of models) m.free();
+// UMAP counts epochs, not iterations.
+const _epochs: number = umap.nEpochsRun;
+// @ts-expect-error UmapModel has nEpochsRun, not nIter.
+umap.nIter;
 // @ts-expect-error Model takes no type argument.
 type _Generic = Model<unknown>;
 

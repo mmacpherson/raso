@@ -830,6 +830,9 @@ impl RawUmap {
     pub fn stopped_early(&self) -> bool {
         self.0.stopped_early()
     }
+    pub fn n_epochs_run(&self) -> usize {
+        self.0.n_epochs_run()
+    }
     pub fn transform(&self, data: &[f64], rows: usize, cols: usize) -> Result<JsValue, JsValue> {
         let y = self
             .0

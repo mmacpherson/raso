@@ -600,6 +600,13 @@ export class UmapModel extends Model {
   get stoppedEarly(): boolean {
     return this.read((r: raw.RawUmap) => r.stopped_early());
   }
+  /**
+   * Epochs of SGD run: `nEpochs` (or its default), fewer if `onProgress`
+   * stopped the fit, and 0 when the neighbour graph had no edges.
+   */
+  get nEpochsRun(): number {
+    return this.read((r: raw.RawUmap) => r.n_epochs_run());
+  }
   get embedding(): Matrix {
     return this.read((r: raw.RawUmap) => r.embedding());
   }
