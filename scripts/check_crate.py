@@ -17,12 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The packed size allowed, in bytes. The crate measured 929,470 bytes when this
-# was set, tests and their fixtures included, so this leaves about 170,000 bytes
-# (18%) for growth. Raise it only after looking at what grew. (crates.io's own
-# limit is 10 MiB.) The test classes below may match nothing, so leaving tests/
-# out of the package needs no change here but a much lower budget.
-BUDGET = 1_100_000
+# The packed size allowed, in bytes. The crate measured 153,238 bytes when this
+# was set (the library, without tests/), so this leaves about 46,800 bytes (30%)
+# for growth. Raise it only after looking at what grew. (crates.io's own limit
+# is 10 MiB.)
+BUDGET = 200_000
 
 REQUIRED = ("Cargo.toml", "LICENSE", "README.md", "THIRD_PARTY_NOTICES", "src/lib.rs")
 
@@ -33,8 +32,6 @@ ALLOWED = {
     "documents": r"(README|CHANGELOG|CONTRIBUTING|SECURITY)\.md|LICENSE"
     r"|THIRD_PARTY_NOTICES",
     "library source": r"src/(.+/)?[^/]+\.rs",
-    "tests": r"tests/(.+/)?[^/]+\.rs|tests/compile_fail\.md",
-    "test data": r"tests/(fixtures|umap_helpers)/(.+/)?[^/]+\.json",
 }
 
 

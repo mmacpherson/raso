@@ -27,9 +27,10 @@ exclude = [
   ".gitignore",
   ".gitleaks.toml",
   ".pre-commit-config.yaml",
-  # The programs that write the test fixtures.
-  "tests/fixtures/generate/",
-  "tests/umap_helpers/generate_spectral_fixture.py"
+  # The reference tests, their fixtures and the programs that write them live
+  # in the repository. Some unit tests and a doctest read files under tests/,
+  # so `cargo test` does not work from the unpacked crate.
+  "tests/"
 ]
 categories = ["science", "algorithms"]
 keywords = ["umap", "hdbscan", "clustering", "embedding", "manifold"]

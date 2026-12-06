@@ -15,6 +15,10 @@
 
 ## Tests
 
+The tests run from a clone of the repository. The published crate contains the library only, without `tests/` (the
+reference tests, their fixtures and the programs that write them): some unit tests and a doctest in `src/` read files
+under `tests/`, so `cargo test` does not work in the unpacked crate. `make check-crate` checks what the package holds.
+
 ### Quick tier: while working
 
 | Command | Runs |

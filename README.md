@@ -223,7 +223,9 @@ make test   # the Rust tests, with and without Rayon
 make lint   # formatting, clippy, rustdoc, Python lint and types
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) lists the prerequisites and the fuller test tiers.
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the prerequisites and the fuller test tiers. The published crate contains the
+library only: the reference test suite and its fixtures live in the repository, so `cargo test` works in a clone, not in
+the unpacked crate.
 
 ## License
 
