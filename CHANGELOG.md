@@ -10,7 +10,6 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 
 ### Added
 
-<!-- Progress reporting and early stop in JavaScript: added by its own pull request. -->
 <!-- npm publication: added by its own pull request. -->
 
 - Rust: progress reporting and early stop. Every estimator has `fit_with(x, observer)`, with `fit_predict_with` or
@@ -28,6 +27,18 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   `stopped_early_` true, if finalizing it succeeds. `TSNE` and `PaCMAP` gain `n_iter_`, and `UMAP` gains
   `n_epochs_run_`. UMAP's `transform` cannot be stopped (#35). See [Progress and early
   stop](docs/methods.md#progress-and-early-stop).
+- JavaScript and TypeScript: progress reporting and early stop. Every `fit`, `fitTransform` and `fitPredict`, the
+  distance and affinity forms included, takes `{ onProgress }` as a third argument. The callback receives a frozen
+  `Progress` with all seven keys (`null` for absence) and returns nothing to continue or exactly `"stop"` to stop;
+  anything else, a thenable included, fails with `InvalidOption`. A stop returns the partial model with `stoppedEarly`
+  true from t-SNE, UMAP, PaCMAP, k-means, Gaussian mixtures and PPCA, if finalizing it succeeds; before a usable model,
+  and from the other estimators, it throws a `RasoError` with code `Interrupted`. Without `onProgress` the plain fit
+  runs, with no checkpoints. An exception thrown by the callback is rethrown unchanged and does not poison the module; a
+  real WebAssembly trap poisons it and wins, one during cleanup included. A call from inside the callback that enters
+  the module throws `Reentrant`. t-SNE and PaCMAP models gain `nIter`, UMAP models `nEpochsRun`, and PPCA's `stopReason`
+  can be `"stopped"` (#37). See [Progress and early stop](docs/methods.md#progress-and-early-stop).
+- Browser playground: progress of the real run, by phase. A time shown for it is an estimate scoped to the current phase
+  or run, never a bound (#37).
 - The JavaScript and TypeScript package `@mmacpherson/raso`, compiled to WebAssembly, covering every parameter, fitted
   result and out-of-sample method; not yet published to npm (#30).
 - `GaussianMixture::fit_predict` and `Hdbscan::fit_predict` (#27).

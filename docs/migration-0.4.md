@@ -218,7 +218,26 @@ raso 0.3.0 had no JavaScript package: its WebAssembly crate exported flat functi
   `fitTransform` or `fitPredict`;
 - data is `{ data, rows, cols }`, a `Float32Array` form of it, or nested arrays; options are camelCase, unknown keys
   are rejected, and omitted ones keep the Rust defaults;
-- errors are `RasoError` with a stable `code`;
+- errors the binding raises are `RasoError`s with a stable `code`;
 - models hold WebAssembly memory: call `free()`.
 
 See [the README](../README.md#javascript-and-typescript-webassembly) for an example.
+
+### Progress and early stop in JavaScript
+
+- Every `fit`, `fitTransform` and `fitPredict`, the distance and affinity forms included, takes `{ onProgress }` as a
+  third argument. It is called synchronously with a frozen `Progress` that always has seven keys: `segment`, `phase`,
+  `step`, `total`, `totalKind`, `restart` (`{ index, of }`) and `objective`, with `null` for absence.
+- Return nothing to continue or exactly `"stop"` to stop. Anything else, a thenable included, fails with
+  `InvalidOption`.
+- A stop returns the partial model with `stoppedEarly` true from t-SNE, UMAP, PaCMAP, k-means, Gaussian mixtures and
+  PPCA, if finalizing it succeeds. Before a usable model, and from the other estimators, it throws a `RasoError` with
+  code `Interrupted`.
+- t-SNE and PaCMAP models report `nIter`, UMAP models `nEpochsRun`, and PPCA's `stopReason` can be `"stopped"`.
+- Without `onProgress` the plain fit runs, with no checkpoints.
+- What `onProgress` throws is rethrown unchanged and does not poison the module. A real WebAssembly trap poisons it and
+  wins over that, one during cleanup included.
+- A call from inside `onProgress` that enters the WebAssembly module throws `Reentrant`. `isReady()`, `isPoisoned()`
+  and a model's `disposed` stay usable, and `free()` marks the model disposed at once.
+
+See [Progress and early stop](methods.md#progress-and-early-stop).

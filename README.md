@@ -109,11 +109,11 @@ In 0.3.0, `default-features = false` disables every algorithm; see [the migratio
 
 ### JavaScript and TypeScript (WebAssembly)
 
-The package, `@mmacpherson/raso` in [bindings/wasm/js](bindings/wasm/js), is not published to npm yet; that is
-planned for 0.4.0. It mirrors the Rust API: each estimator has `fit(x, options)`, which returns a model to free, plus a one-shot
+The package, `@mmacpherson/raso` in [bindings/wasm/js](bindings/wasm/js), is not published to npm yet; that is planned
+for 0.4.0. It mirrors the Rust API: each estimator has `fit(x, options)`, which returns a model to free, plus a one-shot
 `fitTransform` or `fitPredict`. Data is a row-major `{ data, rows, cols }` matrix (a `Float32Array` or nested arrays are
-converted), options are camelCase objects whose omitted fields keep the Rust defaults, and every error is a `RasoError`
-with a stable `code`.
+converted), options are camelCase objects whose omitted fields keep the Rust defaults, and every error the binding
+raises is a `RasoError` with a stable `code`.
 
 ```ts
 import { init, Umap, Hdbscan } from "@mmacpherson/raso";
@@ -172,7 +172,8 @@ The [migration guide](docs/migration-0.4.md#rust-parameters-and-fitted-models) m
 Every fit can report progress and be stopped early. In Rust, every fit route has a `_with` twin, such as
 `fit_with(x, observer)`; some estimators then return the model reached so far, if finalizing it succeeds, and the others
 return their `Interrupted` error. `fit` is unchanged. In Python, `fit`, `fit_transform` and `fit_predict` take
-`callback=`; a stop before a usable model raises `raso.Interrupted`. See
+`callback=`; a stop before a usable model raises `raso.Interrupted`. In JavaScript and TypeScript, the fit methods take
+`{ onProgress }` as a third argument; a stop before a usable model throws a `RasoError` with code `Interrupted`. See
 [Progress and early stop](docs/methods.md#progress-and-early-stop).
 
 ## Browser playground

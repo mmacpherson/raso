@@ -1,9 +1,10 @@
 import { estimateRun, needsEstimate } from "./estimate";
 import { parseFile, prepare, type Table, type Selection } from "./table";
 import { runPlayground, type RunConfig, type RunResult } from "./playground";
-import { init } from "@mmacpherson/raso";
+import { init, type Progress } from "@mmacpherson/raso";
 import wasmUrl from "@mmacpherson/raso/raso_bg.wasm?url";
 import { createBackend } from "./backend";
+import { throttled } from "./fitprogress";
 export type Request =
   | { kind: "parse"; file: File }
   | {
@@ -16,7 +17,9 @@ export type Reply =
   | { kind: "table"; table: Table }
   | { kind: "result"; result: RunResult }
   | { kind: "estimate"; ms: number | null }
-  | { kind: "progress" | "error"; message: string };
+  | { kind: "progress" | "error"; message: string }
+  /** A fit's progress during the run, throttled; `stage` names the fit. */
+  | { kind: "fit"; stage: string; progress: Progress };
 export type Completed = Extract<Reply, { kind: "table" | "result" }>;
 self.onmessage = async (event: MessageEvent<Request>) => {
   try {
@@ -30,7 +33,9 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     self.postMessage({ kind: "progress", message: "Preparing rows…" });
     const input = prepare(event.data.table, event.data.selection);
     await init(wasmUrl);
-    const wasm = createBackend();
+    // Observed only during the real run: the timing probes stay plain fits.
+    let observe: ((progress: Progress) => void) | undefined;
+    const wasm = createBackend(() => (observe ? { onProgress: observe } : undefined));
     // Before a slow run too: the probes are also the warm-up that lets the fit
     // use optimized code, which the estimate assumes.
     if (needsEstimate(input.nSamples, event.data.config)) {
@@ -42,9 +47,13 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     } else if (event.data.kind === "estimate")
       self.postMessage({ kind: "estimate", ms: 0 });
     if (event.data.kind === "estimate") return;
-    const result = runPlayground(input, event.data.config, wasm, (message) =>
-      self.postMessage({ kind: "progress", message }),
-    );
+    let stage = "";
+    const result = runPlayground(input, event.data.config, wasm, (message) => {
+      stage = message;
+      // A fresh throttle per stage, so each fit's first events are posted.
+      observe = throttled((progress) => self.postMessage({ kind: "fit", stage, progress }));
+      self.postMessage({ kind: "progress", message });
+    });
     self.postMessage({ kind: "result", result });
   } catch (error) {
     self.postMessage({

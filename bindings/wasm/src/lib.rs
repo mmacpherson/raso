@@ -22,9 +22,11 @@ mod cluster;
 mod codes;
 mod projection;
 
-use js_sys::{Array, Float64Array, Int32Array, Object, Reflect, Uint32Array};
+use codes::Coded;
+use js_sys::{Array, Float64Array, Function, Int32Array, Object, Reflect, Uint32Array};
 use ndarray::{Array1, Array2, ArrayView2};
 use serde::de::DeserializeOwned;
+use std::ops::ControlFlow;
 use wasm_bindgen::prelude::*;
 
 /// A thrown error object for the TypeScript layer.
@@ -164,6 +166,83 @@ impl MatrixOption {
         Array2::from_shape_vec((self.rows, self.cols), self.data)
             .map_err(|e| error(estimator, "InvalidOption", &format!("{name}: {e}"), None))
     }
+}
+
+/// The observer's view of a crate fit: `fit_with`'s observer argument.
+pub(crate) type Watch<'a> = &'a mut dyn FnMut(&raso::Progress) -> ControlFlow<()>;
+
+/// Run a fit: without `progress`, the plain `fit` (no checkpoints, as
+/// before 2D); with it, `fit_with` and an observer that calls `progress`.
+///
+/// `progress` is the TypeScript adapter, not user code. It takes the event
+/// object and returns 0 to continue, 1 to stop, or 2 after a failure it has
+/// recorded; anything else stops too. The adapter never throws; if it did,
+/// the fit stops and the result is an `Unknown` error, so no exception
+/// crosses a Rust frame unaccounted for.
+pub(crate) fn observed<T, E: Coded>(
+    estimator: &str,
+    progress: Option<Function>,
+    plain: impl FnOnce() -> Result<T, E>,
+    watched: impl FnOnce(Watch<'_>) -> Result<T, E>,
+) -> Result<T, JsValue> {
+    let Some(adapter) = progress else {
+        return plain().map_err(|e| e.to_js(estimator));
+    };
+    let mut escaped = false;
+    let result = watched(&mut |p: &raso::Progress| match adapter
+        .call1(&JsValue::NULL, &progress_object(p))
+    {
+        Ok(answer) if answer.as_f64() == Some(0.0) => ControlFlow::Continue(()),
+        Ok(_) => ControlFlow::Break(()),
+        Err(_) => {
+            escaped = true;
+            ControlFlow::Break(())
+        }
+    });
+    if escaped {
+        return Err(error(
+            estimator,
+            "Unknown",
+            "the progress adapter threw",
+            None,
+        ));
+    }
+    result.map_err(|e| e.to_js(estimator))
+}
+
+/// The event as the TypeScript `Progress`: all seven keys, `null` for
+/// absence.
+fn progress_object(p: &raso::Progress) -> JsValue {
+    let (total, kind) = match p.total {
+        raso::Total::Exact(n) => (Some(n), "exact"),
+        raso::Total::AtMost(n) => (Some(n), "at_most"),
+        _ => (None, "unknown"),
+    };
+    let object = Object::new();
+    // Segment counts stay far below 2^53, so the f64 is exact.
+    #[allow(clippy::cast_precision_loss)]
+    set(&object, "segment", &JsValue::from_f64(p.segment as f64));
+    set(&object, "phase", &JsValue::from_str(p.phase.name()));
+    set(&object, "step", &JsValue::from(p.step));
+    set(
+        &object,
+        "total",
+        &total.map_or(JsValue::NULL, JsValue::from),
+    );
+    set(&object, "totalKind", &JsValue::from_str(kind));
+    let restart = p.restart.map_or(JsValue::NULL, |r| {
+        let restart = Object::new();
+        set(&restart, "index", &JsValue::from(r.index));
+        set(&restart, "of", &JsValue::from(r.of));
+        restart.into()
+    });
+    set(&object, "restart", &restart);
+    set(
+        &object,
+        "objective",
+        &p.objective.map_or(JsValue::NULL, JsValue::from_f64),
+    );
+    object.into()
 }
 
 /// The crate version, for the TypeScript `version` export.

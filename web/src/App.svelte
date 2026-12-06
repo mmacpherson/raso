@@ -22,6 +22,7 @@
     unestimated,
   } from "./lib/estimate";
   import { jobSlot } from "./lib/job";
+  import { describeFit, FitTracker, type FitView } from "./lib/fitprogress";
   import {
     defaultProjection,
     defaultClustering,
@@ -89,6 +90,9 @@
   let estimate = $state<{ key: string; ms: number | null } | null>(null),
     runningSince = $state<number | null>(null),
     now = $state(0);
+  // The fit in progress, from the worker's throttled events.
+  let tracker = new FitTracker(),
+    fitView = $state<FitView | null>(null);
   let resultKey = $state("");
   const config = $derived<RunConfig>({ mode, a, b, coloring, clustering });
   const selection = $derived<Selection>({
@@ -150,7 +154,10 @@
   });
   $effect(() => {
     if (runningSince === null) return;
-    const tick = setInterval(() => (now = performance.now()), 250);
+    const tick = setInterval(() => {
+      now = performance.now();
+      fitView = tracker.view(now);
+    }, 250);
     return () => clearInterval(tick);
   });
   $effect(() => {
@@ -161,6 +168,8 @@
     job.cancel();
     busy = false;
     runningSince = null;
+    tracker = new FitTracker();
+    fitView = null;
     status = message;
   }
   function setTable(next: Table) {
@@ -205,6 +214,12 @@
         }
         if (message.kind === "progress") {
           status = message.message;
+          return false;
+        }
+        if (message.kind === "fit") {
+          const at = performance.now();
+          tracker.update(message.stage, message.progress, at);
+          fitView = tracker.view(at);
           return false;
         }
         if (message.kind === "error") failed(message.message);
@@ -546,6 +561,15 @@
             value={now - runningSince}
           ></progress><small>Bar shows elapsed time against the estimate.</small
           >{/if}
+        {#if fitView}<span class="fit-progress" data-phase={fitView.phase}
+            >{describeFit(fitView, describeDuration)}</span
+          >{#if fitView.fraction !== null}<progress
+              aria-label="Progress of the current step of the fit"
+              max="1"
+              value={fitView.fraction}
+            ></progress>{:else}<progress
+              aria-label="Progress of the current step of the fit (unknown length)"
+            ></progress>{/if}{/if}
       </div>{/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}
     {#if result}
