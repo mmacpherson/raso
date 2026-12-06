@@ -5,6 +5,7 @@ import {
   init,
   isPoisoned,
   KMeans,
+  Pacmap,
   Pca,
   type Progress,
   RasoError,
@@ -163,6 +164,18 @@ test("UMAP reports the epochs it ran in nEpochsRun", () => {
   const defaulted = Umap.fit(X, { nNeighbors: 5, randomState: 0n });
   expect(defaulted.nEpochsRun).toBe(500); // the default up to 10,000 samples
   for (const m of [full, stopped, none, defaulted]) m.free();
+});
+
+test("PaCMAP's three weight phases are one optimization segment", () => {
+  // The demo's time estimate for this segment therefore spans all three.
+  const log: Progress[] = [];
+  Pacmap.fit(X, { nNeighbors: 5, numIters: [2, 3, 4], randomState: 0n }, {
+    onProgress: (p) => void log.push(p),
+  }).free();
+  const optimization = log.filter((p) => p.phase === "optimization");
+  expect(new Set(optimization.map((p) => p.segment)).size).toBe(1);
+  expect(optimization.map((p) => p.step)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  expect(optimization.every((p) => p.total === 9 && p.totalKind === "exact")).toBe(true);
 });
 
 test("a stop before any model throws Interrupted with the estimator", () => {

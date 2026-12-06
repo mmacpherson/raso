@@ -36,17 +36,19 @@ test("the throttle posts segment entries and last steps always, others every int
   expect(unknown).toEqual([0]);
 });
 
-test("a main loop's estimate is its rate times the steps left, labelled about", () => {
+test("a main loop's estimate is its rate times the steps left, scoped to the phase", () => {
   const tracker = new FitTracker();
   tracker.update("Fitting projection A…", event({ step: 0 }), 1000);
   tracker.update("Fitting projection A…", event({ step: 20 }), 3000); // 100 ms per step
   const view = tracker.view(3000)!;
   expect(view.fraction).toBeCloseTo(0.2, 12);
   expect(view.remainingMs).toBeCloseTo(8000, 9);
-  expect(view.ceiling).toBe(false);
+  expect(view.toCap).toBe(false);
   // Time since the last event counts down the estimate.
   expect(tracker.view(4000)!.remainingMs).toBeCloseTo(7000, 9);
-  expect(describeFit(view, describeDuration)).toBe("Optimization · 20 of 100 · about 8 s left");
+  expect(describeFit(view, describeDuration)).toBe(
+    "Optimization · 20 of 100 · about 8 s left in this phase",
+  );
 });
 
 test("preprocessing shows a fraction but no time; an unknown total is indeterminate", () => {
@@ -59,19 +61,21 @@ test("preprocessing shows a fraction but no time; an unknown total is indetermin
   expect(describeFit(tracker.view(600)!, describeDuration)).toBe("Tree");
 });
 
-test("an at_most loop's estimate is marked as a ceiling", () => {
+test("an at_most total caps the count, and the time is an estimate to the cap, not a bound", () => {
+  // Codex F2: ten iterations in 1 s of at most 300. Ten is exact; 300 is the
+  // cap; 29 s is the time to the cap at the rate seen, not a maximum.
   const tracker = new FitTracker();
   tracker.update("s", event({ step: 0, total: 300, totalKind: "at_most" }), 0);
   tracker.update("s", event({ step: 10, total: 300, totalKind: "at_most" }), 1000);
   const view = tracker.view(1000)!;
-  expect(view.ceiling).toBe(true);
+  expect(view.toCap).toBe(true);
   expect(view.remainingMs).toBeCloseTo(29000, 9);
-  expect(describeFit(view, describeDuration)).toBe(
-    "Optimization · at most 10 of 300 · at most about 30 s left",
-  );
+  const line = describeFit(view, describeDuration);
+  expect(line).toBe("Optimization · 10 of at most 300 · about 30 s left in this phase if it runs to the cap");
+  expect(line).not.toMatch(/at most (about|under|\d+ ?(ms|s|min))/);
 });
 
-test("restarts add the finished runs' mean time for each run left", () => {
+test("restarts estimate the current run only, not the runs to come", () => {
   const tracker = new FitTracker();
   const run = (index: number, segment: number, step: number, at: number) =>
     tracker.update(
@@ -79,16 +83,31 @@ test("restarts add the finished runs' mean time for each run left", () => {
       event({ segment, step, total: 10, restart: { index, of: 3 } }),
       at,
     );
-  // Before any run finishes, a run is costed at its own rate times its total.
   run(0, 0, 0, 0);
   run(0, 0, 5, 500); // 100 ms per step
-  expect(tracker.view(500)!.remainingMs).toBeCloseTo(500 + 2 * 1000, 9);
-  // Run 0 took 4000 ms in all; run 1 is half done at 100 ms per step.
+  expect(tracker.view(500)!.remainingMs).toBeCloseTo(500, 9);
   run(1, 1, 0, 4000);
-  run(1, 1, 5, 4500);
-  const view = tracker.view(4500)!;
-  expect(view.remainingMs).toBeCloseTo(500 + 1 * 4000, 9);
-  expect(describeFit(view, describeDuration)).toBe("Optimization · 5 of 10 · run 2 of 3 · about 5 s left");
+  run(1, 1, 5, 4250); // 50 ms per step in this run
+  const view = tracker.view(4250)!;
+  expect(view.remainingMs).toBeCloseTo(250, 9);
+  expect(describeFit(view, describeDuration)).toBe(
+    "Optimization · 5 of 10 · run 2 of 3 · under a second left in this run",
+  );
+});
+
+test("a segment at its last step shows no time, though later work remains", () => {
+  // PaCMAP's three weight phases are one optimization segment (Exact of
+  // their sum), so its estimate spans them all; at the segment's last step
+  // the estimate ends, and nothing claims the fit is finishing: later
+  // segments, finalization and later stages are outside it.
+  const tracker = new FitTracker();
+  tracker.update("s", event({ step: 0, total: 9 }), 0);
+  tracker.update("s", event({ step: 3, total: 9 }), 300);
+  expect(tracker.view(300)!.remainingMs).toBeCloseTo(600, 9);
+  tracker.update("s", event({ step: 9, total: 9 }), 900);
+  const view = tracker.view(900)!;
+  expect(view.remainingMs).toBeNull();
+  expect(describeFit(view, describeDuration)).toBe("Optimization · 9 of 9");
 });
 
 test("a new stage or a new fit starts afresh, and a skipped entry is tolerated", () => {

@@ -1,6 +1,6 @@
 // Progress of the fit running in the worker: the throttled post, and the
 // view the page draws from it (a bar for the current segment and an
-// estimated finish). Pure functions of the events and a clock, for tests.
+// estimate of the time left in it). Pure functions of the events and a clock, for tests.
 import type { Progress } from "@mmacpherson/raso";
 
 /** The post interval; segment entries and a segment's last step always go. */
@@ -40,12 +40,17 @@ export interface FitView {
   /** Restart `index + 1` of `of`, when the fit restarts. */
   restart: { index: number; of: number } | null;
   /**
-   * Estimated time left, only during a main loop: never from preprocessing,
-   * whose units are unequal. When `ceiling` is true it comes from an
-   * `at_most` bound (such as `maxIter`), so it is an upper estimate.
+   * An estimate, never a bound: the time left in the current segment at its
+   * observed rate, counted down since the last event. Only during a main
+   * loop (preprocessing units are unequal), and null once the segment's last
+   * step is reached. It covers this segment alone: not finalization, later
+   * phases, other restarts or other stages. For an `at_most` total it is the
+   * time to the iteration cap, which the loop may stop well before; later
+   * iterations may also be slower than those seen so far.
    */
   remainingMs: number | null;
-  ceiling: boolean;
+  /** Whether `total` is an iteration cap (`at_most`), not an exact count. */
+  toCap: boolean;
 }
 
 interface Segment {
@@ -61,9 +66,6 @@ interface Segment {
 export class FitTracker {
   #stage = "";
   #segment: Segment | null = null;
-  #restartStart = new Map<number, number>();
-  #restartTimes: number[] = [];
-  #lastRestart: number | null = null;
   #startStep = 0;
 
   update(stage: string, progress: Progress, now: number): void {
@@ -71,18 +73,6 @@ export class FitTracker {
     if (stage !== this.#stage || (current !== null && progress.segment < current.progress.segment)) {
       this.#stage = stage;
       this.#segment = null;
-      this.#restartStart.clear();
-      this.#restartTimes = [];
-      this.#lastRestart = null;
-    }
-    const restart = progress.restart?.index ?? null;
-    if (restart !== null && restart !== this.#lastRestart) {
-      if (this.#lastRestart !== null) {
-        const began = this.#restartStart.get(this.#lastRestart);
-        if (began !== undefined) this.#restartTimes.push(now - began);
-      }
-      this.#restartStart.set(restart, now);
-      this.#lastRestart = restart;
     }
     if (this.#segment === null || progress.segment !== this.#segment.progress.segment) {
       // A throttled post may skip the entry event; the first one seen marks
@@ -102,17 +92,9 @@ export class FitTracker {
     const fraction = p.total === null ? null : p.total === 0 ? 1 : Math.min(1, p.step / p.total);
     let remainingMs: number | null = null;
     const done = p.step - this.#startStep;
-    if (p.phase === "optimization" && p.total !== null && done > 0) {
+    if (p.phase === "optimization" && p.total !== null && done > 0 && p.step < p.total) {
       const perStep = (segment.lastAt - segment.startedAt) / done;
       remainingMs = Math.max(0, perStep * (p.total - p.step) - (now - segment.lastAt));
-      if (p.restart !== null) {
-        const left = p.restart.of - p.restart.index - 1;
-        const perRun =
-          this.#restartTimes.length > 0
-            ? this.#restartTimes.reduce((a, b) => a + b, 0) / this.#restartTimes.length
-            : perStep * p.total;
-        remainingMs += left * perRun;
-      }
     }
     return {
       stage: this.#stage,
@@ -123,7 +105,7 @@ export class FitTracker {
       fraction,
       restart: p.restart,
       remainingMs,
-      ceiling: p.totalKind === "at_most",
+      toCap: p.totalKind === "at_most",
     };
   }
 }
@@ -134,20 +116,26 @@ export function phaseLabel(phase: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The line under the bar: phase, count, restart and the estimated finish. */
+/**
+ * The line under the bar: phase, count, restart and the estimate for this
+ * segment. The cap qualifies the total, never the count, and the time is
+ * worded as an estimate scoped to this phase (or run), never as a bound.
+ */
 export function describeFit(view: FitView, duration: (ms: number) => string): string {
   const parts = [phaseLabel(view.phase)];
   if (view.total !== null) {
-    parts.push(`${view.totalKind === "at_most" ? "at most " : ""}${view.step} of ${view.total}`);
+    parts.push(`${view.step} of ${view.toCap ? "at most " : ""}${view.total}`);
   }
-  if (view.restart !== null && view.restart.of > 1) {
+  const restarts = view.restart !== null && view.restart.of > 1;
+  if (restarts && view.restart !== null) {
     parts.push(`run ${view.restart.index + 1} of ${view.restart.of}`);
   }
   if (view.remainingMs !== null) {
+    const scope = restarts ? "this run" : "this phase";
     parts.push(
-      view.ceiling
-        ? `at most ${duration(view.remainingMs)} left`
-        : `${duration(view.remainingMs)} left`,
+      view.toCap
+        ? `${duration(view.remainingMs)} left in ${scope} if it runs to the cap`
+        : `${duration(view.remainingMs)} left in ${scope}`,
     );
   }
   return parts.join(" · ");

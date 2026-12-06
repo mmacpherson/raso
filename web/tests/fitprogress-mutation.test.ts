@@ -53,12 +53,12 @@ function twoRuns(stage: string): FitTracker {
 test.each([
   ["a new fit in the same stage", "A"],
   ["a new stage", "B"],
-])("%s forgets the times of earlier runs", (_what, stage) => {
+])("%s estimates from its own run alone", (_what, stage) => {
   const tracker = twoRuns("A");
   tracker.update(stage, event({ segment: 0, step: 0, restart: { index: 0, of: 3 } }), 9000);
   tracker.update(stage, event({ segment: 0, step: 5, restart: { index: 0, of: 3 } }), 9500);
-  // 100 ms per step: 500 ms for this run and 1000 ms for each of two more.
-  expect(tracker.view(9500)!.remainingMs).toBeCloseTo(2500, 9);
+  // 100 ms per step: 500 ms left in this run; earlier and later runs add nothing.
+  expect(tracker.view(9500)!.remainingMs).toBeCloseTo(500, 9);
 });
 
 test("an overdue estimate stays at zero", () => {
