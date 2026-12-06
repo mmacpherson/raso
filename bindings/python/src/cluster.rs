@@ -3,6 +3,7 @@ use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArrayDyn, PyReadonlyArray1, PyReadonlyArray2,
     PyReadonlyArrayDyn,
 };
+use crate::progress::observed;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::cluster::{
     Agglomerative, AgglomerativeModel, CovarianceType, Covariances, Dbscan, DbscanModel,
@@ -99,10 +100,16 @@ impl PyKMeans {
             model: None,
         })
     }
-    fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+    #[pyo3(signature=(data, callback=None))]
+    fn fit(
+        &mut self,
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
+        let model = observed(py, callback, |watch| params.fit_with(x.view(), watch))?;
         self.model = Some(model);
         Ok(())
     }
@@ -143,6 +150,10 @@ impl PyKMeans {
     fn inertia(&self) -> Option<f64> {
         self.model.as_ref().map(KMeansModel::inertia)
     }
+    /// Whether a callback stopped the last fit early.
+    fn stopped_early(&self) -> Option<bool> {
+        self.model.as_ref().map(|m| m.stopped_early())
+    }
     fn n_iter(&self) -> Option<usize> {
         self.model.as_ref().map(KMeansModel::n_iter)
     }
@@ -166,10 +177,16 @@ impl PyDbscan {
             model: None,
         })
     }
-    fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+    #[pyo3(signature=(data, callback=None))]
+    fn fit(
+        &mut self,
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
+        let model = observed(py, callback, |watch| params.fit_with(x.view(), watch))?;
         self.model = Some(model);
         Ok(())
     }
@@ -203,10 +220,16 @@ impl PyAgglomerative {
             model: None,
         })
     }
-    fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+    #[pyo3(signature=(data, callback=None))]
+    fn fit(
+        &mut self,
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
+        let model = observed(py, callback, |watch| params.fit_with(x.view(), watch))?;
         self.model = Some(model);
         Ok(())
     }
@@ -280,10 +303,16 @@ impl PyGaussianMixture {
             model: None,
         })
     }
-    fn fit(&mut self, py: Python<'_>, data: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+    #[pyo3(signature=(data, callback=None))]
+    fn fit(
+        &mut self,
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let x = data.as_array().to_owned();
         let params = &self.params;
-        let model = py.detach(|| params.fit(x.view())).map_err(err)?;
+        let model = observed(py, callback, |watch| params.fit_with(x.view(), watch))?;
         self.model = Some(model);
         Ok(())
     }
@@ -332,6 +361,10 @@ impl PyGaussianMixture {
         self.model
             .as_ref()
             .map(|m| m.means().to_owned().into_pyarray(py))
+    }
+    /// Whether a callback stopped the last fit early.
+    fn stopped_early(&self) -> Option<bool> {
+        self.model.as_ref().map(|m| m.stopped_early())
     }
     fn n_iter(&self) -> Option<usize> {
         self.model.as_ref().map(GaussianMixtureModel::n_iter)

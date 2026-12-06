@@ -276,8 +276,10 @@ impl GaussianMixture {
     /// [`converged`](GaussianMixtureModel::converged) describe that restart.
     /// A stop in a restart's initialisation never counts as a failed restart.
     /// The stopped restart is finalized as usual (its final E step); if that
-    /// fails, the fit returns the ordinary [`ClusterError::NumericalError`],
-    /// not an earlier restart, and starts no further restart.
+    /// fails, the fit returns that ordinary numerical error (such as
+    /// [`ClusterError::NumericalError`] or
+    /// [`ClusterError::NumericalOverflow`]), not an earlier restart, and
+    /// starts no further restart.
     /// With no completed iteration in any restart, it returns
     /// [`ClusterError::Interrupted`]. With an observer that always continues,
     /// the result is bit-identical to `fit`.

@@ -1,4 +1,5 @@
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
+use crate::progress::observed;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use raso::projection::manifold::{Isomap, IsomapModel};
 use raso::projection::pca::{Kernel, KernelPca, KernelPcaModel};
@@ -30,22 +31,18 @@ impl PySvdModel {
             model: None,
         }
     }
-    fn fit_transform<'py>(
+    #[pyo3(signature=(data, callback=None))]
+    fn fit(
         &mut self,
-        py: Python<'py>,
-        data: PyReadonlyArray2<'py, f64>,
-    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let owned = data.as_array().to_owned();
         let params = &self.params;
-        let (model, y) = py
-            .detach(|| {
-                let model = params.fit(owned.view())?;
-                let y = model.transform(owned.view())?;
-                Ok::<_, raso::projection::pca::SvdError>((model, y))
-            })
-            .map_err(value_error)?;
+        let model = observed(py, callback, |watch| params.fit_with(owned.view(), watch))?;
         self.model = Some(model);
-        Ok(y.into_pyarray(py))
+        Ok(())
     }
     fn transform<'py>(
         &self,
@@ -131,19 +128,23 @@ impl PyKernelModel {
             model: None,
         })
     }
-    fn fit_transform<'py>(
+    #[pyo3(signature=(data, callback=None))]
+    fn fit(
         &mut self,
-        py: Python<'py>,
-        data: PyReadonlyArray2<'py, f64>,
-    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let owned = data.as_array().to_owned();
         let params = &self.params;
-        let model = py
-            .detach(|| params.fit(owned.view()))
-            .map_err(value_error)?;
-        let y = model.embedding().to_owned();
+        let model = observed(py, callback, |watch| params.fit_with(owned.view(), watch))?;
         self.model = Some(model);
-        Ok(y.into_pyarray(py))
+        Ok(())
+    }
+    fn embedding<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
+        self.model
+            .as_ref()
+            .map(|m| m.embedding().to_owned().into_pyarray(py))
     }
     fn transform<'py>(
         &self,
@@ -188,19 +189,23 @@ impl PyIsomapModel {
             model: None,
         }
     }
-    fn fit_transform<'py>(
+    #[pyo3(signature=(data, callback=None))]
+    fn fit(
         &mut self,
-        py: Python<'py>,
-        data: PyReadonlyArray2<'py, f64>,
-    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        py: Python<'_>,
+        data: PyReadonlyArray2<'_, f64>,
+        callback: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
         let owned = data.as_array().to_owned();
         let params = &self.params;
-        let model = py
-            .detach(|| params.fit(owned.view()))
-            .map_err(value_error)?;
-        let y = model.embedding().to_owned();
+        let model = observed(py, callback, |watch| params.fit_with(owned.view(), watch))?;
         self.model = Some(model);
-        Ok(y.into_pyarray(py))
+        Ok(())
+    }
+    fn embedding<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
+        self.model
+            .as_ref()
+            .map(|m| m.embedding().to_owned().into_pyarray(py))
     }
     fn transform<'py>(
         &self,
@@ -227,27 +232,26 @@ impl PyIsomapModel {
 }
 
 #[pyfunction]
-#[pyo3(signature=(data,n_components=2,n_neighbors=5,precomputed=false))]
+#[pyo3(signature=(data,n_components=2,n_neighbors=5,precomputed=false,callback=None))]
 fn _spectral_fit_transform<'py>(
     py: Python<'py>,
     data: PyReadonlyArray2<'py, f64>,
     n_components: usize,
     n_neighbors: usize,
     precomputed: bool,
+    callback: Option<Py<PyAny>>,
 ) -> PyResult<SpectralTuple<'py>> {
     let owned = data.as_array().to_owned();
-    let model = py
-        .detach(|| {
-            let params = raso::projection::manifold::SpectralEmbedding::new()
-                .n_components(n_components)
-                .n_neighbors(n_neighbors);
-            if precomputed {
-                params.fit_affinity(owned.view())
-            } else {
-                params.fit(owned.view())
-            }
-        })
-        .map_err(value_error)?;
+    let params = raso::projection::manifold::SpectralEmbedding::new()
+        .n_components(n_components)
+        .n_neighbors(n_neighbors);
+    let model = observed(py, callback, |watch| {
+        if precomputed {
+            params.fit_affinity_with(owned.view(), watch)
+        } else {
+            params.fit_with(owned.view(), watch)
+        }
+    })?;
     let eigenvalues = model.eigenvalues().to_owned().into_pyarray(py);
     let affinity = model.affinity().to_owned().into_pyarray(py);
     let laplacian = model.normalized_laplacian().to_owned().into_pyarray(py);
@@ -266,7 +270,7 @@ type SpectralTuple<'py> = (
     Bound<'py, PyArray2<f64>>,
 );
 #[pyfunction]
-#[pyo3(signature=(data,n_components=2,n_neighbors=10,n_iter=450,learning_rate=1.0,mn_ratio=0.5,fp_ratio=2.0,random_state=0,apply_pca=true,init="pca",num_iters=None))]
+#[pyo3(signature=(data,n_components=2,n_neighbors=10,n_iter=450,learning_rate=1.0,mn_ratio=0.5,fp_ratio=2.0,random_state=0,apply_pca=true,init="pca",num_iters=None,callback=None))]
 #[allow(clippy::too_many_arguments)]
 fn _pacmap_fit_transform<'py>(
     py: Python<'py>,
@@ -281,6 +285,7 @@ fn _pacmap_fit_transform<'py>(
     apply_pca: bool,
     init: &str,
     num_iters: Option<[usize; 3]>,
+    callback: Option<Py<PyAny>>,
 ) -> PyResult<PacmapTuple<'py>> {
     let init = match init {
         "pca" => raso::projection::pacmap::PacmapInit::Pca,
@@ -300,21 +305,19 @@ fn _pacmap_fit_transform<'py>(
         }
     };
     let owned = data.as_array().to_owned();
-    let model = py
-        .detach(|| {
-            raso::projection::pacmap::Pacmap::new()
-                .n_components(n_components)
-                .n_neighbors(n_neighbors)
-                .num_iters(phases)
-                .learning_rate(learning_rate)
-                .mn_ratio(mn_ratio)
-                .fp_ratio(fp_ratio)
-                .random_state(random_state)
-                .apply_pca(apply_pca)
-                .init(init)
-                .fit(owned.view())
-        })
-        .map_err(value_error)?;
+    let params = raso::projection::pacmap::Pacmap::new()
+        .n_components(n_components)
+        .n_neighbors(n_neighbors)
+        .num_iters(phases)
+        .learning_rate(learning_rate)
+        .mn_ratio(mn_ratio)
+        .fp_ratio(fp_ratio)
+        .random_state(random_state)
+        .apply_pca(apply_pca)
+        .init(init);
+    let model = observed(py, callback, |watch| params.fit_with(owned.view(), watch))?;
+    let n_iter = model.n_iter();
+    let stopped_early = model.stopped_early();
     let pairs = model.pairs();
     let neighbors = pairs.neighbors().to_owned().into_pyarray(py);
     let mid_near = pairs.mid_near().to_owned().into_pyarray(py);
@@ -324,14 +327,19 @@ fn _pacmap_fit_transform<'py>(
         neighbors,
         mid_near,
         further,
+        n_iter,
+        stopped_early,
     ))
 }
-/// Embedding, then the neighbour, mid-near and further pairs as `(m, 2)` index arrays.
+/// Embedding, the neighbour, mid-near and further pairs as `(m, 2)` index
+/// arrays, the iterations run, and whether a callback stopped the fit early.
 type PacmapTuple<'py> = (
     Bound<'py, PyArray2<f64>>,
     Bound<'py, PyArray2<usize>>,
     Bound<'py, PyArray2<usize>>,
     Bound<'py, PyArray2<usize>>,
+    usize,
+    bool,
 );
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySvdModel>()?;

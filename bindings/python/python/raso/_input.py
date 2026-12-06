@@ -385,7 +385,7 @@ def _to_array(value: object, name: str) -> np.ndarray:
 def _kind_error(kind: str, name: str) -> ValueError:
     if kind == "c":
         return ValueError(_COMPLEX + _where(name))
-    if kind == "U":
+    if kind in "UT":  # T: NumPy 2's variable-width StringDType
         return ValueError(_STRINGS + _where(name))
     if kind == "S":
         return ValueError(_BYTES + _where(name))
@@ -507,7 +507,7 @@ def as_2d_f64(X: ArrayLike, name: str = "X") -> NDArray[np.float64]:
     """Return ``X`` as a contiguous 2-D float64 array, or raise ``ValueError``."""
     arr = as_f64(X, name)
     if arr.ndim != _MATRIX_DIMENSIONS:
-        raise ValueError(f"Expected a 2D array, got shape {arr.shape}")
+        raise ValueError(f"Expected a 2D array{_where(name)}, got shape {arr.shape}")
     return arr
 
 

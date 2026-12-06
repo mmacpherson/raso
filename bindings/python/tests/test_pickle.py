@@ -57,7 +57,8 @@ ids = lambda cls: cls.__name__  # noqa: E731
 
 def test_the_lists_cover_every_estimator() -> None:
     names = {cls.__name__ for cls in (*PLAIN, *NATIVE)}
-    assert names == set(raso.__all__)
+    progress = {"Interrupted", "PhaseName", "Progress", "ProgressCallback"}
+    assert names == set(raso.__all__) - progress
 
 
 @pytest.mark.parametrize("cls", [*PLAIN, *NATIVE], ids=ids)

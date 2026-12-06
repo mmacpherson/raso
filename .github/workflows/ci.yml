@@ -297,7 +297,7 @@ jobs:
       run: |
         uvx maturin build --release --locked --out wheels
         uv run --isolated --no-project --python "${{ matrix.python }}" \
-          --with wheels/*.whl --with pytest --with scikit-learn --with pandas --with polars --with pyarrow pytest tests/
+          --with wheels/*.whl --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest tests/
 
   macos:
     name: macOS (Rust tests + Python 3.14)
@@ -324,7 +324,7 @@ jobs:
       run: |
         uvx maturin build --release --locked --out wheels
         uv run --isolated --no-project --python 3.14 \
-          --with wheels/*.whl --with pytest --with scikit-learn --with pandas --with polars --with pyarrow pytest tests/
+          --with wheels/*.whl --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest tests/
 
   sdist:
     name: Python sdist (build, twine check, isolated install)
@@ -382,7 +382,7 @@ jobs:
           echo "=== Testing wheel on Python $py ==="
           RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --python "$py" \
             --with bindings/python/dist/*.whl --with pytest --with scikit-learn \
-            --with pandas --with polars --with pyarrow pytest bindings/python/tests/
+            --with pandas --with polars --with pyarrow --with tqdm pytest bindings/python/tests/
         done
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
       with:

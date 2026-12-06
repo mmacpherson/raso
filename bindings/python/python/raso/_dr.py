@@ -6,13 +6,15 @@ PCA, PPCA, TruncatedSVD, KernelPCA, Isomap and UMAP transform unseen samples.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
-from typing import TYPE_CHECKING, Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ._input import as_2d_f64, fitted_value
+from ._progress import ProgressCallback, fitting
 from ._raso import (
     _IsomapModel,
     _KernelModel,
@@ -30,6 +32,99 @@ Metric = Literal["euclidean", "cosine", "manhattan"]
 
 if TYPE_CHECKING:
     from sklearn.utils import Tags
+
+
+_MISSING = object()
+
+
+def _data_descriptors(cls: type, fitted: dict[str, object]) -> list[str]:
+    """Return the fitted names that ``cls`` defines as data descriptors.
+
+    Python's own rule: the first class in the MRO that defines the name
+    decides, and a data descriptor is one whose type has ``__set__`` or
+    ``__delete__`` (a slot, a property).
+    """
+    found = []
+    for name in fitted:
+        for klass in cls.__mro__:
+            attribute = vars(klass).get(name, _MISSING)
+            if attribute is _MISSING:
+                continue
+            kind = type(attribute)
+            if hasattr(kind, "__set__") or hasattr(kind, "__delete__"):
+                found.append(name)
+            break
+    return found
+
+
+def _set_one_by_one(
+    obj: object, values: dict[str, object], done: list[tuple[str, object]]
+) -> None:
+    """Set ``values`` through ``setattr``, in order.
+
+    Each name is recorded in ``done`` with the value it held *before* its
+    setter runs, so a setter that stores and then raises, or a signal that
+    lands just after it, is still rolled back. ``done`` also holds every
+    replaced value until publication is complete.
+    """
+    for name, value in values.items():
+        try:
+            previous = getattr(obj, name)
+        except Exception:
+            previous = _MISSING
+        done.append((name, previous))
+        setattr(obj, name, value)
+
+
+def _restore(obj: object, done: list[tuple[str, object]], error: BaseException) -> None:
+    """Put back every name in ``done``, last first, through ``setattr``.
+
+    Best effort: a restore that raises does not stop the others; each such
+    failure is attached to ``error``, the publication's own error, as a note.
+    """
+    for name, previous in reversed(done):
+        try:
+            if previous is _MISSING:
+                if hasattr(obj, name):
+                    delattr(obj, name)
+            else:
+                setattr(obj, name, previous)
+        except Exception as failure:  # keep restoring the rest
+            _note(error, name, failure)
+
+
+def _note(error: BaseException, name: str, failure: Exception) -> None:
+    """Attach a failed restore to ``error``, if that can be done at all.
+
+    Diagnostics are best effort too: a failure whose message cannot be
+    shown, or an error that refuses notes, never stops the remaining
+    restores and never replaces ``error``.
+    """
+    kind = type(failure).__name__
+    try:
+        detail = f"{kind}: {failure}"
+    except Exception:  # a __str__ that raises
+        detail = f"{kind} (its message could not be shown)"
+    # An error that refuses notes keeps its own message.
+    with contextlib.suppress(Exception):
+        error.add_note(
+            f"raso: restoring {name!r} after the failed publication also failed: "
+            f"{detail}"
+        )
+
+
+def _changing(state: dict[str, object], plain: dict[str, object]) -> list[str]:
+    """Return the names that updating ``state`` with ``plain`` would change.
+
+    A function of its own, not a comprehension inside ``_publish``'s ``try``:
+    Sonnet found that on CPython 3.14 and 3.15 an exception raised by a signal
+    handler at the backward jump of a loop or inlined comprehension written
+    directly inside a ``try`` is not caught by that ``try`` (3.11 catches it),
+    while the same loop in a called function is. This is CPython issue
+    130279 (https://github.com/python/cpython/issues/130279): the loop's
+    backward jump can sit outside the ``try``'s exception-table range.
+    """
+    return [k for k in plain if state.get(k, _MISSING) is not plain[k]]
 
 
 class _Estimator:
@@ -60,6 +155,73 @@ class _Estimator:
     def _input(self, X: ArrayLike) -> NDArray[np.float64]:
         return as_2d_f64(X)
 
+    def _publish(self, fitted: dict[str, object]) -> None:
+        """Commit a fit's attributes; always a fit's last step.
+
+        For an ordinary estimator every fitted attribute lives in the
+        instance dict and is published by one ``dict.update``, while this
+        method holds a reference to every value it replaces: no old value is
+        destroyed during the update, so a finaliser (``__del__``) of one runs
+        only afterwards, when the estimator is entirely new. At every point
+        where Python code can run in the fitting thread, the estimator is all
+        old or all new.
+
+        A subclass's own hooks are honoured: a fitted name that resolves to a
+        data descriptor on the class (a slot, a property) goes through its
+        setter, and if the class overrides ``__setattr__``, every fitted name
+        goes through ``setattr``. Those run one at a time, before the dict
+        update. If anything raises (a setter, or a signal) before the dict
+        update has happened, every name already attempted is restored through
+        the same setters and the error propagates: the estimator is all old.
+        Once the dict update has happened, the fit is committed. Restoration
+        is best effort; see ``_restore``.
+        """
+        if type(self).__setattr__ is not object.__setattr__:
+            own = list(fitted)
+        else:
+            own = _data_descriptors(type(self), fitted)
+        plain = {k: v for k, v in fitted.items() if k not in own}
+        state = getattr(self, "__dict__", None)
+        if plain and state is None:
+            # Refuse before any setter runs, so nothing has changed.
+            name = next(iter(plain))
+            msg = f"{type(self).__name__!r} object has no __dict__ to hold {name!r}"
+            raise AttributeError(msg)
+        # The commit point is the dict update, judged by the names it will
+        # change, listed after the setters (one of them may have written into
+        # the dict) and just before it: before the update at least one still
+        # holds its old value, after it all hold their new ones. If it changes
+        # none (every value already there, as a small int, None or a reused
+        # array can be), the dict is the same either way, and rolling back is
+        # always consistent.
+        changing: list[str] = []
+        hooked = {k: fitted[k] for k in own}
+        # Hold every replaced value until publication is complete, so that no
+        # finaliser can run part way through it and see a mix. ``done`` holds
+        # those replaced through setters.
+        replaced: list[object] = []
+        done: list[tuple[str, object]] = []
+        try:
+            if own:
+                _set_one_by_one(self, hooked, done)
+            if plain and state is not None:
+                changing = _changing(state, plain)
+                replaced.extend(state[k] for k in plain if k in state)
+                state.update(plain)
+        except BaseException as error:
+            # Committed once the dict holds every new value it was to change;
+            # otherwise undo the setters.
+            updated = (
+                bool(changing)
+                and state is not None
+                and all(state.get(k, _MISSING) is plain[k] for k in changing)
+            )
+            if not updated:
+                _restore(self, done, error)
+            raise
+        # Finalisers of replaced values run here, when publication is complete.
+        del replaced, done
+
     def _fitted(self) -> None:
         # With scikit-learn installed this raises its NotFittedError, which
         # subclasses ValueError and AttributeError; without it, ValueError.
@@ -74,16 +236,53 @@ class _Estimator:
 
 
 class _Transformer(_Estimator):
-    """An estimator whose ``fit`` is its ``fit_transform``."""
+    """A transformer: a fit is a transaction that publishes at its end.
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the embedding; implemented by each estimator."""
+    ``fit`` computes the new fitted attributes and publishes them in one
+    step. ``fit_transform`` also computes its result from the new model
+    before publishing, so if anything fails, nothing is committed.
+    ``callback`` is called with a :class:`raso.Progress` at each checkpoint
+    of the fit; see :mod:`raso` for the contract.
+    """
+
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
+        """Fit and return the new fitted attributes; implemented by each estimator."""
         raise NotImplementedError
 
-    def fit(self, X: ArrayLike, y: object = None) -> Self:
+    def _fitted_output(
+        self, arr: NDArray[np.float64], fitted: dict[str, object]
+    ) -> NDArray[np.float64]:
+        """``fit_transform``'s result, from the new, not yet published fit."""
+        return cast("NDArray[np.float64]", fitted["embedding_"])
+
+    def fit(
+        self,
+        X: ArrayLike,
+        y: object = None,
+        *,
+        callback: ProgressCallback | None = None,
+    ) -> Self:
         """Fit to ``X``; ``y`` is ignored."""
-        self.fit_transform(X, y)
+        with fitting(self, callback):
+            self._publish(self._fit(self._input(X), callback))
         return self
+
+    def fit_transform(
+        self,
+        X: ArrayLike,
+        y: object = None,
+        *,
+        callback: ProgressCallback | None = None,
+    ) -> NDArray[np.float64]:
+        """Fit to ``X`` and return the result for ``X``; ``y`` is ignored."""
+        with fitting(self, callback):
+            arr = self._input(X)
+            fitted = self._fit(arr, callback)
+            out = self._fitted_output(arr, fitted)
+            self._publish(fitted)
+        return out
 
     def __sklearn_tags__(self) -> Tags:
         """Describe the estimator to scikit-learn."""
@@ -113,18 +312,28 @@ class TruncatedSVD(_Transformer):
     def __init__(self, *, n_components: int = 2) -> None:
         self.n_components = n_components
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the embedding; ``y`` is ignored."""
-        arr = self._input(X)
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         model = _SvdModel(n_components=self.n_components)
-        scores = model.fit_transform(arr)
-        self._model = model
-        self.components_ = fitted_value(model.components())
-        self.singular_values_ = fitted_value(model.singular_values())
-        self.explained_variance_ = fitted_value(model.explained_variance())
-        self.explained_variance_ratio_ = fitted_value(model.explained_variance_ratio())
-        self.n_features_in_ = arr.shape[1]
-        return scores
+        model.fit(arr, callback)
+        components = fitted_value(model.components())
+        singular_values = fitted_value(model.singular_values())
+        explained_variance = fitted_value(model.explained_variance())
+        ratio = fitted_value(model.explained_variance_ratio())
+        return {
+            "_model": model,
+            "components_": components,
+            "singular_values_": singular_values,
+            "explained_variance_": explained_variance,
+            "explained_variance_ratio_": ratio,
+            "n_features_in_": arr.shape[1],
+        }
+
+    def _fitted_output(
+        self, arr: NDArray[np.float64], fitted: dict[str, object]
+    ) -> NDArray[np.float64]:
+        return fitted["_model"].transform(arr)  # ty: ignore[missing-attribute]
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
         """Project ``X`` with the fitted model."""
@@ -162,9 +371,9 @@ class KernelPCA(_Transformer):
         self.degree = degree
         self.coef0 = coef0
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the embedding; ``y`` is ignored."""
-        arr = self._input(X)
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         gamma = 1.0 / max(1, arr.shape[1]) if self.gamma is None else self.gamma
         model = _KernelModel(
             n_components=self.n_components,
@@ -173,12 +382,15 @@ class KernelPCA(_Transformer):
             degree=self.degree,
             coef0=self.coef0,
         )
-        scores = model.fit_transform(arr)
-        self._model = model
-        self.eigenvalues_ = fitted_value(model.eigenvalues())
-        self.embedding_ = scores
-        self.n_features_in_ = arr.shape[1]
-        return scores
+        model.fit(arr, callback)
+        eigenvalues = fitted_value(model.eigenvalues())
+        embedding = fitted_value(model.embedding())
+        return {
+            "_model": model,
+            "eigenvalues_": eigenvalues,
+            "embedding_": embedding,
+            "n_features_in_": arr.shape[1],
+        }
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
         """Project ``X`` with the fitted model."""
@@ -222,26 +434,28 @@ class SpectralEmbedding(_Transformer):
         self.n_neighbors = n_neighbors
         self.affinity = affinity
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the embedding; ``y`` is ignored."""
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         if self.affinity not in ("nearest_neighbors", "precomputed"):
             raise ValueError(
                 f"unknown affinity {self.affinity!r} "
                 "(expected 'nearest_neighbors' or 'precomputed')"
             )
-        arr = self._input(X)
         scores, eigenvalues, affinity, laplacian = _spectral_fit_transform(
             arr,
             n_components=self.n_components,
             n_neighbors=self.n_neighbors,
             precomputed=self.affinity == "precomputed",
+            callback=callback,
         )
-        self.embedding_ = scores
-        self.eigenvalues_ = eigenvalues
-        self.affinity_matrix_ = affinity
-        self.normalized_laplacian_ = laplacian
-        self.n_features_in_ = arr.shape[1]
-        return scores
+        return {
+            "embedding_": scores,
+            "eigenvalues_": eigenvalues,
+            "affinity_matrix_": affinity,
+            "normalized_laplacian_": laplacian,
+            "n_features_in_": arr.shape[1],
+        }
 
     def __sklearn_tags__(self) -> Tags:
         """Describe the estimator to scikit-learn; precomputed input is pairwise."""
@@ -271,19 +485,23 @@ class Isomap(_Transformer):
         self.n_components = n_components
         self.n_neighbors = n_neighbors
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the embedding; ``y`` is ignored."""
-        arr = self._input(X)
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         model = _IsomapModel(
             n_components=self.n_components, n_neighbors=self.n_neighbors
         )
-        scores = model.fit_transform(arr)
-        self._model = model
-        self.embedding_ = scores
-        self.eigenvalues_ = fitted_value(model.eigenvalues())
-        self.dist_matrix_ = fitted_value(model.geodesic_distances())
-        self.n_features_in_ = arr.shape[1]
-        return scores
+        model.fit(arr, callback)
+        embedding = fitted_value(model.embedding())
+        eigenvalues = fitted_value(model.eigenvalues())
+        dist_matrix = fitted_value(model.geodesic_distances())
+        return {
+            "_model": model,
+            "embedding_": embedding,
+            "eigenvalues_": eigenvalues,
+            "dist_matrix_": dist_matrix,
+            "n_features_in_": arr.shape[1],
+        }
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
         """Project ``X`` with the fitted model."""
@@ -330,6 +548,8 @@ class PaCMAP(_Transformer):
     """
 
     embedding_: NDArray[np.float64]
+    n_iter_: int
+    stopped_early_: bool
     pair_neighbors_: NDArray[np.uintp]
     pair_mid_near_: NDArray[np.uintp]
     pair_further_: NDArray[np.uintp]
@@ -359,19 +579,24 @@ class PaCMAP(_Transformer):
         self.init = init
         self.num_iters = num_iters
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the embedding; ``y`` is ignored."""
-        arr = self._input(X)
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         params = self.get_params()
         if self.num_iters is not None:
             params["num_iters"] = self._phases(self.num_iters)
-        scores, neighbors, mid_near, further = _pacmap_fit_transform(arr, **params)
-        self.embedding_ = scores
-        self.pair_neighbors_ = neighbors
-        self.pair_mid_near_ = mid_near
-        self.pair_further_ = further
-        self.n_features_in_ = arr.shape[1]
-        return scores
+        scores, neighbors, mid_near, further, n_iter, stopped = _pacmap_fit_transform(
+            arr, **params, callback=callback
+        )
+        return {
+            "embedding_": scores,
+            "n_iter_": n_iter,
+            "stopped_early_": stopped,
+            "pair_neighbors_": neighbors,
+            "pair_mid_near_": mid_near,
+            "pair_further_": further,
+            "n_features_in_": arr.shape[1],
+        }
 
     @staticmethod
     def _phases(value: object) -> tuple[int, int, int]:
@@ -400,29 +625,28 @@ class PCA(_Transformer):
     def __init__(self, *, n_components: int = 2) -> None:
         self.n_components = n_components
 
-    def _sync(self, model: _PcaModel, arr: NDArray[np.float64]) -> None:
-        self._model = model
-        self.components_ = fitted_value(model.components())
-        self.mean_ = fitted_value(model.mean())
-        self.explained_variance_ = fitted_value(model.explained_variance())
-        self.explained_variance_ratio_ = fitted_value(model.explained_variance_ratio())
-        self.n_features_in_ = arr.shape[1]
-
-    def fit(self, X: ArrayLike, y: object = None) -> PCA:
-        """Fit the model to ``X``; ``y`` is ignored."""
-        arr = self._input(X)
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         model = _PcaModel(n_components=self.n_components)
-        model.fit(arr)
-        self._sync(model, arr)
-        return self
+        model.fit(arr, callback)
+        components = fitted_value(model.components())
+        mean = fitted_value(model.mean())
+        explained_variance = fitted_value(model.explained_variance())
+        ratio = fitted_value(model.explained_variance_ratio())
+        return {
+            "_model": model,
+            "components_": components,
+            "mean_": mean,
+            "explained_variance_": explained_variance,
+            "explained_variance_ratio_": ratio,
+            "n_features_in_": arr.shape[1],
+        }
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the low-dimensional result; ``y`` is ignored."""
-        arr = self._input(X)
-        model = _PcaModel(n_components=self.n_components)
-        scores = model.fit_transform(arr)
-        self._sync(model, arr)
-        return scores
+    def _fitted_output(
+        self, arr: NDArray[np.float64], fitted: dict[str, object]
+    ) -> NDArray[np.float64]:
+        return fitted["_model"].transform(arr)  # ty: ignore[missing-attribute]
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
         """Project ``X`` with the fitted model."""
@@ -447,7 +671,9 @@ class PPCA(_Transformer):
     (``"converged"``, ``"stalled"`` or ``"max_iter"``), ``converged_``,
     ``n_iter_`` (zero for the closed form) and ``log_likelihood_history_``
     report how the fit ended; an EM fit that reached ``max_iter`` returns its
-    last accepted parameters with ``converged_`` false.
+    last accepted parameters with ``converged_`` false. ``stopped_early_`` is
+    true when a callback stopped the fit; ``stop_reason_`` is then
+    ``"stopped"`` if EM would have continued, or the reason it had reached.
 
     Covariance and noise use divisor ``n`` (maximum likelihood), whereas
     ``PCA`` uses ``n - 1``, as do scikit-learn's PCA and MultivariateStats.jl's
@@ -462,6 +688,7 @@ class PPCA(_Transformer):
     noise_variance_: float
     solver_used_: str
     stop_reason_: str
+    stopped_early_: bool
     converged_: bool
     n_iter_: int
     log_likelihood_history_: NDArray[np.float64]
@@ -491,33 +718,28 @@ class PPCA(_Transformer):
             solver=self.solver,
         )
 
-    def _sync(self, model: _PpcaModel, arr: NDArray[np.float64]) -> None:
-        self._model = model
-        self.components_ = fitted_value(model.components())
-        self.mean_ = fitted_value(model.mean())
-        self.noise_variance_ = fitted_value(model.noise_variance())
-        self.solver_used_ = fitted_value(model.solver_used())
-        self.stop_reason_ = fitted_value(model.stop_reason())
-        self.converged_ = fitted_value(model.converged())
-        self.n_iter_ = fitted_value(model.n_iter())
-        self.log_likelihood_history_ = fitted_value(model.log_likelihood_history())
-        self.n_features_in_ = arr.shape[1]
-
-    def fit(self, X: ArrayLike, y: object = None) -> PPCA:
-        """Fit the model to ``X``; ``y`` is ignored."""
-        arr = self._input(X)
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         model = self._new_model()
-        model.fit(arr)
-        self._sync(model, arr)
-        return self
+        model.fit(arr, callback)
+        fitted = {
+            "components_": fitted_value(model.components()),
+            "mean_": fitted_value(model.mean()),
+            "noise_variance_": fitted_value(model.noise_variance()),
+            "solver_used_": fitted_value(model.solver_used()),
+            "stop_reason_": fitted_value(model.stop_reason()),
+            "stopped_early_": fitted_value(model.stopped_early()),
+            "converged_": fitted_value(model.converged()),
+            "n_iter_": fitted_value(model.n_iter()),
+            "log_likelihood_history_": fitted_value(model.log_likelihood_history()),
+        }
+        return {**fitted, "_model": model, "n_features_in_": arr.shape[1]}
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the posterior latent means; ``y`` is ignored."""
-        arr = self._input(X)
-        model = self._new_model()
-        latent = model.fit_transform(arr)
-        self._sync(model, arr)
-        return latent
+    def _fitted_output(
+        self, arr: NDArray[np.float64], fitted: dict[str, object]
+    ) -> NDArray[np.float64]:
+        return fitted["_model"].transform(arr)  # ty: ignore[missing-attribute]
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
         """Project ``X`` with the fitted model."""
@@ -550,23 +772,25 @@ class MDS(_Transformer):
         self.n_components = n_components
         self.dissimilarity = dissimilarity
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the low-dimensional result; ``y`` is ignored."""
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         if self.dissimilarity not in ("euclidean", "precomputed"):
             raise ValueError(
                 f"unknown dissimilarity {self.dissimilarity!r} "
                 "(expected 'euclidean' or 'precomputed')"
             )
-        arr = self._input(X)
         emb, evals = _mds_fit_transform(
             arr,
             n_components=self.n_components,
             precomputed=self.dissimilarity == "precomputed",
+            callback=callback,
         )
-        self.embedding_ = emb
-        self.eigenvalues_ = evals
-        self.n_features_in_ = arr.shape[1]
-        return emb
+        return {
+            "embedding_": emb,
+            "eigenvalues_": evals,
+            "n_features_in_": arr.shape[1],
+        }
 
     def __sklearn_tags__(self) -> Tags:
         """Describe the estimator to scikit-learn; precomputed input is pairwise."""
@@ -599,6 +823,8 @@ class TSNE(_Transformer):
 
     embedding_: NDArray[np.float64]
     kl_divergence_: float
+    n_iter_: int
+    stopped_early_: bool
 
     def __init__(
         self,
@@ -623,8 +849,9 @@ class TSNE(_Transformer):
         self.metric = metric
         self.random_state = random_state
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit to ``X`` and return the low-dimensional result; ``y`` is ignored."""
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         if isinstance(self.init, str):
             if self.init != "random":
                 raise ValueError(
@@ -633,8 +860,7 @@ class TSNE(_Transformer):
             init = None
         else:
             init = as_2d_f64(self.init, "init")
-        arr = self._input(X)
-        emb, kl = _tsne_fit_transform(
+        emb, kl, n_iter, stopped = _tsne_fit_transform(
             arr,
             n_components=self.n_components,
             perplexity=self.perplexity,
@@ -645,11 +871,15 @@ class TSNE(_Transformer):
             metric=self.metric,
             random_state=self.random_state,
             init=init,
+            callback=callback,
         )
-        self.embedding_ = emb
-        self.kl_divergence_ = kl
-        self.n_features_in_ = arr.shape[1]
-        return emb
+        return {
+            "embedding_": emb,
+            "kl_divergence_": kl,
+            "n_iter_": n_iter,
+            "stopped_early_": stopped,
+            "n_features_in_": arr.shape[1],
+        }
 
 
 class UMAP(_Transformer):
@@ -678,6 +908,8 @@ class UMAP(_Transformer):
 
     embedding_: NDArray[np.float64]
     init_used_: str
+    stopped_early_: bool
+    n_epochs_run_: int
     _model: _UmapModel
 
     def __init__(
@@ -719,16 +951,22 @@ class UMAP(_Transformer):
             init=self.init,
         )
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Fit the UMAP model to ``X`` and return the embedding; ``y`` is ignored."""
-        arr = self._input(X)
+    def _fit(
+        self, arr: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         model = self._new_model()
-        emb = model.fit_transform(arr)
-        self._model = model
-        self.embedding_ = emb
-        self.init_used_ = fitted_value(model.init_used())
-        self.n_features_in_ = arr.shape[1]
-        return emb
+        model.fit(arr, callback)
+        embedding = fitted_value(model.embedding())
+        init_used = fitted_value(model.init_used())
+        stopped = fitted_value(model.stopped_early())
+        return {
+            "_model": model,
+            "embedding_": embedding,
+            "init_used_": init_used,
+            "stopped_early_": stopped,
+            "n_epochs_run_": fitted_value(model.n_epochs_run()),
+            "n_features_in_": arr.shape[1],
+        }
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
         """Project new points ``X`` into the fitted embedding space."""

@@ -66,7 +66,9 @@ FACTORIES = {
 
 def test_the_factories_cover_every_estimator() -> None:
     estimators = {
-        name for name in raso.__all__ if isinstance(getattr(raso, name), type)
+        name
+        for name in raso.__all__
+        if isinstance(getattr(raso, name), type) and hasattr(getattr(raso, name), "fit")
     }
     assert set(FACTORIES) == estimators
 
@@ -152,6 +154,23 @@ def test_fit_rejects_and_fits_nothing(name: str, bad: str) -> None:
     assert not hasattr(est, "n_features_in_")
 
 
+@pytest.mark.parametrize("bad", list(BAD))
+@pytest.mark.parametrize("name", list(FACTORIES))
+def test_a_refused_fit_with_a_callback_registers_nothing(name: str, bad: str) -> None:
+    """On the progress path a refused X reaches no checkpoint, publishes nothing
+    and leaves no fit registered: the next fit of the same estimator runs."""
+    est = FACTORIES[name]()
+    calls: list[object] = []
+    method = "fit_predict" if hasattr(est, "fit_predict") else "fit_transform"
+    for entry in ("fit", method):
+        call = getattr(est, entry)
+        _check(lambda v, call=call: call(v, callback=calls.append), bad, X, est, "X")
+        assert not hasattr(est, "n_features_in_")
+    assert calls == []
+    est.fit(X, callback=calls.append)
+    assert est.n_features_in_ == X.shape[1]
+
+
 # --- Methods of a fitted estimator --------------------------------------------------
 
 METHODS = [
@@ -213,6 +232,7 @@ INITS = [
 ]
 
 
+@pytest.mark.filterwarnings("ignore:Explicit initial center position")
 @pytest.mark.parametrize("bad", list(BAD))
 @pytest.mark.parametrize(("name", "param", "value"), INITS)
 def test_initial_arrays_reject_and_name_the_parameter(
@@ -226,6 +246,13 @@ def test_initial_arrays_reject_and_name_the_parameter(
     assert type(caught.value) is ValueError
     assert f"(in {param})" in str(caught.value)
     assert not hasattr(est, "n_features_in_")
+    calls: list[object] = []
+    with pytest.raises(ValueError, match=message):
+        est.fit(X, callback=calls.append)
+    assert calls == []
+    assert not hasattr(est, "n_features_in_")
+    est.set_params(**{param: value}).fit(X, callback=calls.append)
+    assert est.n_features_in_ == X.shape[1]
 
 
 # --- Valid input converts exactly as before -----------------------------------------

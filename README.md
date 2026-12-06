@@ -168,6 +168,42 @@ let model = Umap::new().n_epochs(500).fit_with(x.view(), |p: &Progress| {
 - **Stopping:** before a usable model exists, `Break` returns the estimator's `Interrupted` error. Once t-SNE, UMAP, PaCMAP, k-means, Gaussian mixtures or EM-solved PPCA have completed a main-loop unit, `Break` returns the model at the last completed unit, with `stopped_early()` true; k-means and Gaussian mixtures return the best run so far. That candidate is finalized as usual (its final likelihood, KL divergence or reconstruction), and finalization may still return the estimator's ordinary numerical error; a stop never starts another restart or falls back to an earlier one. The other nine estimators always return `Interrupted`. A stop never turns into a fallback, such as UMAP's random start.
 - **No cost when unused:** `fit` takes the same path as before, and `fit_with` with an observer that always continues gives bit-identical results.
 
+In Python, `fit`, `fit_transform` and `fit_predict` take `callback=`, called with a `raso.Progress` (`segment`, `phase`, `step`, `total`, `total_kind`, `restart`, `objective`):
+
+```python
+from tqdm import tqdm
+
+with tqdm() as bar:
+
+    def on_progress(p: raso.Progress) -> None:
+        if p.phase == "optimization":
+            if p.step == 0:  # a new segment, such as k-means' next restart
+                bar.reset(total=p.total)
+            bar.n = p.step
+            bar.refresh()
+
+    model = raso.UMAP(n_epochs=500).fit(X, callback=on_progress)
+```
+
+Each segment opens with a `step == 0` event, so `bar.reset(total=p.total)` there starts the bar again when a fit has more than one segment, such as each restart of `KMeans` or `GaussianMixture`. To stop after a time budget:
+
+```python
+import time
+from typing import Literal
+
+deadline = time.monotonic() + 5.0
+
+def stop_after(p: raso.Progress) -> Literal["stop"] | None:
+    return "stop" if time.monotonic() >= deadline else None
+
+model = raso.UMAP(n_epochs=500).fit(X, callback=stop_after)
+```
+
+- **Return values are strict:** `None` continues, exactly `"stop"` stops, and anything else raises `TypeError` (so `lambda p: bar.update(1)`, which returns `True`, is an error rather than a silent stop). An `async def` callback is rejected before the fit starts.
+- **A stop before a usable model raises `raso.Interrupted`** (a `RuntimeError`); a stop after one returns it with `stopped_early_` true on `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA`. An exception raised in the callback propagates as itself.
+- **A fit commits only when it succeeds:** after any error, including a stop before a model, a callback or signal exception, or a failure computing `fit_transform`'s or `fit_predict`'s result, the estimator is exactly as it was. The new state is published in one step at the end, so a signal never leaves a mix of old and new attributes. Parameters are read once at the start, so `set_params` during a fit affects the next one. Refitting an estimator from inside its own fit raises `RuntimeError`.
+- **Ctrl-C** stops a fit on the main thread at its next checkpoint: signals are polled at most every 100 ms, which is a throttle, not a latency bound, since nothing is polled between checkpoints. A fit in another thread is not cancelled by Ctrl-C; return `"stop"` from a callback when a `threading.Event` is set instead. On Windows a console Ctrl-C reaches the fit the same way (Python's `SIGINT` handler, polled at checkpoints); the tests deliver it with `signal.raise_signal`, since a console Ctrl-C event cannot be sent to one process alone in CI.
+
 Python changes in 0.4:
 
 - **`GaussianMixture` seeds with 0 by default** (`random_state=None` meant seed 42 in 0.3.0), matching the Rust default. Pass `random_state=42` to reproduce a 0.3.0 fit. `KMeans` still uses 42.
@@ -186,7 +222,10 @@ Python changes in 0.4:
   - `PPCA`: `solver_used_`, `stop_reason_`, `converged_`, `n_iter_`, `log_likelihood_history_`;
   - `SpectralEmbedding`: `eigenvalues_`, `affinity_matrix_`, `normalized_laplacian_`;
   - `Isomap`: `dist_matrix_`;
-  - `PaCMAP`: `pair_neighbors_`, `pair_mid_near_`, `pair_further_`.
+  - `PaCMAP`: `pair_neighbors_`, `pair_mid_near_`, `pair_further_`, `n_iter_`;
+  - `TSNE`: `n_iter_`;
+  - `UMAP`: `n_epochs_run_` (epochs run: `n_epochs`, fewer if a callback stopped the fit, 0 when the graph has no edges);
+  - `stopped_early_` on `TSNE`, `UMAP`, `PaCMAP`, `KMeans`, `GaussianMixture` and `PPCA` (whose `stop_reason_` is then `"stopped"` if EM would have continued).
 
 ## Browser playground
 

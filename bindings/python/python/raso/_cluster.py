@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import numbers
 import warnings
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Literal, Self, cast
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ._dr import _Estimator
 from ._input import as_f64, fitted_value
+from ._progress import ProgressCallback, fitting
 from ._raso import (
     _AgglomerativeModel,
     _DbscanModel,
@@ -76,14 +77,41 @@ class _ClusterEstimator(_Estimator):
 
         return Tags(estimator_type="clusterer", target_tags=TargetTags(required=False))
 
-    def fit(self, X: ArrayLike, y: object = None) -> Self:
-        """Cluster ``X``; implemented by each estimator."""
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
+        """Fit and return the new fitted attributes; implemented by each estimator."""
         raise NotImplementedError
 
-    def fit_predict(self, X: ArrayLike, y: object = None) -> NDArray[np.int32]:
-        """Cluster ``X`` and return the labels."""
-        self.fit(X, y)
-        return self.labels_
+    def fit(
+        self,
+        X: ArrayLike,
+        y: object = None,
+        *,
+        callback: ProgressCallback | None = None,
+    ) -> Self:
+        """Cluster ``X``; ``y`` is ignored.
+
+        ``callback`` is called with a :class:`raso.Progress` at each checkpoint
+        of the fit; see :mod:`raso` for the contract.
+        """
+        with fitting(self, callback):
+            self._publish(self._fit(self._input(X), callback))
+        return self
+
+    def fit_predict(
+        self,
+        X: ArrayLike,
+        y: object = None,
+        *,
+        callback: ProgressCallback | None = None,
+    ) -> NDArray[np.int32]:
+        """Cluster ``X`` and return the labels, published with the fit."""
+        with fitting(self, callback):
+            fitted = self._fit(self._input(X), callback)
+            labels = cast("NDArray[np.int32]", fitted["labels_"])
+            self._publish(fitted)
+        return labels
 
 
 class KMeans(_ClusterEstimator):
@@ -96,6 +124,7 @@ class KMeans(_ClusterEstimator):
     cluster_centers_: NDArray[np.float64]
     inertia_: float
     n_iter_: int
+    stopped_early_: bool
     _model: _KMeansModel
 
     def __init__(
@@ -115,9 +144,9 @@ class KMeans(_ClusterEstimator):
         self.tol = tol
         self.random_state = random_state
 
-    def fit(self, X: ArrayLike, y: object = None) -> Self:
-        """Cluster ``X``; ``y`` is ignored."""
-        x = self._input(X)
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("n_clusters", "n_init", "max_iter")
         centers = None
         if isinstance(self.init, str):
@@ -132,7 +161,7 @@ class KMeans(_ClusterEstimator):
                     "Explicit initial center position passed: performing only one init "
                     f"in KMeans instead of n_init={self.n_init}.",
                     RuntimeWarning,
-                    stacklevel=2,
+                    stacklevel=3,
                 )
         m = _KMeansModel(
             self.n_clusters,
@@ -142,14 +171,21 @@ class KMeans(_ClusterEstimator):
             self.random_state,
             centers,
         )
-        m.fit(x)
-        self._model = m
-        self.labels_ = fitted_value(m.labels())
-        self.cluster_centers_ = fitted_value(m.cluster_centers())
-        self.inertia_ = fitted_value(m.inertia())
-        self.n_iter_ = fitted_value(m.n_iter())
-        self.n_features_in_ = x.shape[1]
-        return self
+        m.fit(x, callback)
+        labels = fitted_value(m.labels())
+        centers_ = fitted_value(m.cluster_centers())
+        inertia = fitted_value(m.inertia())
+        n_iter = fitted_value(m.n_iter())
+        stopped = fitted_value(m.stopped_early())
+        return {
+            "_model": m,
+            "labels_": labels,
+            "cluster_centers_": centers_,
+            "inertia_": inertia,
+            "n_iter_": n_iter,
+            "stopped_early_": stopped,
+            "n_features_in_": x.shape[1],
+        }
 
     def predict(self, X: ArrayLike) -> NDArray[np.int32]:
         """Return the nearest centre of each row of ``X``."""
@@ -161,9 +197,24 @@ class KMeans(_ClusterEstimator):
         self._fitted()
         return self._model.transform(self._input(X))
 
-    def fit_transform(self, X: ArrayLike, y: object = None) -> NDArray[np.float64]:
-        """Cluster ``X`` and return its distances to the centres."""
-        return self.fit(X, y).transform(X)
+    def fit_transform(
+        self,
+        X: ArrayLike,
+        y: object = None,
+        *,
+        callback: ProgressCallback | None = None,
+    ) -> NDArray[np.float64]:
+        """Cluster ``X`` and return its distances to the centres.
+
+        The distances come from the new model before it is published, so if
+        computing them fails, nothing is committed.
+        """
+        with fitting(self, callback):
+            x = self._input(X)
+            fitted = self._fit(x, callback)
+            distances = fitted["_model"].transform(x)  # ty: ignore[missing-attribute]
+            self._publish(fitted)
+        return distances
 
     def score(self, X: ArrayLike, y: object = None) -> float:
         """Return the negative inertia of ``X``."""
@@ -189,17 +240,21 @@ class DBSCAN(_ClusterEstimator):
         self.min_samples = min_samples
         self.metric = metric
 
-    def fit(self, X: ArrayLike, y: object = None) -> Self:
-        """Cluster ``X``; ``y`` is ignored."""
-        x = self._input(X)
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("min_samples")
         m = _DbscanModel(self.eps, self.min_samples, self.metric)
-        m.fit(x)
-        self.labels_ = fitted_value(m.labels())
-        self.core_sample_indices_ = fitted_value(m.core_sample_indices())
-        self.components_ = x[self.core_sample_indices_].copy()
-        self.n_features_in_ = x.shape[1]
-        return self
+        m.fit(x, callback)
+        labels = fitted_value(m.labels())
+        core = fitted_value(m.core_sample_indices())
+        components = x[core].copy()
+        return {
+            "labels_": labels,
+            "core_sample_indices_": core,
+            "components_": components,
+            "n_features_in_": x.shape[1],
+        }
 
 
 class AgglomerativeClustering(_ClusterEstimator):
@@ -226,20 +281,26 @@ class AgglomerativeClustering(_ClusterEstimator):
         self.linkage = linkage
         self.metric = metric
 
-    def fit(self, X: ArrayLike, y: object = None) -> Self:
-        """Cluster ``X``; ``y`` is ignored."""
-        x = self._input(X)
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("n_clusters")
         m = _AgglomerativeModel(self.n_clusters, self.linkage, self.metric)
-        m.fit(x)
-        self.labels_ = fitted_value(m.labels())
-        self.children_ = fitted_value(m.children())
-        self.distances_ = fitted_value(m.distances())
-        self.n_clusters_ = len(np.unique(self.labels_))
-        self.n_leaves_ = len(x)
-        self.n_connected_components_ = 1
-        self.n_features_in_ = x.shape[1]
-        return self
+        m.fit(x, callback)
+        labels = fitted_value(m.labels())
+        children = fitted_value(m.children())
+        distances = fitted_value(m.distances())
+        return {
+            "labels_": labels,
+            "children_": children,
+            "distances_": distances,
+            # Not np.unique: its first call imports numpy.ma, and a signal
+            # during that import could leave NumPy half imported.
+            "n_clusters_": len(set(labels.tolist())),
+            "n_leaves_": len(x),
+            "n_connected_components_": 1,
+            "n_features_in_": x.shape[1],
+        }
 
 
 class GaussianMixture(_ClusterEstimator):
@@ -271,6 +332,7 @@ class GaussianMixture(_ClusterEstimator):
     converged_: bool
     n_iter_: int
     lower_bound_: float
+    stopped_early_: bool
     _model: _GaussianMixtureModel
 
     def __init__(
@@ -298,9 +360,9 @@ class GaussianMixture(_ClusterEstimator):
         self.means_init = means_init
         self.precisions_init = precisions_init
 
-    def fit(self, X: ArrayLike, y: object = None) -> Self:
-        """Cluster ``X``; ``y`` is ignored."""
-        x = self._input(X)
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
         self._validate_counts("n_components", "n_init", "max_iter")
         weights = (
             None
@@ -329,17 +391,18 @@ class GaussianMixture(_ClusterEstimator):
             means,
             precisions,
         )
-        m.fit(x)
-        self._model = m
-        self.weights_ = fitted_value(m.weights())
-        self.means_ = fitted_value(m.means())
-        self.covariances_ = fitted_value(m.covariances())
-        self.converged_ = m.converged()
-        self.n_iter_ = fitted_value(m.n_iter())
-        self.lower_bound_ = fitted_value(m.lower_bound())
-        self.labels_ = m.predict(x)
-        self.n_features_in_ = x.shape[1]
-        return self
+        m.fit(x, callback)
+        fitted = {
+            "weights_": fitted_value(m.weights()),
+            "means_": fitted_value(m.means()),
+            "covariances_": fitted_value(m.covariances()),
+            "converged_": m.converged(),
+            "n_iter_": fitted_value(m.n_iter()),
+            "lower_bound_": fitted_value(m.lower_bound()),
+            "stopped_early_": fitted_value(m.stopped_early()),
+            "labels_": m.predict(x),
+        }
+        return {**fitted, "_model": m, "n_features_in_": x.shape[1]}
 
     def predict(self, X: ArrayLike) -> NDArray[np.int32]:
         """Return the most probable component of each row of ``X``."""
@@ -428,23 +491,23 @@ class HDBSCAN(_ClusterEstimator):
         self.cluster_selection_method = cluster_selection_method
         self.allow_single_cluster = allow_single_cluster
 
-    def fit(self, X: ArrayLike, y: object = None) -> HDBSCAN:
-        """Fit HDBSCAN to ``X``; ``y`` is ignored.
-
-        Populates ``labels_``, ``probabilities_`` and ``cluster_persistence_``.
-        """
-        arr = self._input(X)
+    def _fit(
+        self, x: NDArray[np.float64], callback: ProgressCallback | None
+    ) -> dict[str, object]:
+        """Populate ``labels_``, ``probabilities_`` and ``cluster_persistence_``."""
         labels, probs, persistence = _hdbscan_fit(
-            arr,
+            x,
             min_cluster_size=self.min_cluster_size,
             min_samples=self.min_samples,
             metric=self.metric,
             cluster_selection_epsilon=self.cluster_selection_epsilon,
             cluster_selection_method=self.cluster_selection_method,
             allow_single_cluster=self.allow_single_cluster,
+            callback=callback,
         )
-        self.labels_ = labels
-        self.probabilities_ = probs
-        self.cluster_persistence_ = persistence
-        self.n_features_in_ = arr.shape[1]
-        return self
+        return {
+            "labels_": labels,
+            "probabilities_": probs,
+            "cluster_persistence_": persistence,
+            "n_features_in_": x.shape[1],
+        }
