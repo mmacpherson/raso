@@ -46,6 +46,9 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   extension module. The metadata's licence is the SPDX expression `MIT AND BSD-2-Clause`, raso's MIT and the Rust
   `numpy` crate's BSD-2-Clause; the other crates are used under their MIT option. Building from the sdist needs maturin
   1.12 or later (#41).
+- JavaScript and TypeScript: `@mmacpherson/raso` declares its licence as `MIT AND Unicode-3.0`: the Rust
+  `unicode-ident` crate compiled into `raso_bg.wasm` is `(MIT OR Apache-2.0) AND Unicode-3.0`; every other crate is
+  used under its MIT option (#41).
 - `GaussianMixture::fit_predict` and `Hdbscan::fit_predict` (#27).
 - Initial parameters for k-means and Gaussian mixtures, `Tsne::initial_embedding`, `Tsne::early_exaggeration_iter`,
   `UmapInit`, `PpcaSolver` and `PpcaStop`, `PpcaModel::observation_mean`, and PaCMAP's `apply_pca` and `init` (#19).
