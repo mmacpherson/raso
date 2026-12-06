@@ -18,8 +18,9 @@ the type check (`make lint-python`, which CI runs) installs from it: it fails if
 that runs is the locked one. The tests do not use it; they take the newest releases of their dependencies. After
 changing the `dev` group run `uv lock` in `bindings/python`, and `uv lock --upgrade` to move the pins forward. The ty
 and ruff pre-commit hooks in `.pre-commit-config.yaml` pin their own versions; `make check-pins` (part of `make
-lint-python`) fails if ty's differs from the locked one or ruff's from the Makefile's. The Python sdist leaves the
-lockfile out (`make check-dist` checks).
+lint-python`) fails if ty's differs from the locked one or ruff's from its commands'. It compares the pins it finds
+and catches plain unpinned commands; it does not parse every way of writing one. The Python sdist leaves the lockfile
+out (`make check-dist` checks).
 
 ## Tests
 

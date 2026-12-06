@@ -106,6 +106,21 @@ class CheckToolPins(unittest.TestCase):
         files = {"Makefile": "# was uvx ruff@0.16.0\n" + MAKEFILE}
         self.assertEqual(pins.problems(LOCK, CONFIG, files), [])
 
+    def test_a_pin_in_a_comment_is_not_a_pin(self) -> None:
+        """Whole-line and trailing comments naming another version are skipped."""
+        makefile = "# was ruff@0.16.0\n" + MAKEFILE.replace(
+            "check .", "check . # formerly ruff@0.15.0", 1
+        )
+        self.assertEqual(pins.problems(LOCK, CONFIG, {"Makefile": makefile}), [])
+
+    def test_unpinned_forms_with_flags_or_quotes(self) -> None:
+        """`uvx --offline ruff` and `uvx "ruff"` are unpinned commands."""
+        for command in ("uvx --offline ruff check .", 'uvx "ruff" check .'):
+            files = {"Makefile": MAKEFILE + f"\t{command}\n"}
+            found = pins.problems(LOCK, CONFIG, files)
+            self.assertEqual(len(found), 1, command)
+            self.assertIn("without a version", found[0])
+
 
 if __name__ == "__main__":
     unittest.main()

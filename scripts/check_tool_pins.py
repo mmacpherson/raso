@@ -8,9 +8,11 @@ ty-pre-commit hook's `rev` under pre-commit. ruff is pinned as `ruff@X` or
 `ruff==X` wherever a command runs it (the Makefile, the workflows, local
 hooks) and in the ruff-pre-commit hook's `rev`. A Dependabot bump moves one
 place and not the other, so `make lint-python` runs this to fail on a
-difference. Every hook entry for a repository counts, a command that runs
+difference. Every hook entry for a repository counts, a plain command that runs
 ruff or ty without a version is an error (it cannot be compared), and
-comments are ignored. Errors are printed as GitHub annotations.
+comments are ignored. It compares the pins it finds and catches the plain
+unpinned forms; it does not parse every way of writing a command. Errors are
+printed as GitHub annotations.
 """
 
 from __future__ import annotations
@@ -60,16 +62,22 @@ def pins(files: dict[str, str], tool: str) -> tuple[dict[str, set[str]], list[st
     """Find the versions ``tool`` is pinned to, and the commands that run it unpinned.
 
     A pin is ``tool@X`` or ``tool==X``. A command is ``uvx``, ``uv tool run``,
-    ``pipx run`` or ``--with`` followed by the tool. Whole-line comments are
-    skipped.
+    ``pipx run`` or ``--with`` followed by the tool, possibly after option flags
+    that take no value and with the tool name quoted. Comments (whole-line and
+    trailing ``#``) are removed first. Other ways of writing a command are not
+    recognised.
     """
     pinned: dict[str, set[str]] = {}
     unpinned: list[str] = []
     spelled = re.compile(rf"(?<![\w.-]){tool}(?:@|==)([\w.]+)")
-    command = re.compile(rf"(?:uvx|tool run|pipx run|--with)\s+{tool}(?![\w.@=-])")
+    command = re.compile(
+        rf"(?:uvx|tool run|pipx run|--with)(?:\s+--?[\w-]+)*"
+        rf"\s+[\"']?{tool}[\"']?(?![\w.@=-])"
+    )
     for path, text in files.items():
-        for number, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith("#"):
+        for number, raw in enumerate(text.splitlines(), 1):
+            line = re.split(r"(?:^|\s)#", raw, maxsplit=1)[0]
+            if not line.strip():
                 continue
             for version in spelled.findall(line):
                 pinned.setdefault(path, set()).add(version)
