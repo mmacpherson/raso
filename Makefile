@@ -1,7 +1,8 @@
 default: test
 
 .PHONY: lint lint-python lint-msrv lint-doc lint-deny lint-python-binding semver test test-wasm test-python check-dist release-check \
-	fixtures fixtures-deps fixtures-check test-deep web-wasm test-web test-browser
+	fixtures fixtures-deps fixtures-check test-deep web-wasm test-web test-browser \
+	check-versions test-npm-pack
 
 lint: lint-python lint-msrv lint-doc lint-deny lint-python-binding
 	cargo fmt --all -- --check
@@ -49,7 +50,7 @@ lint-msrv:
 # third-party packages, so it is pointed at the throwaway environment's
 # site-packages.
 PY_TYPES = uv run --python 3.11 --isolated --no-project --with ty==1.0.0 --with numpy --with pytest --with scikit-learn
-lint-python:
+lint-python: check-versions
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .
 	cd bindings/python && $(PY_TYPES) sh -c 'ty check --extra-search-path "$$(python -c "import numpy, pathlib; print(pathlib.Path(numpy.__file__).parents[1])")"'
@@ -90,7 +91,7 @@ web-wasm:
 	cd bindings/wasm/js && bun install --frozen-lockfile && bun run build
 
 test-web: web-wasm
-	cd bindings/wasm/js && bun run check && bun run test
+	cd bindings/wasm/js && bun run check && bun run test && node scripts/tarball-test.mjs
 	cd web && bun install --frozen-lockfile && bun run check && bun test tests && bun run build
 
 # Drives the built demo in a browser. Needs node and Chromium: either
@@ -115,6 +116,18 @@ check-dist:
 	cd bindings/python && uvx maturin sdist --out dist
 	uvx twine check --strict bindings/python/dist/*.tar.gz
 	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest bindings/python/tests/
+
+# The crate, the Python package and the npm package carry one version; the
+# release workflow also checks it against the tag (scripts/check_versions.py).
+check-versions:
+	python3 -B scripts/check_versions.py
+	python3 -B scripts/test_check_versions.py
+
+# The npm package as it would be published: pack it offline, check its files,
+# dependencies and size budget, install it into a clean project and run the
+# README examples and a TypeScript consumer against it.
+test-npm-pack: web-wasm
+	cd bindings/wasm/js && node scripts/tarball-test.mjs
 
 # Pre-release check: run the full CI matrix (including macOS and all wheels)
 # on main (or REF=<branch>) and wait for it to pass before tagging.

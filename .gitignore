@@ -14,4 +14,6 @@
 /bindings/wasm/js/node_modules
 /bindings/wasm/js/dist
 /bindings/wasm/js/src/wasm
+/bindings/wasm/js/tests/probe-wasm
+/bindings/wasm/js/.tarball-test
 /bindings/wasm/js/*.tgz
