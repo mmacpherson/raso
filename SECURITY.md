@@ -21,6 +21,6 @@ Security fixes go into the latest released minor version. Before 1.0 that means 
 
 ## Scope
 
-raso computes on arrays its caller supplies; it reads no files and opens no network connections. Of interest are, for
+The numerical core computes on arrays its caller supplies; fitting reads no files and opens no network connections. (The JavaScript package's `init()` loads its `.wasm` file, by `fetch` in a browser and from disk in Node.) Of interest are, for
 example, memory exhaustion or a panic that a hostile but well-typed input can trigger, and problems in how the
 packages are built or published. A numerical result you believe is wrong is a normal bug: please open an issue.

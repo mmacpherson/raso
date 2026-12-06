@@ -107,11 +107,15 @@ In 0.3.0, `default-features = false` disables every algorithm; see [the migratio
 
 ### JavaScript and TypeScript (WebAssembly)
 
+```bash
+npm install @mmacpherson/raso
+```
+
 The package, `@mmacpherson/raso` in [bindings/wasm/js](bindings/wasm/js), is published on npm. It mirrors the Rust API: each estimator has `fit(x, options)`, which returns a model to free, plus a one-shot
 `fitTransform` or `fitPredict`. Data is a row-major `{ data, rows, cols }` matrix (a `Float32Array` or nested arrays are
 converted), options are camelCase objects whose omitted fields keep the Rust defaults, and every error the binding
 raises is a `RasoError` with a stable `code`. The package's own README,
-[bindings/wasm/js/README.md](bindings/wasm/js/README.md), is the page npm will show.
+[bindings/wasm/js/README.md](bindings/wasm/js/README.md), is the package page on [npm](https://www.npmjs.com/package/@mmacpherson/raso).
 
 ```ts
 import { init, Umap, Hdbscan } from "@mmacpherson/raso";
@@ -130,7 +134,7 @@ released when it is garbage collected, but collection may come late or not at al
 `Model` is the type of any fitted model.
 
 Fits are synchronous and single-threaded, so run large ones in a Web Worker, as the demo does. After a Rust panic (a
-WebAssembly trap), the module is unusable and every call throws `RasoError` code `Poisoned`; start a fresh worker. A seed reproduces a layout on the same platform, not between the browser and native code; see
+WebAssembly trap), the module is unusable and every call that enters WebAssembly throws `RasoError` code `Poisoned`; `isReady()`, `isPoisoned()`, a model's `disposed` and `free()` stay usable, and a freed model throws `Disposed` first. Start a fresh worker. A seed reproduces a layout on the same platform, not between the browser and native code; see
 [Reproducibility](#reproducibility).
 
 ## Methods

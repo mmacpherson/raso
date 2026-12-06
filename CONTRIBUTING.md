@@ -102,7 +102,9 @@ This checklist is the one place the release steps are written down, for all thre
    The date is the day the tag is pushed: change it if the tag moves to another day. As a last check, search for
    leftovers: `grep -rnIiE "0\.3\.0|unreleased|not (yet )?published|once it is published|planned for" .` (leave out
    `target`, `node_modules` and the lockfiles). Each remaining hit should be history, such as the changelog's entries
-   and the migration guide's comparison with 0.3.0; list them in the pull request.
+   and the migration guide's comparison with 0.3.0; list them in the pull request. `CHANGELOG.md` and the PyPI README
+   (`bindings/python/README.md`) link to repository files with absolute `blob/vX.Y.Z` URLs, because no registry renders
+   them; move the version in those links with each release (`grep -rn 'blob/v' CHANGELOG.md bindings/python/README.md`).
 3. **Merge** to `main`.
 4. **Check the packages' contents**: `make check-crate`, `make check-dist`, and `make test-npm-pack`, which packs
    the npm package without a registry and fails if its files, dependencies or sizes are not as expected
