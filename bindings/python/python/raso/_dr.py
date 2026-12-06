@@ -240,7 +240,7 @@ class _Transformer(_Estimator):
 
     ``fit`` computes the new fitted attributes and publishes them in one
     step. ``fit_transform`` also computes its result from the new model
-    before publishing, so if anything fails, nothing is committed.
+    before publishing, so if anything fails before then, nothing is committed.
     ``callback`` is called with a :class:`raso.Progress` at each checkpoint
     of the fit; see :mod:`raso` for the contract.
     """
