@@ -164,7 +164,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       with:
         persist-credentials: false
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
       with:
         python-version: '3.11'
     - name: Lint, format check and type check
@@ -292,7 +292,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
       with:
         toolchain: stable
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
       with:
         python-version: ${{ matrix.python }}
     - name: Build abi3 wheel and run pytest
@@ -319,7 +319,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
       with:
         toolchain: stable
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
       with:
         python-version: '3.14'
     - name: Run Rust workspace tests
@@ -348,7 +348,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
       with:
         toolchain: stable
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
       with:
         enable-cache: false
     - name: Build and verify sdist
@@ -380,7 +380,7 @@ jobs:
         target: ${{ matrix.target }}
         manylinux: auto
         args: --release --locked --out dist
-    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
       with:
         enable-cache: false
     - name: Verify cp311-abi3 wheel on Python 3.11 and 3.15
