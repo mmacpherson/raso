@@ -111,12 +111,13 @@ This checklist is the one place the release steps are written down, for all thre
    publishing, in the `npm` and `pypi` environments), then the GitHub release with both. The tag check
    (`scripts/check_versions.py`) requires every manifest in step 1 to carry the tag's version, and
    (`scripts/release_evidence.py`) a successful dry run on the commit.
-   - **If the run fails before npm has published,** nothing is published anywhere. A transient failure needs only
-     "Re-run failed jobs". A fix to the workflow or code needs the tag deleted, the fix merged, a new dry run, and
-     the tag pushed again.
-   - **Once npm has published,** never tag that version again. Complete the release with "Re-run failed jobs" on the
-     same run: each publisher uploads only what is not yet published with the same bytes, and stops on anything
-     published with other bytes.
+   - **If the run fails before npm's upload attempt** (publish-npm's "Publish the tested tarball" step never ran, in
+     any attempt), nothing is published anywhere. A transient failure needs only "Re-run failed jobs". A fix to the
+     workflow or code needs the tag deleted, the fix merged, a new dry run, and the tag pushed again.
+   - **After an upload attempt,** whatever it reported, keep the tag and the artifacts until the outcome is known: a
+     failed `npm publish` can follow an accepted upload. "Re-run failed jobs" reconciles by digest. Once npm has the
+     version, never tag it again. Complete the release with "Re-run failed jobs" on the same run: each publisher
+     uploads only what is not yet published with the same bytes, and stops on anything published with other bytes.
    - **Artifacts are kept for 7 days.** After that a rerun cannot reuse them, and a rebuild is not promised to give
      the same bytes, so the remedy is a new version.
 

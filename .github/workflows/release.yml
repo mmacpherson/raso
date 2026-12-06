@@ -17,10 +17,14 @@
 #   3. github-release: the GitHub Release with both, only after both.
 #
 # npm goes first because its publish (the OIDC exchange, the trusted
-# publisher's match, provenance) is the one step no dry run rehearses. If it
-# fails, nothing is published anywhere: the tag can be deleted, the workflow
-# fixed and the tag pushed again. Once npm has published, the release is
-# completed with "Re-run failed jobs", never with a new tag of that version.
+# publisher's match, provenance) is the one step no dry run rehearses. The
+# boundary is publish-npm's upload attempt (its "Publish the tested tarball"
+# step). Before it, a failed first run has published nothing, and the tag may
+# be deleted and pushed again after a fix. After it, whatever the step
+# reported, keep the tag and the artifacts until the outcome is known: a
+# failed `npm publish` can follow an accepted upload, and a successful one a
+# failed verify. "Re-run failed jobs" reconciles by digest; once npm has the
+# version, the release is completed that way, never with a new tag of it.
 # A rerun is safe: each publisher compares what is already published with
 # what it holds and uploads only what is missing (scripts/npm_release.py,
 # scripts/pypi_files.py, scripts/github_release.py). docs/releasing-npm.md

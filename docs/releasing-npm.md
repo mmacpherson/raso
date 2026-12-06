@@ -29,8 +29,14 @@ Where they say nothing, this page says so.
 
 On a tag push, the registries are published one after the other, each only after the one before succeeded:
 `publish-npm`, then `publish` (PyPI), then `github-release`. npm goes first because its publish (the OIDC exchange,
-the trusted publisher's match, provenance) is the one step no dry run rehearses. If it fails, nothing is published
-anywhere, and the tag can still be deleted and pushed again (section 4).
+the trusted publisher's match, provenance) is the one step no dry run rehearses, and while it has not been attempted,
+nothing has been published anywhere. The boundary is the upload attempt (section 4):
+
+- **Before the upload attempt** (the job's "Publish the tested tarball" step has not run in any attempt of the run), a
+  failed first run has published nothing, and the tag may be deleted and pushed again after a fix.
+- **After an upload attempt,** whatever that step reported, keep the tag and the run's artifacts until the outcome is
+  known. A failed `npm publish` does not prove npm refused the bytes (the response can be lost after the registry
+  accepted them), and a successful one can be followed by a failed verify step.
 
 The `publish-npm` job runs as follows.
 
@@ -109,21 +115,26 @@ setup. Section 4 lists every point where that first run can fail.
 The 2-day clock starts when the trusted publisher is created, step 6, and ends at a **successful publish**, not at the
 tag push. So everything that can fail is done before step 6.
 
-**No credential is left behind.** Step 3 uses a stage-only token for one command. These rules keep it out of every
-place it could persist:
+**How step 3 handles the token.** Step 3 uses a stage-only token, with a 1-day expiry, for one command. These are the
+protections, and their limits:
 
-- It is pasted into `read -rs`, so it is never shown, never on a command line, and not in shell history or the
-  process list.
-- It is written by bash's built-in `printf`, with `umask 077`, to a config file in its own directory, **outside the
-  package directory**. So npm cannot pack it, and nothing else can read it.
+- It is pasted into `read -rs`, so it is not shown, not on a command line, and not in shell history. bash's built-in
+  `printf` writes it, so it is not in any process's arguments either.
+- It is written, with `umask 077` (mode 0600), to a config file in its own directory, **outside the package
+  directory**, so npm cannot pack it. Mode 0600 keeps other users out; it does not keep out your own processes or
+  root.
 - The shell variable is unset on the next line.
 - The package has a `files` allowlist, and the last step before staging lists exactly what would be packed, with the
   same configuration as the staging command.
-- The config file is deleted straight after staging, the token is revoked at npmjs.com, and the scratch directory is
-  removed in step 9.
+- The config file is deleted after staging whether staging succeeded or failed. An `EXIT` trap set in the same bash
+  session deletes it again when that bash exits, including when `set -e` makes it exit early.
+- The token is revoked at npmjs.com straight after staging, and the scratch directory is removed in step 9.
 - `--userconfig` replaces `~/.npmrc` for these commands, so nothing in `~/.npmrc` is read or written.
 - Any `npm login` is followed by `npm logout`, which ends that session and removes its token from `~/.npmrc`.
-- The token is still on the clipboard after you paste it. Copy something else over it.
+- The token is still on the clipboard after you paste it. Copying other text replaces the current clipboard entry,
+  but a clipboard manager may keep a history; clear the token from it there.
+- **If the procedure is interrupted at any point** (a closed terminal, a killed shell, a reboot), delete
+  `~/raso-npm-bootstrap/auth/stage.npmrc` and revoke the token.
 
 ## 3. First publish: the steps
 
@@ -210,10 +221,14 @@ npm --version    # 11.20.0 or later
 4. **Write the token's config**, outside the package:
 
    ```sh
+   trap 'rm -f "$B/auth/stage.npmrc"' EXIT   # deletes it when this bash exits, however it exits
    read -rs NPM_STAGE_TOKEN   # paste the token, press Enter; nothing is shown
    printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_STAGE_TOKEN" > "$B/auth/stage.npmrc"
    unset NPM_STAGE_TOKEN
    ```
+
+   Paste each block of this step into the same bash session, one block at a time; the trap and `$B` live in that
+   session.
 
 5. **List what would be staged, with the staging command's configuration.** This is the last step before staging.
 
@@ -243,17 +258,27 @@ npm --version    # 11.20.0 or later
 6. **Stage it**, with the same configuration:
 
    ```sh
-   npm stage publish --access public --tag bootstrap --userconfig "$B/auth/stage.npmrc"
-   rm "$B/auth/stage.npmrc"
+   if npm stage publish --access public --tag bootstrap --userconfig "$B/auth/stage.npmrc"; then
+     echo "staged"
+   else
+     echo "staging FAILED"
+   fi
+   rm -f "$B/auth/stage.npmrc"
+   ls -A "$B/auth"   # prints nothing
    ```
 
    - The token does not bypass 2FA, so npm may ask for a one-time password or a browser confirmation; answer it.
    - Write down the stage ID that npm prints.
-   - The `rm` runs whether or not staging succeeded. If staging failed, start again at item 4 with the same token,
-     or with a new one if it has been revoked.
+   - The `rm` runs whether or not staging succeeded: a command tested by `if` does not stop bash, even under
+     `set -e`. If bash stops for any other reason, the trap from item 4 deletes the file as bash exits.
+   - If staging failed, start again at item 4, with the same token or with a new one if it has been revoked.
+
+   These blocks were run on 2026-12-06 with a fake token and `npm stage` replaced by a command that fails: pasted
+   into an interactive bash, and run under plain `bash` and under `bash -e`. In all three, `auth/` was empty
+   afterwards.
 
 7. **Revoke the token** at once: npmjs.com → **Access Tokens** → `raso-bootstrap-stage` → **Delete**. Then copy
-   something else to clear the token from the clipboard.
+   other text over the clipboard, and clear the token from your clipboard manager's history if you use one.
 
 8. **Leave the scratch directory**, and leave bash if you started it:
 
@@ -368,11 +393,20 @@ that point, because it makes a public artifact:
 
 - "If the configuration is not validated within 2 days, it expires and can no longer be used or edited."
 - **What to do:**
-  1. Delete the expired configuration in the package's **Settings → Trusted Publisher**.
-  2. Create it again with the same values (step 6). That starts a new window.
+  1. Delete the expired configuration in the package's trusted publisher settings.
+  2. Create it again with the same values (step 6). A newly created configuration has its own 2 days.
   3. Then **Re-run failed jobs** on the release run, if the tag is already pushed, or push the tag.
 - No version is used up and the package is not removed.
 - A rerun reuses the run's artifacts only within 7 days of the run.
+
+### Correcting the trusted publisher
+
+npm's page says: "Existing trusted publisher connections cannot be changed. … To change them, delete the connection
+and create a new one." This applies to an active configuration as well as an expired one: to correct the repository,
+workflow file, environment or allowed actions, delete the configuration and create a new one with the right values
+(step 6). The new one is a newly created configuration, so it gets a fresh 2 days to complete its first successful
+publish, counted from its creation, whatever remained of the old one's. npm does not check the form when you save
+it; a mistake shows only when a publish is attempted.
 
 ### A release run fails
 
@@ -385,19 +419,30 @@ The tag run's jobs go in this order. Each starts only after the jobs it needs ha
 5. `publish` (PyPI);
 6. `github-release`.
 
-So what is published depends only on where the run stopped.
+So what is published depends on where the run stopped, and on whether any earlier attempt went further.
 
-**First, before deleting a tag, confirm that npm does not have the version.** Check the package page's **Versions**
-tab, or run `npm view @mmacpherson/raso versions` (no login needed). If `0.4.0` is listed, the version is spent on
-npm: do not delete the tag. Complete the release with **Re-run failed jobs** instead.
+**The boundary is the npm upload attempt.** It is the `publish-npm` step named **Publish the tested tarball**:
 
-**Two recoveries cover every case:**
+- **Before the upload attempt:** in every attempt of every run for the tag, that step shows as skipped or never
+  reached (grey, with no log). Then a failed first release has published nothing anywhere: PyPI and GitHub come after
+  npm. The tag may be deleted and pushed again after a fix.
+- **After an upload attempt:** that step ran in some attempt, whether it passed or failed. Keep the tag and the run's
+  artifacts until the outcome is known. A failed `npm publish` does not prove npm refused the bytes, because the
+  response can be lost after the registry accepted them. A successful one can be followed by a failed verify step.
 
-- **Re-run failed jobs.** On the run's page on GitHub, choose **Re-run failed jobs**. GitHub reruns the failed job and
-  the jobs after it, with the same workflow file, the same commit and the same artifacts (kept for 7 days). Jobs that
-  succeeded are not rerun, so a publisher that succeeded does not publish again.
-- **Fix, then tag again.** This is possible only while nothing is published anywhere. The workflow that runs for a tag
-  is the one in the tagged commit, so a change to the workflow or to code needs a new commit:
+To check, open the run on GitHub, use its attempt selector to look at each attempt, and open the `publish-npm` job in
+each.
+
+**Two recoveries:**
+
+- **Re-run failed jobs.** On the run's page, choose **Re-run failed jobs**. GitHub reruns the failed job and the jobs
+  after it, with the same workflow file, the same commit and the same artifacts (kept for 7 days). Jobs that succeeded
+  are not rerun, so a publisher that succeeded does not publish again. `publish-npm`'s lookup reconciles by digest:
+  - the same bytes with `latest` on them: it succeeds without publishing;
+  - absent: it publishes;
+  - other bytes: it stops.
+- **Fix, then tag again.** Only before the upload attempt, as defined above. The workflow that runs for a tag is the
+  one in the tagged commit, so a change to the workflow or to code needs a new commit:
   1. Delete the tag: `git push origin :refs/tags/v0.4.0`, then `git tag -d v0.4.0`.
   2. Merge the fix to `main`. The manifests still say `0.4.0`.
   3. Run the dry run on the new commit: `make release-check`. The tag run refuses a commit without one.
@@ -406,18 +451,26 @@ npm: do not delete the tag. Complete the release with **Re-run failed jobs** ins
   **The 2-day clock keeps running** from step 6 while you fix. If it expires before a successful npm publish, delete
   and recreate the trusted publisher (above), which starts a new 2 days, then push the tag.
 
-**Every failure point:**
+**An unresolved upload attempt.** After an upload attempt, a single observation that npm does not list `0.4.0` is not
+evidence that it was refused. Visibility on the registry can lag, which is why the verify step itself retries. Do not
+delete or move the tag on that basis. **Re-run failed jobs** and let the lookup reconcile. If the outcome stays unclear
+(lookups failing, or answers that contradict each other), stop and investigate before any tag is moved. The safe
+alternative to moving the tag is a new version, `0.4.1`, from a fixed commit.
+
+**Every failure point.** "Nothing" in the second column assumes that no earlier attempt for the tag reached the upload
+attempt. On a rerun, check the earlier attempts first: a failure before the publish step in a later attempt can follow
+an earlier attempt that did publish.
 
 | Where it fails | Published at that moment | Can the tag be deleted and pushed again? | Recovery |
 |---|---|---|---|
-| `check-tag`: a version mismatch, the tag not on `main`, no dry run on the commit, or a GitHub API failure | nothing | yes | A transient API failure: **Re-run failed jobs**. Otherwise: fix, then tag again. For a missing dry run, delete the tag, run `make release-check`, and tag the commit it prints: `make release-check` dispatches on a branch, so it tests that branch's current commit. |
-| `ci` (the full matrix) | nothing | yes | A flaky or transient job: **Re-run failed jobs**. A real failure: fix, then tag again. |
-| `build-npm`: the build, the pack, the manifest check, or the publisher toolchain check (exact Node, npm ≥ 11.5.1) | nothing | yes | Transient: **Re-run failed jobs**. Otherwise: fix, then tag again. A toolchain failure means `PUBLISH_NODE` must change in the workflow. |
-| `test-npm`: the digest, the tarball test, the API suites on Node 20.6.0, 22, 24 and 26, or the demo in Chromium | nothing | yes | Transient: **Re-run failed jobs**. Otherwise: fix, then tag again. |
-| `publish-npm`, before the publish command: the digest, the toolchain check, or the registry lookup (an error status, a network failure, a malformed document; or the version already there with other bytes) | nothing | yes, unless the lookup found `0.4.0` already on npm | A transient lookup failure: **Re-run failed jobs**. Other bytes already published means someone published `0.4.0` outside the workflow; stop and decide by hand, because the version is spent. |
-| `publish-npm`, during `npm publish`, at the OIDC exchange or the trusted publisher's match (npm answers 401, 403 or 404, or says no publisher matches) | nothing anywhere | yes | Compare the trusted publisher's form with step 6: `mmacpherson`, `raso`, `release.yml`, `npm`, and `npm publish` ticked. **If the form was wrong,** correct it (an expired one is deleted and recreated) and **Re-run failed jobs**: the workflow is unchanged, so no new tag is needed. **If the workflow must change** (for example its environment name or its Node setup), fix, then tag again, minding the 2-day clock. |
-| `publish-npm`, during `npm publish`, any other error | perhaps `0.4.0` on npm, if the registry accepted it before the error | only if npm does not list `0.4.0` | First check npm's versions. **If `0.4.0` is listed,** **Re-run failed jobs**: the lookup finds it with the same bytes and skips publishing. **If not,** as the row above. |
-| `publish-npm`, after `npm publish` succeeded: the verify step does not see `0.4.0` with `latest` within 5 lookups, 30 s apart | `0.4.0` on npm | **no: the version is spent on npm.** Do not delete the tag. | **Re-run failed jobs.** The lookup then finds `0.4.0` with the same bytes and skips publishing, then PyPI and GitHub follow. If `latest` still points elsewhere, the job stops and names the command to run by hand: `npm dist-tag add @mmacpherson/raso@0.4.0 latest` (after `npm login`, then `npm logout`). Then rerun. |
+| `check-tag`: a version mismatch, the tag not on `main`, no dry run on the commit, or a GitHub API failure | nothing (on a first attempt) | yes, before any upload attempt | A transient API failure: **Re-run failed jobs**. Otherwise: fix, then tag again. For a missing dry run, delete the tag, run `make release-check`, and tag the commit it prints: `make release-check` dispatches on a branch, so it tests that branch's current commit. |
+| `ci` (the full matrix) | nothing (on a first attempt) | yes, before any upload attempt | A flaky or transient job: **Re-run failed jobs**. A real failure: fix, then tag again. |
+| `build-npm`: the build, the pack, the manifest check, or the publisher toolchain check (exact Node, npm ≥ 11.5.1) | nothing (on a first attempt) | yes, before any upload attempt | Transient: **Re-run failed jobs**. Otherwise: fix, then tag again. A toolchain failure means `PUBLISH_NODE` must change in the workflow. |
+| `test-npm`: the digest, the tarball test, the API suites on Node 20.6.0, 22, 24 and 26, or the demo in Chromium | nothing (on a first attempt) | yes, before any upload attempt | Transient: **Re-run failed jobs**. Otherwise: fix, then tag again. |
+| `publish-npm`, **before the publish command**: the digest, the toolchain check, or the registry lookup (an error status, a network failure, a malformed document; or the version already there with other bytes). The job log shows **Publish the tested tarball** as skipped, with no log. | nothing, if no earlier attempt ran the publish step | yes, if no attempt ever ran the publish step and the lookup did not find `0.4.0` | A transient lookup failure: **Re-run failed jobs**. Other bytes already published means `0.4.0` was published outside this run, or by an earlier attempt from other bytes. The version is spent: stop and decide by hand. |
+| `publish-npm`, **during the publish command**, with an authentication refusal: npm answers 401 or 403, or 404 with a message that no trusted publisher matches | unknown until reconciled; an authentication refusal normally means npm did not accept the upload | **no, not while unresolved** | Compare the trusted publisher with step 6: `mmacpherson`, `raso`, `release.yml`, `npm`, and `npm publish` ticked. **If it is wrong,** delete it and create a corrected one (see "Correcting the trusted publisher"; that starts a new 2 days), then **Re-run failed jobs**. The workflow is unchanged, so no new tag is needed, and the lookup reconciles first. **If the workflow itself must change,** treat it as an unresolved upload attempt (above): do not move the tag until the outcome is known. |
+| `publish-npm`, **during the publish command**, any other error (network, a server error, a timeout, a lost response) | **unknown**: npm may have accepted `0.4.0` | **no** | Do not delete the tag. **Re-run failed jobs.** The lookup reconciles: the same bytes with `latest`: it succeeds without publishing; absent: it publishes; other bytes: it stops. If the outcome stays unclear, stop and investigate (above). |
+| `publish-npm`, **after the publish command succeeded**: the verify step does not see `0.4.0` with `latest` within 5 lookups, 30 s apart | `0.4.0` on npm | **no: the version is spent on npm** | Do not delete the tag. **Re-run failed jobs.** The lookup then finds `0.4.0` with the same bytes and skips publishing, then PyPI and GitHub follow. If `latest` still points elsewhere, the job stops and names the command to run by hand: `npm dist-tag add @mmacpherson/raso@0.4.0 latest` (after `npm login`, then `npm logout`). Then rerun. |
 | `publish` (PyPI), before or during the upload | `0.4.0` on npm; perhaps some PyPI files | **no** | **Re-run failed jobs.** `publish-npm` succeeded and is not rerun. The PyPI job compares each file with PyPI and uploads only those it lacks. A file already on PyPI with other bytes stops it, and that needs a person. |
 | `github-release` | `0.4.0` on npm and on PyPI | **no** | **Re-run failed jobs.** It creates the release, or uploads only the missing assets, and never replaces one. A draft release made by hand for the tag stops it, with the commands to resolve that. |
 
