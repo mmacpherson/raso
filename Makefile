@@ -54,7 +54,7 @@ lint-msrv:
 # `uv lock --check` step first gives that failure a plain message, which a
 # pipe would otherwise hide.
 PY_TYPES = uv export --locked --python 3.11 --only-group dev --no-emit-project --no-header --quiet | uv run --python 3.11 --isolated --no-project --with-requirements -
-lint-python: check-versions
+lint-python: check-versions check-pins
 	cd bindings/python && uv lock --check
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .
@@ -127,6 +127,12 @@ check-dist:
 	uvx twine check --strict bindings/python/dist/*.tar.gz
 	@if tar tzf bindings/python/dist/*.tar.gz | grep -q '/uv\.lock$$'; then echo 'uv.lock is in the sdist'; exit 1; fi
 	RASO_REQUIRE_OPTIONAL=1 uv run --isolated --no-project --with bindings/python/dist/*.tar.gz --with pytest --with scikit-learn --with pandas --with polars --with pyarrow --with tqdm pytest bindings/python/tests/
+
+# ty and ruff are pinned in two places each (the lock or the Makefile, and the
+# pre-commit hook); this fails when the two differ.
+check-pins:
+	python3 -B scripts/check_tool_pins.py
+	python3 -B scripts/test_check_tool_pins.py
 
 # The crate, the Python package and the npm package carry one version; the
 # release workflow also checks it against the tag (scripts/check_versions.py).
