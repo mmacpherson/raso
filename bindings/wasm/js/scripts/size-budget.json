@@ -1,5 +1,13 @@
 {
   "note": "Bytes. 'recorded' is the size at 0.3.0 (main 49e0820 plus the README, LICENSE and THIRD_PARTY_NOTICES), wasm-pack 0.15.1, rustc stable, opt-level s, LTO. 'budget' is about 15% above it; scripts/tarball-test.mjs fails past it. Raise it on purpose, in the commit that needs it, with the new sizes recorded.",
-  "recorded": { "wasm": 726132, "tarball": 317325, "unpacked": 1040469 },
-  "budget": { "wasm": 835000, "tarball": 365000, "unpacked": 1197000 }
+  "recorded": {
+    "wasm": 726132,
+    "tarball": 317122,
+    "unpacked": 1028075
+  },
+  "budget": {
+    "wasm": 835000,
+    "tarball": 365000,
+    "unpacked": 1197000
+  }
 }
