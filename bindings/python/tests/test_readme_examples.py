@@ -1,5 +1,5 @@
-"""The Python examples in the README's "Progress and early stop" section run as
-written, so they cannot rot."""
+"""The Python examples in the "Progress and early stop" section of
+docs/methods.md run as written, so they cannot rot."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import pytest
 
 import raso
 
-README = Path(__file__).resolve().parents[3] / "README.md"
+DOC = Path(__file__).resolve().parents[3] / "docs" / "methods.md"
 X = np.random.default_rng(0).normal(size=(60, 3))
 
 
@@ -29,14 +29,14 @@ def optional(module: str) -> ModuleType:
 
 
 def examples() -> list[str]:
-    text = README.read_text(encoding="utf-8")
-    section = text.split("### Progress and early stop", 1)[1].split("\n## ", 1)[0]
+    text = DOC.read_text(encoding="utf-8")
+    section = text.split("\n## Progress and early stop\n", 1)[1].split("\n## ", 1)[0]
     return re.findall(r"```python\n(.*?)```", section, flags=re.DOTALL)
 
 
 def run(source: str) -> dict[str, Any]:
     namespace: dict[str, Any] = {"raso": raso, "X": X}
-    exec(compile(source, str(README), "exec"), namespace)
+    exec(compile(source, str(DOC), "exec"), namespace)
     return namespace
 
 

@@ -6,13 +6,21 @@ continue or exactly ``"stop"`` to stop; anything else raises ``TypeError``.
 An exception it raises propagates as itself. A stop before the fit has a
 usable model raises :class:`Interrupted`; a stop after it returns that model
 with ``stopped_early_`` true (TSNE, UMAP, PaCMAP, KMeans, GaussianMixture and
-PPCA). A fit commits its fitted attributes only when it succeeds: after an
-error the estimator is exactly as it was.
+PPCA), if finalizing it succeeds.
 
-Ctrl-C stops a fit on the main thread at its next checkpoint, polled at most
-every 100 ms (a throttle, not a latency bound). A fit in another thread is not
-interrupted by Ctrl-C: return ``"stop"`` from a callback when a
-``threading.Event`` is set instead.
+A fit publishes its fitted attributes as its last step, after computing the
+result of ``fit_transform`` or ``fit_predict``. For an ordinary estimator a
+failure before then leaves the previous fit. Publication is a commit point: a
+signal raised after it can leave the new fit installed while the exception
+propagates. Attributes stored in the instance dict are all old or all new
+wherever Python code can run in the fitting thread; the Python README covers a
+subclass's own hooks and reads from other threads.
+
+Ctrl-C stops a fit on the main thread at a checkpoint. Without a callback,
+signal checks at checkpoints are throttled to one per 100 ms; with a callback,
+signals are checked before and after every callback. Neither bounds how soon a
+fit stops. A fit in another thread is not interrupted by Ctrl-C: return
+``"stop"`` from a callback when a ``threading.Event`` is set instead.
 """
 
 from __future__ import annotations

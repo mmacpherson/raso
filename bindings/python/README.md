@@ -51,13 +51,18 @@ Every `fit`, `fit_transform` and `fit_predict` takes `callback=`, called with a
 `raso.Progress` at each checkpoint. It returns `None` to continue or exactly
 `"stop"` to stop; anything else raises `TypeError`. A stop before a usable model
 raises `raso.Interrupted`; after one, the fit returns it with `stopped_early_`
-true. A fit commits its attributes only if it succeeds, and Ctrl-C stops a fit
-on the main thread at its next checkpoint.
+true, if finalizing it succeeds. Ctrl-C stops a fit on the main thread at a
+checkpoint. Without a callback, signal checks at checkpoints are throttled to
+one per 100 ms; with a callback, signals are checked before and after every
+callback. Neither bounds how soon a fit stops.
 
-Publication is a fit's last step. For an ordinary estimator, the fitted
-attributes change in one step: at every point where Python code can run in the
-fitting thread, including a signal handler and a finaliser (`__del__`) of a value
-the fit replaces, they are all old or all new. An exception raised inside such a
+Publication is a fit's last step, after `fit_transform` and `fit_predict` have
+computed their output, and it is the commit point. For an ordinary estimator, a
+failure before it leaves the previous fit, while a signal raised after it can
+leave the new fit installed as the exception propagates. The fitted attributes
+change in one step: at every point where Python code can run in the fitting
+thread, including a signal handler and a finaliser (`__del__`) of a value the
+fit replaces, they are all old or all new. An exception raised inside such a
 finaliser is unraisable by Python's rules (reported through
 `sys.unraisablehook`) and does not fail the fit.
 
@@ -85,7 +90,11 @@ initialized module" error, and the remedy is a new interpreter, as for any
 package. (The import initialises the NumPy C API, so no fit does.)
 
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
-method semantics, complexity, feature flags, and the interactive WebAssembly demo.
+the cost of each method and the interactive WebAssembly demo,
+[methods and implementation notes](https://github.com/mmacpherson/raso/blob/main/docs/methods.md)
+for what each method computes, and the
+[migration guide](https://github.com/mmacpherson/raso/blob/main/docs/migration-0.4.md)
+if you used 0.3.
 
 ## Clustering
 
