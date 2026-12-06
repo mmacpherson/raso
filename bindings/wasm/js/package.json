@@ -1,7 +1,6 @@
 {
   "name": "@mmacpherson/raso",
   "version": "0.3.0",
-  "private": true,
   "description": "Pure-Rust dimensionality reduction and clustering, compiled to WebAssembly",
   "license": "MIT",
   "repository": {
@@ -26,6 +25,9 @@
     "node": ">=20.6"
   },
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build:wasm": "wasm-pack build .. --target web --out-dir js/src/wasm --out-name raso --no-pack && node scripts/strip-finalizers.mjs",
     "build:ts": "tsc -p tsconfig.json && mkdir -p dist/wasm && cp src/wasm/raso.js src/wasm/raso.d.ts src/wasm/raso_bg.wasm src/wasm/raso_bg.wasm.d.ts dist/wasm/",

@@ -4,48 +4,102 @@
 # exact commit:
 #
 #   make release-check
-#   git tag v0.2.0 && git push origin v0.2.0
+#   git tag v0.4.0 <sha> && git push origin v0.4.0
 #
-# Runs the full CI matrix on the tagged commit (including macOS and all wheels),
-# then publishes the Python distributions to PyPI via trusted publishing and
-# creates the GitHub Release. PyPI's trusted publisher for `raso` must name
-# this workflow (`release.yml`) and the `pypi` environment.
+# On the tag it runs the full CI matrix (including macOS and all wheels),
+# builds the npm tarball once and tests that tarball, and then publishes, one
+# registry after the other:
+#
+#   1. publish-npm: the tested tarball to npm (trusted publisher: this
+#      workflow, environment `npm`);
+#   2. publish: the Python distributions to PyPI (trusted publisher: this
+#      workflow, environment `pypi`), only after npm succeeded;
+#   3. github-release: the GitHub Release with both, only after both.
+#
+# npm goes first because its publish (the OIDC exchange, the trusted
+# publisher's match, provenance) is the one step no dry run rehearses. The
+# boundary is publish-npm's upload attempt (its "Publish the tested tarball"
+# step). Before it, a failed first run has published nothing, and the tag may
+# be deleted and pushed again after a fix. After it, whatever the step
+# reported, keep the tag and the artifacts until the outcome is known: a
+# failed `npm publish` can follow an accepted upload, and a successful one a
+# failed verify. "Re-run failed jobs" reconciles by digest; once npm has the
+# version, the release is completed that way, never with a new tag of it.
+# A rerun is safe: each publisher compares what is already published with
+# what it holds and uploads only what is missing (scripts/npm_release.py,
+# scripts/pypi_files.py, scripts/github_release.py). docs/releasing-npm.md
+# is the runbook, including npm's first publish and every failure point.
+#
+# workflow_dispatch is the dry run (`make release-check` starts it, and the
+# tag's check-tag job requires a successful one on the tagged commit): every
+# job but the three publishing jobs, which only a v* tag push can run.
 name: release
 
 on:
   push:
     tags: [v*]
+  workflow_dispatch:
 
 permissions: {}
 
+# One run per tag (or per ref, for dry runs); a second waits, never cancels.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The publisher's exact Node, so that the dry run (build-npm) proves the
+  # toolchain publish-npm uses. Trusted publishing needs Node >= 22.14.0 and
+  # npm >= 11.5.1 (https://docs.npmjs.com/trusted-publishers/); the npm this
+  # Node bundles is asserted by scripts/npm_release.py npm-version in both
+  # jobs. 24.23.0 is the newest Node 24 in setup-node's manifest
+  # (actions/node-versions) on 2026-12-06.
+  PUBLISH_NODE: 24.23.0
+
 jobs:
   check-tag:
-    name: Tag matches version, on main, checked by make release-check
+    name: Versions agree; on a tag, the tag matches, is on main and passed make release-check
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      pypi_version: ${{ steps.release.outputs.pypi_version }}
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       with:
         persist-credentials: false
         fetch-depth: 0
-    - name: Check the tag matches every package version and is on main
+    - name: Release versions, npm dist-tag and prerelease flag
+      id: release
+      env:
+        EVENT: ${{ github.event_name }}
       run: |
-        python3 scripts/check_versions.py "$GITHUB_REF_NAME"
+        if [ "$EVENT" = push ]; then
+          out=$(python3 scripts/check_versions.py --release "$GITHUB_REF_NAME") || { echo "$out"; exit 1; }
+        else
+          out=$(python3 scripts/check_versions.py --release) || { echo "$out"; exit 1; }
+        fi
+        echo "$out"
+        echo "$out" >> "$GITHUB_OUTPUT"
+    - name: Check the tag is on main
+      if: github.event_name == 'push'
+      run: |
         if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
           echo "::error::$GITHUB_REF_NAME is not on origin/main"
           exit 1
         fi
     - name: Verify make release-check passed on this commit
+      if: github.event_name == 'push'
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |
-        passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=$GITHUB_SHA&status=success&per_page=1" --jq .total_count)
-        if [ "$passed" = 0 ]; then
-          echo "::error::no successful make release-check (manual workflow_dispatch run of ci.yml) on $GITHUB_SHA; run make release-check on main first, then tag the commit it names"
-          exit 1
-        fi
+      # Positive evidence only: a successful workflow_dispatch run of
+      # release.yml on this exact commit (scripts/release_evidence.py).
+      run: python3 scripts/release_evidence.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
 
   ci:
     needs: check-tag
@@ -53,41 +107,306 @@ jobs:
     permissions:
       contents: read
 
+  build-npm:
+    name: Build and pack the npm package
+    needs: check-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+      integrity: ${{ steps.inspect.outputs.integrity }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
+      with:
+        toolchain: stable
+        targets: wasm32-unknown-unknown
+    - uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa   # v0.4.0
+      with:
+        version: v0.15.1
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6   # v2.2.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 20.6.0
+        package-manager-cache: false
+    - name: Build from the lockfiles
+      working-directory: bindings/wasm/js
+      run: |
+        bun install --frozen-lockfile
+        bun run build
+    - name: Pack, with npm offline and its registry unreachable
+      id: pack
+      working-directory: bindings/wasm/js
+      env:
+        npm_config_offline: 'true'
+        npm_config_registry: http://127.0.0.1:9/
+        npm_config_ignore_scripts: 'true'
+      run: |
+        mkdir -p "$RUNNER_TEMP/npm"
+        # npm <= 11 prints a list, npm 12 an object keyed by package name.
+        name=$(npm pack --json --pack-destination "$RUNNER_TEMP/npm" | python3 -c 'import json, sys; d = json.load(sys.stdin); d = list(d.values()) if isinstance(d, dict) else d; print(d[0]["filename"])')
+        echo "tarball=$name" >> "$GITHUB_OUTPUT"
+    - name: Check the packed manifest and record the digest
+      id: inspect
+      env:
+        TARBALL: ${{ steps.pack.outputs.tarball }}
+        VERSION: ${{ needs.check-tag.outputs.version }}
+      run: |
+        out=$(python3 scripts/npm_release.py inspect "$RUNNER_TEMP/npm/$TARBALL" --version "$VERSION") || { echo "$out"; exit 1; }
+        echo "$out"
+        echo "$out" >> "$GITHUB_OUTPUT"
+        (cd "$RUNNER_TEMP/npm" && sha512sum "$TARBALL" > "$TARBALL.sha512")
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+      with:
+        name: npm-tarball
+        path: |
+          ${{ runner.temp }}/npm/${{ steps.pack.outputs.tarball }}
+          ${{ runner.temp }}/npm/${{ steps.pack.outputs.tarball }}.sha512
+        if-no-files-found: error
+        retention-days: 7
+    # The publisher's toolchain, set up as publish-npm sets it up, so that
+    # the dry run proves it.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: ${{ env.PUBLISH_NODE }}
+        registry-url: https://registry.npmjs.org
+        package-manager-cache: false
+    - name: The publisher's npm is new enough for trusted publishing
+      run: |
+        test "$(node --version)" = "v$PUBLISH_NODE"
+        python3 scripts/npm_release.py npm-version
+
+  # Every test here runs on the one tarball build-npm packed, the bytes that
+  # publish-npm publishes, after its digest is checked. Nothing is rebuilt.
+  test-npm:
+    name: Test the packed npm tarball
+    needs: build-npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    # The tests need cargo (the tarball test's notices check), the package's
+    # devDependencies (TypeScript, bun test, expect), web/'s dependencies and
+    # a Chromium (the demo), all from the lockfiles, as in CI's web job.
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
+      with:
+        toolchain: stable
+        targets: wasm32-unknown-unknown
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6   # v2.2.0
+    - name: Install the test tools and fetch the locked crates
+      run: |
+        (cd bindings/wasm/js && bun install --frozen-lockfile)
+        (cd web && bun install --frozen-lockfile && bunx playwright install --with-deps chromium)
+        cargo fetch --locked --manifest-path bindings/wasm/Cargo.toml
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+      with:
+        name: npm-tarball
+        path: ${{ runner.temp }}/npm
+    - name: Verify the digest
+      working-directory: ${{ runner.temp }}/npm
+      run: sha512sum -c ./*.sha512
+    # The demo, built from that tarball and driven in Chromium, on the
+    # runner's Node as in CI's web job.
+    - name: The demo built from that tarball, in Chromium
+      working-directory: web
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+        SCREENSHOT_DIR: ${{ runner.temp }}/browser-tarball
+      run: node scripts/tarball-demo.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    # The oldest Node that package.json's engines names, as in CI.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 20.6.0
+        package-manager-cache: false
+    - name: The tarball test, on that tarball, on Node 20.6.0
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: |
+        test "$(node --version)" = v20.6.0
+        node scripts/tarball-test.mjs "$RUNNER_TEMP/tarball-test" --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - name: API suites against that tarball, on Node 20.6.0
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    # The rest of CI's full-tier Node matrix.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 22
+        package-manager-cache: false
+    - name: API suites against that tarball, on Node 22
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - name: API suites against that tarball, on Node 24
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: 26
+        package-manager-cache: false
+    - name: API suites against that tarball, on Node 26
+      working-directory: bindings/wasm/js
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+      run: node scripts/node-suite.mjs --tarball "$RUNNER_TEMP/npm/$TARBALL"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+      if: failure()
+      with:
+        name: release-browser-screenshots
+        path: ${{ runner.temp }}/browser-tarball
+        retention-days: 7
+        if-no-files-found: ignore
+
+  gate:
+    name: Every test passed
+    needs: [ci, test-npm]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - run: echo "ci and test-npm passed for $GITHUB_SHA"
+
+  # The three publishing jobs run only on a v* tag push: the `if` below, and
+  # the environments' deployment-tag rule (docs/releasing-npm.md). A dry run
+  # (workflow_dispatch) skips them. They run in turn: publish-npm, then
+  # publish (PyPI), then github-release (see the header).
+
+  # Job id, environment and permission as PyPI's trusted publisher knows them.
   publish:
     name: Publish Python wheels & sdist to PyPI
-    needs: ci
+    needs: [check-tag, gate, publish-npm]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/raso
     permissions:
+      contents: read
       id-token: write # trusted publishing and attestations
     steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
       with:
         pattern: dist-*
-        path: dist
+        path: ${{ runner.temp }}/dist
         merge-multiple: true
+    - name: Compare with PyPI; copy only the missing files
+      id: filter
+      env:
+        VERSION: ${{ needs.check-tag.outputs.pypi_version }}
+      run: |
+        out=$(python3 scripts/pypi_files.py --dist "$RUNNER_TEMP/dist" --upload-dir "$RUNNER_TEMP/upload" --version "$VERSION") || { echo "$out"; exit 1; }
+        echo "$out"
+        echo "$out" >> "$GITHUB_OUTPUT"
     - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086   # v1.14.3
+      if: steps.filter.outputs.missing != '0'
+      with:
+        packages-dir: ${{ runner.temp }}/upload
+
+  publish-npm:
+    name: Publish the npm package
+    needs: [check-tag, build-npm, gate]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@mmacpherson/raso
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and provenance
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+      with:
+        name: npm-tarball
+        path: ${{ runner.temp }}/npm
+    - name: Verify the digest
+      working-directory: ${{ runner.temp }}/npm
+      run: sha512sum -c ./*.sha512
+    # As npm's trusted-publisher guide and setup-node's OIDC example show:
+    # the registry named, and no package-manager cache in a publishing job.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+      with:
+        node-version: ${{ env.PUBLISH_NODE }}
+        registry-url: https://registry.npmjs.org
+        package-manager-cache: false
+    - name: The toolchain the dry run proved, and npm new enough
+      run: |
+        test "$(node --version)" = "v$PUBLISH_NODE"
+        python3 scripts/npm_release.py npm-version
+    - name: Look the version up on the registry
+      id: check
+      env:
+        TARBALL: ${{ runner.temp }}/npm/${{ needs.build-npm.outputs.tarball }}
+        VERSION: ${{ needs.check-tag.outputs.version }}
+        DIST_TAG: ${{ needs.check-tag.outputs.dist_tag }}
+      run: |
+        out=$(python3 scripts/npm_release.py check "$TARBALL" --version "$VERSION" --dist-tag "$DIST_TAG") || { echo "$out"; exit 1; }
+        echo "$out"
+        echo "$out" >> "$GITHUB_OUTPUT"
+    # The one publish command. Trusted publishing (OIDC) authenticates it and
+    # npm attaches provenance; the tested bytes are published, with no
+    # lifecycle scripts and no repacking.
+    - name: Publish the tested tarball
+      if: steps.check.outputs.action == 'publish'
+      working-directory: ${{ runner.temp }}/npm
+      env:
+        TARBALL: ${{ needs.build-npm.outputs.tarball }}
+        DIST_TAG: ${{ needs.check-tag.outputs.dist_tag }}
+      run: npm publish "./$TARBALL" --access public --tag "$DIST_TAG" --ignore-scripts
+    - name: Confirm the registry holds it, with its dist-tag
+      if: steps.check.outputs.action == 'publish'
+      env:
+        TARBALL: ${{ runner.temp }}/npm/${{ needs.build-npm.outputs.tarball }}
+        VERSION: ${{ needs.check-tag.outputs.version }}
+        DIST_TAG: ${{ needs.check-tag.outputs.dist_tag }}
+      run: python3 scripts/npm_release.py verify "$TARBALL" --version "$VERSION" --dist-tag "$DIST_TAG"
 
   github-release:
     name: GitHub Release
-    needs: publish
+    needs: [check-tag, publish, publish-npm]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      with:
+        persist-credentials: false
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
       with:
         pattern: dist-*
-        path: dist
+        path: ${{ runner.temp }}/assets
         merge-multiple: true
-    - name: Create the release
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+      with:
+        name: npm-tarball
+        path: ${{ runner.temp }}/assets
+    - name: Create the release, or complete it
       env:
         GH_TOKEN: ${{ github.token }}
+        PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
       run: >-
-        gh release create "$GITHUB_REF_NAME" dist/*
+        python3 scripts/github_release.py
         --repo "$GITHUB_REPOSITORY"
-        --title "$GITHUB_REF_NAME"
-        --generate-notes
-        --verify-tag
+        --tag "$GITHUB_REF_NAME"
+        --prerelease "$PRERELEASE"
+        "$RUNNER_TEMP"/assets/*

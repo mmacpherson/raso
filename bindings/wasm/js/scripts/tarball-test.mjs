@@ -1,13 +1,17 @@
 // The packed package, as npm would publish it, tested without a registry:
 //
 //   node scripts/tarball-test.mjs [work-dir]     (after `bun run build`)
+//   node scripts/tarball-test.mjs [work-dir] --tarball <file.tgz>
 //
 // 1. `npm pack` into a fresh work directory (default .tarball-test, ignored by
 //    git), with npm offline and its registry pointed at a closed port, so
-//    nothing reaches a registry.
+//    nothing reaches a registry. With --tarball, the given tarball is tested
+//    instead (the release workflow's build-npm output), without packing.
 // 2. The tarball holds exactly package.json, README.md, LICENSE,
-//    THIRD_PARTY_NOTICES and dist/; LICENSE is the repository's; the
-//    package has no runtime dependencies.
+//    THIRD_PARTY_NOTICES and dist/ (with --tarball: those four and only dist/
+//    besides, its README, notices and LICENSE equal to the checkout's); the
+//    package has no runtime dependencies, is not private, and publishes with
+//    public access.
 // 2b. Installed: the wasm is the release build, without the test-only panic
 //    probe; the glue's generated finalizers are stripped, and the recording-
 //    registry lifetime test passes against it; the sizes are within
@@ -19,13 +23,29 @@
 //    under Node's and bundlers' module resolution, with and without
 //    checking the package's own declarations.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const pkgDir = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(pkgDir, "..", "..", "..");
-const work = process.argv[2] ?? join(pkgDir, ".tarball-test");
+const args = process.argv.slice(2);
+let given = null;
+const positional = [];
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === "--tarball") {
+    given = args[i + 1];
+    i += 1;
+    if (!given) {
+      console.error("tarball-test: --tarball needs a path");
+      process.exit(2);
+    }
+    given = resolve(given);
+  } else {
+    positional.push(args[i]);
+  }
+}
+const work = positional[0] ?? join(pkgDir, ".tarball-test");
 const failures = [];
 const check = (ok, message) => {
   if (!ok) failures.push(message);
@@ -56,22 +76,57 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
 // ------------------------------------------------------------------ pack
-const packed = Object.values(JSON.parse(npm(["pack", "--json", "--pack-destination", work], pkgDir)))[0];
-const tarball = join(work, packed.filename);
-const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
-
-function walk(dir) {
+function walk(dir, base) {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    return statSync(path).isDirectory() ? walk(path) : [relative(pkgDir, path)];
+    return statSync(path).isDirectory() ? walk(path, base) : [relative(base, path)];
   });
 }
-const expected = ["LICENSE", "README.md", "THIRD_PARTY_NOTICES", "package.json", ...walk(join(pkgDir, "dist"))].sort();
-const files = packed.files.map((f) => f.path).sort();
-check(
-  JSON.stringify(files) === JSON.stringify(expected),
-  `tarball files differ from package.json, README.md, LICENSE, THIRD_PARTY_NOTICES and dist/:\n  packed: ${files.join(", ")}\n  expected: ${expected.join(", ")}`,
-);
+const TOP = ["LICENSE", "README.md", "THIRD_PARTY_NOTICES", "package.json"];
+let tarball;
+let files;
+let pkg;
+let tarballSize;
+let unpackedSize;
+if (given === null) {
+  const packed = Object.values(JSON.parse(npm(["pack", "--json", "--pack-destination", work], pkgDir)))[0];
+  tarball = join(work, packed.filename);
+  pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
+  const expected = [...TOP, ...walk(join(pkgDir, "dist"), pkgDir)].sort();
+  files = packed.files.map((f) => f.path).sort();
+  check(
+    JSON.stringify(files) === JSON.stringify(expected),
+    `tarball files differ from package.json, README.md, LICENSE, THIRD_PARTY_NOTICES and dist/:\n  packed: ${files.join(", ")}\n  expected: ${expected.join(", ")}`,
+  );
+  tarballSize = packed.size;
+  unpackedSize = packed.unpackedSize;
+} else {
+  // A tarball built elsewhere (the release workflow's build-npm job): no
+  // build here to compare dist/ with, so its layout is checked instead, and
+  // its top-level files against the checkout's.
+  tarball = join(work, basename(given));
+  copyFileSync(given, tarball);
+  const extracted = join(work, "extracted");
+  mkdirSync(extracted);
+  run("tar", ["-xzf", tarball, "-C", extracted]);
+  const root = join(extracted, "package");
+  files = walk(root, root).sort();
+  const outside = files.filter((f) => !TOP.includes(f) && !f.startsWith("dist/"));
+  check(outside.length === 0, `tarball holds files outside package.json, README.md, LICENSE, THIRD_PARTY_NOTICES and dist/: ${outside.join(", ")}`);
+  for (const name of TOP) check(files.includes(name), `tarball lacks ${name}`);
+  pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const checkout = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
+  check(pkg.name === checkout.name && pkg.version === checkout.version, `tarball is ${pkg.name}@${pkg.version}; the checkout is ${checkout.name}@${checkout.version}`);
+  for (const [name, source] of [
+    ["README.md", join(pkgDir, "README.md")],
+    ["THIRD_PARTY_NOTICES", join(pkgDir, "THIRD_PARTY_NOTICES")],
+    ["LICENSE", join(repoRoot, "LICENSE")],
+  ]) {
+    check(readFileSync(join(root, name), "utf8") === readFileSync(source, "utf8"), `the tarball's ${name} differs from ${relative(repoRoot, source)}`);
+  }
+  tarballSize = statSync(tarball).size;
+  unpackedSize = files.reduce((sum, f) => sum + statSync(join(root, f)).size, 0);
+}
 for (const required of ["dist/index.js", "dist/index.d.ts", "dist/wasm/raso.js", "dist/wasm/raso_bg.wasm"]) {
   check(files.includes(required), `tarball lacks ${required}`);
 }
@@ -79,6 +134,10 @@ check(
   readFileSync(join(pkgDir, "LICENSE"), "utf8") === readFileSync(join(repoRoot, "LICENSE"), "utf8"),
   "bindings/wasm/js/LICENSE differs from the repository's LICENSE",
 );
+// Publishable: npm refuses a private package, and a scoped package would
+// otherwise default to restricted access on its first publish.
+check(pkg.private === undefined, "package.json sets private; npm would refuse to publish it");
+check(pkg.publishConfig?.access === "public", 'package.json lacks publishConfig.access "public"');
 for (const field of ["dependencies", "peerDependencies", "optionalDependencies", "bundleDependencies", "bundledDependencies"]) {
   const value = pkg[field];
   check(value === undefined || Object.keys(value).length === 0, `package.json has ${field}; the package must have no runtime dependencies`);
@@ -119,13 +178,13 @@ check(
 
 // ----------------------------------------------------------- size budget
 const budget = JSON.parse(readFileSync(join(pkgDir, "scripts", "size-budget.json"), "utf8"));
-const sizes = { wasm: wasmBytes.length, tarball: packed.size, unpacked: packed.unpackedSize };
+const sizes = { wasm: wasmBytes.length, tarball: tarballSize, unpacked: unpackedSize };
 for (const [key, size] of Object.entries(sizes)) {
   const limit = budget.budget[key];
   check(typeof limit === "number" && size <= limit, `${key} is ${size} bytes, over its budget of ${limit} (scripts/size-budget.json)`);
 }
 console.log(
-  `tarball-test: ${packed.filename}, ${files.length} files; ` +
+  `tarball-test: ${basename(tarball)}, ${files.length} files; ` +
     Object.entries(sizes)
       .map(([k, v]) => `${k} ${v} of ${budget.budget[k]} bytes (${((100 * v) / budget.budget[k]).toFixed(1)}%)`)
       .join(", "),
