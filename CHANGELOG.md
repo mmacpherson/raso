@@ -43,7 +43,7 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   result and out-of-sample method; not yet published to npm (#30).
 - Python: the wheels and the sdist carry `LICENSE` and `THIRD_PARTY_NOTICES`, the licence texts of the Rust crates
   compiled into the extension module, as PEP 639 licence files (in a wheel, under `.dist-info/licenses/licenses/`). The
-  metadata gives the licence as the SPDX expression `MIT`, and building from the sdist needs maturin 1.12 or later.
+  metadata gives the licence as the SPDX expression `MIT`, and building from the sdist needs maturin 1.12 or later (#41).
 - `GaussianMixture::fit_predict` and `Hdbscan::fit_predict` (#27).
 - Initial parameters for k-means and Gaussian mixtures, `Tsne::initial_embedding`, `Tsne::early_exaggeration_iter`,
   `UmapInit`, `PpcaSolver` and `PpcaStop`, `PpcaModel::observation_mean`, and PaCMAP's `apply_pca` and `init` (#19).
