@@ -60,8 +60,11 @@ export interface Progress {
  * PaCMAP, k-means, Gaussian mixtures and PPCA). An exception thrown by
  * `onProgress` is rethrown as itself, and the fit leaves nothing behind.
  *
- * Inside `onProgress`, any other raso call throws `Reentrant`, except
- * `free()`, whose memory is then released when the fit returns.
+ * Inside `onProgress`, any raso call that enters the WebAssembly module
+ * (a fit, `init`, `version`, a model's getters or methods) throws
+ * `Reentrant`. `isReady()`, `isPoisoned()` and a model's `disposed` stay
+ * usable. `free()` marks the model disposed at once; only its WebAssembly
+ * destructor waits until the fit returns.
  *
  * A synchronous fit blocks the event loop, so it takes no `AbortSignal`: an
  * abort could not fire before the fit returned. For a time budget, return

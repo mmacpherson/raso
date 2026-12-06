@@ -16,7 +16,8 @@
  * are synchronous and block the calling thread, so run large ones in a Web
  * Worker. Every fit takes an optional third argument, {@link FitHooks}, whose
  * `onProgress` reports {@link Progress} and can return `"stop"`. Every error
- * is a {@link RasoError} with a stable `code`.
+ * the binding raises is a {@link RasoError} with a stable `code`; whatever
+ * `onProgress` throws is rethrown unchanged.
  *
  * @packageDocumentation
  */

@@ -4,7 +4,7 @@ import {
   type Handle,
   call,
   deferFree,
-  ensureNotPoisoned,
+  ensureIdle,
   isBusy,
   isPoisoned,
 } from "./lifecycle.js";
@@ -98,14 +98,14 @@ export abstract class Model {
   }
 
   /**
-   * @internal Throw `Disposed` or `Poisoned` if the model cannot be used;
-   * methods call it before checking their arguments.
+   * @internal Throw `Disposed`, `Poisoned` or `Reentrant` if the model
+   * cannot be used now; methods call it before checking their arguments.
    */
   protected live(): void {
     if (this.#raw === null) {
       throw new RasoError("Disposed", "the model was freed", { estimator: this.#estimator });
     }
-    ensureNotPoisoned();
+    ensureIdle(this.#estimator);
   }
 
   /** @internal Run `run` on the handle, through the trap guard. */

@@ -1,7 +1,7 @@
 // Validation and normalisation of data and options, before anything crosses
 // into WebAssembly.
 import { RasoError } from "./errors.js";
-import { ensureIdle, ensureNotPoisoned } from "./lifecycle.js";
+import { ensureIdle } from "./lifecycle.js";
 
 /** A row-major matrix: `data[r * cols + c]` is row `r`, column `c`. */
 export interface Matrix {
@@ -74,7 +74,8 @@ export function seed(estimator: string, value: unknown): bigint {
 
 /** Data as a Float64Array matrix with its shape checked. */
 export function matrix(estimator: string, input: MatrixInput): Matrix {
-  ensureNotPoisoned();
+  // Poisoned, then Reentrant, before the input is read.
+  ensureIdle(estimator);
   if (Array.isArray(input)) {
     const rows = count(estimator, "rows", input.length);
     const cols = count(estimator, "cols", rows === 0 ? 0 : (input[0]?.length ?? 0));

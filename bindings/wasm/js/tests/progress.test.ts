@@ -13,6 +13,7 @@ import {
   Umap,
   version,
 } from "../src/index";
+import * as raso from "../src/index";
 
 beforeAll(async () => {
   await init(await Bun.file(new URL("../src/wasm/raso_bg.wasm", import.meta.url)).arrayBuffer());
@@ -325,6 +326,87 @@ test("every kind of raso call from a callback throws Reentrant; free() is allowe
   // Outside the callback the same calls work.
   expect(other.components.rows).toBe(2);
   other.free();
+});
+
+test("with bad input, every entry point reports Reentrant first (AGY nit 1)", () => {
+  // Every function of every estimator namespace with bad data and options,
+  // and every model method with bad data: Reentrant before the input is read.
+  const rows: number[][] = [];
+  for (let i = 0; i < 30; i++) rows.push([i % 3, (i * 7) % 11, ((i * 5) % 13) / 2]);
+  const bad = [[1], [2, 3]];
+  const models: raso.Model[] = [
+    raso.Pca.fit(rows),
+    raso.TruncatedSvd.fit(rows),
+    raso.KernelPca.fit(rows),
+    raso.Ppca.fit(rows),
+    raso.Mds.fit(rows),
+    raso.SpectralEmbedding.fit(rows, { nNeighbors: 10 }),
+    raso.Isomap.fit(rows, { nNeighbors: 10 }),
+    raso.Pacmap.fit(rows, { nNeighbors: 5 }),
+    raso.Tsne.fit(rows, { perplexity: 5, nIter: 10 }),
+    raso.Umap.fit(rows, { nNeighbors: 5, nEpochs: 5 }),
+    raso.Hdbscan.fit(rows),
+    raso.KMeans.fit(rows, { nClusters: 3 }),
+    raso.Dbscan.fit(rows, { eps: 3 }),
+    raso.Agglomerative.fit(rows, { nClusters: 3 }),
+    raso.GaussianMixture.fit(rows, { nComponents: 2 }),
+  ];
+  const calls: [string, () => unknown][] = [];
+  for (const [name, value] of Object.entries(raso)) {
+    if (value === null || typeof value !== "object" || !Object.isFrozen(value)) continue;
+    for (const [f, fn] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof fn !== "function") continue;
+      calls.push([`${name}.${f}`, () => (fn as (x: unknown, o: unknown) => unknown)(bad, { notAnOption: 1 })]);
+    }
+  }
+  for (const model of models) {
+    for (let p = Object.getPrototypeOf(model); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+      for (const [m, d] of Object.entries(Object.getOwnPropertyDescriptors(p))) {
+        if (["constructor", "free", "live", "read"].includes(m) || typeof d.value !== "function") continue;
+        calls.push([
+          `${model.constructor.name}.${m}`,
+          () => (model as unknown as Record<string, (x: unknown) => unknown>)[m](bad),
+        ]);
+      }
+    }
+  }
+  expect(calls.length).toBe(34 + 17);
+  const codes: string[] = [];
+  let once = false;
+  Pca.fit(X, {}, {
+    onProgress: () => {
+      if (once) return;
+      once = true;
+      for (const [name, run] of calls) {
+        try {
+          run();
+          codes.push(`${name}: none`);
+        } catch (error) {
+          codes.push(`${name}: ${(error as RasoError).code}`);
+        }
+      }
+    },
+  }).free();
+  expect(codes).toEqual(calls.map(([name]) => `${name}: Reentrant`));
+  // Outside a callback the same bad input is an input error.
+  expect(() => raso.Pca.fitTransform(bad)).toThrow(expect.objectContaining({ code: "InvalidShape" }));
+  for (const model of models) model.free();
+});
+
+test("inside a callback, pure state checks stay usable and free() disposes at once (Codex N1)", () => {
+  const other = Pca.fit(X);
+  const seen: unknown[] = [];
+  let once = false;
+  Pca.fit(X, {}, {
+    onProgress: () => {
+      if (once) return;
+      once = true;
+      seen.push(raso.isReady(), isPoisoned(), other.disposed);
+      other.free();
+      seen.push(other.disposed);
+    },
+  }).free();
+  expect(seen).toEqual([true, false, false, true]);
 });
 
 test("the busy state ends on every path", () => {
