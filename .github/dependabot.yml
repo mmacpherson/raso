@@ -33,9 +33,15 @@ updates:
   - dependency-name: '*'
     update-types: [version-update:semver-major]
 
-  # Maintain the Python binding's development lockfile
+  # Refresh the Python binding's development lockfile, and only that. The lower
+  # bounds in bindings/python/pyproject.toml (maturin>=1.12, numpy>=1.24,
+  # scikit-learn>=1.6, ...) are deliberate floors, the oldest versions that
+  # work; `lockfile-only` makes Dependabot skip any update that would change
+  # them. maturin is ignored as well: it is a build requirement, not in the
+  # lock's dev group, and Dependabot once proposed raising its floor.
 - package-ecosystem: uv
   directory: /bindings/python
+  versioning-strategy: lockfile-only
   schedule:
     interval: monthly
   commit-message:
@@ -49,3 +55,4 @@ updates:
       # For major updates, let's review them manually
   - dependency-name: '*'
     update-types: [version-update:semver-major]
+  - dependency-name: maturin
