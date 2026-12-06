@@ -49,16 +49,18 @@ lint-msrv:
 # the package's annotations, which ruff's ANN rules require. ty needs the
 # third-party packages, so it is pointed at the throwaway environment's
 # site-packages. The environment comes from bindings/python/uv.lock (the `dev`
-# group, exported without raso itself, so no maturin build): `uv export
-# --locked` fails when pyproject.toml has changed and the lock has not; the
-# `uv lock --check` step first gives that failure a plain message, which a
-# pipe would otherwise hide.
-PY_TYPES = uv export --locked --python 3.11 --only-group dev --no-emit-project --no-header --quiet | uv run --python 3.11 --isolated --no-project --with-requirements -
+# group, exported without raso itself, so no maturin build). The export goes to
+# a file, not a pipe, so that its failure fails the recipe (make's shell has no
+# pipefail), and `uv export --locked` fails when pyproject.toml has changed and
+# the lock has not; `uv lock --check` runs first for its plainer message.
+TY_REQUIREMENTS = target/lint-python-requirements.txt
 lint-python: check-versions check-pins
 	cd bindings/python && uv lock --check
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .
-	cd bindings/python && $(PY_TYPES) sh -c 'ty check --extra-search-path "$$(python -c "import numpy, pathlib; print(pathlib.Path(numpy.__file__).parents[1])")"'
+	mkdir -p target
+	cd bindings/python && uv export --locked --python 3.11 --only-group dev --no-emit-project --no-header --quiet --output-file ../../$(TY_REQUIREMENTS)
+	cd bindings/python && uv run --python 3.11 --isolated --no-project --with-requirements ../../$(TY_REQUIREMENTS) sh -c 'ty check --extra-search-path "$$(python -c "import numpy, pathlib; print(pathlib.Path(numpy.__file__).parents[1])")"'
 
 test:
 	cargo test
