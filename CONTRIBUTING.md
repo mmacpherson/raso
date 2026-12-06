@@ -33,6 +33,8 @@ Add the targets for what you touched, and run all of them for packaging, CI or r
 | `make check-dist` | builds the sdist, checks its metadata, and runs the tests against an install from it |
 | `make test-web` | builds and tests the WebAssembly package, then checks, tests and builds the demo |
 | `make test-browser` | `test-web`, then drives the built demo in Chromium |
+| `make test-npm-pack` | packs the npm package offline and checks its files, dependencies and size budget, then installs it into a clean project and runs and type-checks the package README's examples against it (`test-web` runs it too) |
+| `make check-versions` | checks that the five package manifests carry one version (part of `make lint`) |
 | `make test-deep` | the Rust tests and a regeneration check of every fixture |
 | `make semver` | API changes since the latest crates.io release |
 | `make release-check` | the whole CI matrix on `main`, or on `REF=<branch>`, on GitHub; it waits for the result |
@@ -73,18 +75,18 @@ This checklist is the one place the release steps are written down, for all thre
 
 1. **Versions.** Set the same version in `Cargo.toml`, `bindings/python/pyproject.toml`,
    `bindings/python/Cargo.toml`, `bindings/wasm/Cargo.toml` and `bindings/wasm/js/package.json`, and refresh the
-   lockfiles (`cargo check` in the root and in each binding).
+   lockfiles (`cargo check` in the root and in each binding). `make check-versions` confirms they agree.
 2. **Documents.** Move `Unreleased` in `CHANGELOG.md` under the new version with its date; update the comparison links.
    Remove the notes in `README.md` and the migration guide that call the version unreleased, and update the version
    in the install instructions (replacing the git dependencies in `README.md`'s Rust blocks) and in `SECURITY.md`.
 3. **Merge** to `main`.
-4. **Check the packages' contents**: `cargo package --list`, `make check-dist`, and in `bindings/wasm/js`, after
-   `make web-wasm`, `npm pack --dry-run`.
+4. **Check the packages' contents**: `cargo package --list`, `make check-dist`, and `make test-npm-pack`, which
+   packs the npm package without a registry and fails if its files, dependencies or sizes are not as expected
+   (`bindings/wasm/js/scripts/size-budget.json`: raise a budget only on purpose, recording the new sizes).
 5. **Full CI:** `make release-check`. It prints the commit it verified.
 6. **Tag that commit** and push the tag: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`. The release workflow
    checks the tag, runs CI again, publishes the Python distributions to PyPI and creates the GitHub release.
-   The tag check covers the **crate and Python** versions only; it does not look at the npm package's.
+   The tag check (`scripts/check_versions.py`) requires every manifest in step 1 to carry the tag's version.
 7. **crates.io:** from the tagged commit, `cargo publish`. No workflow does this.
-8. **npm:** the package is not published yet (`"private": true`). Its publication steps and version check will be added
-   here with it.
+8. **npm:** the package is not published yet (`"private": true`). Its publication steps will be added here with it.
 9. **Verify** the new version on PyPI, crates.io and the GitHub release.
