@@ -316,7 +316,9 @@ jobs:
       if: failure()
       with:
         name: web-browser-screenshots
-        path: ${{ runner.temp }}/browser
+        path: |
+          ${{ runner.temp }}/browser
+          ${{ runner.temp }}/browser-tarball
         retention-days: 7
         if-no-files-found: ignore
 

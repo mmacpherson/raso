@@ -73,7 +73,12 @@ const HELPERS = ["cleanup-trap.ts"]; // spawned by progress-cleanup-trap.test.ts
 const args = process.argv.slice(2);
 const option = (name) => {
   const i = args.indexOf(name);
-  return i < 0 ? undefined : args[i + 1];
+  if (i < 0) return undefined;
+  if (args[i + 1] === undefined || args[i + 1].startsWith("--")) {
+    console.error(`node-suite: ${name} needs a value\nusage: node scripts/node-suite.mjs [--tarball file.tgz] [--work dir] [--keep]`);
+    process.exit(2);
+  }
+  return args[i + 1];
 };
 const keep = args.includes("--keep");
 const failures = [];
@@ -89,8 +94,18 @@ for (const suite of suites) {
 }
 for (const suite of Object.keys(EXPECTED)) check(suites.includes(suite), `EXPECTED names tests/${suite}, which does not exist`);
 
+// What the suites and npm run with. NODE_OPTIONS (--require, --import) and
+// NODE_PATH can load code from outside the installed package, and the suites
+// read RASO_PACKAGE_DIST and RASO_NODE_SUITE_LOG, which this script sets
+// itself; none may be inherited.
+const cleanEnv = { ...process.env };
+for (const name of ["NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "RASO_PACKAGE_DIST", "RASO_NODE_SUITE_LOG"]) {
+  if (cleanEnv[name] !== undefined) console.error(`node-suite: ignoring ${name}=${cleanEnv[name]} from the environment`);
+  delete cleanEnv[name];
+}
+
 const npmEnv = {
-  ...process.env,
+  ...cleanEnv,
   npm_config_offline: "true",
   npm_config_registry: "http://127.0.0.1:9/",
   npm_config_update_notifier: "false",
@@ -235,7 +250,7 @@ if (failures.length === 0) {
     const run = spawnSync(process.execPath, ["--test", file], {
       cwd: app,
       encoding: "utf8",
-      env: { ...process.env, RASO_PACKAGE_DIST: dist, RASO_NODE_SUITE_LOG: log },
+      env: { ...cleanEnv, RASO_PACKAGE_DIST: dist, RASO_NODE_SUITE_LOG: log },
     });
     check(run.status === 0, `${suite} failed under Node ${process.version}:\n${run.stdout}${run.stderr}`);
     const lines = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
