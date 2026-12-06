@@ -21,6 +21,13 @@ optional dependencies that no enabled feature turns on (rand_core's
 enables ``dep:getrandom``). The licence texts are read from each crate's
 source in Cargo's local registry, so this runs offline once the crates are
 fetched (any build fetches them). It uses the standard library only.
+
+It also prints each package's SPDX licence expression, computed from the same
+crates: MIT, the MIT alternative wherever a crate's licence offers one, AND
+whatever remains. The licence fields follow each registry's meaning. PyPI's
+License-Expression describes the files in the archive, so --check fails unless
+pyproject.toml declares the computed expression. npm's licence field states
+the package's own licence, so its expression is printed but not compared.
 """
 
 from __future__ import annotations
@@ -66,6 +73,10 @@ PACKAGES = {
         own=frozenset({"raso", "raso-wasm"}),
         manifest_kind="package.json",
         package_manifest=ROOT / "bindings/wasm/js/package.json",
+        # Not compared: npm's licence field states the package's own licence
+        # (MIT). unicode-ident, (MIT OR Apache-2.0) AND Unicode-3.0, is in the
+        # dependency graph and in THIRD_PARTY_NOTICES, but its tables were not
+        # found in the built raso_bg.wasm. The expression is still printed.
         compare_licence=False,
     ),
     # The targets of ci.yml's wheel matrix, plus Windows on arm64, which
@@ -143,7 +154,7 @@ def licence_files(crate: dict) -> list[Path]:
     They are its ``license-file``, if it names one, and the licence and notice
     files at the root of its source.
     """
-    root = Path(crate["manifest_path"]).parent
+    root = Path(crate["manifest_path"]).parent.resolve()
     found = {
         path
         for path in root.iterdir()
@@ -211,7 +222,7 @@ def needed(expression: str, label: str) -> frozenset[str]:
                 sys.exit(f"{label}: cannot parse licence {expression!r}")
             position += 1
             return inner
-        if term == "WITH":
+        if position < len(terms) and terms[position] == "WITH":
             sys.exit(
                 f"{label}: licence {expression!r} has an exception; choose by hand"
             )
