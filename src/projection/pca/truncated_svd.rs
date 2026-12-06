@@ -47,10 +47,30 @@ pub enum SvdError {
 ///
 /// Axes are ordered by singular value, not by centered score variance. Reported
 /// explained variances use the population divisor `n`, as in scikit-learn's
-/// TruncatedSVD. Constant inputs have zero variance ratios. This exact solver
-/// forms a scaled `XᵀX` matrix (O(n d² + d³) work, O(d²) auxiliary storage).
-/// Squaring the condition number limits accuracy for nearly singular inputs;
-/// sparse storage and randomized SVD are not implemented.
+/// TruncatedSVD. Constant inputs have zero variance ratios. This deterministic
+/// solver forms a scaled `XᵀX` matrix (O(n d² + d³) work, O(d²) auxiliary
+/// storage) and diagonalizes it; sparse storage and randomized SVD are not
+/// implemented.
+///
+/// # Accuracy
+///
+/// The solver forms the Gram matrix XᵀX of the uncentered data and diagonalizes
+/// it. Its eigenvalues are the squared singular values, so this squares the
+/// condition number of the data, and can introduce eigenvalue errors on the
+/// scale of machine precision (2.2e-16) times the largest eigenvalue, with
+/// constants that depend on the data and its dimensions. Singular values near
+/// or below about 1e-8 of the largest may lose all relative accuracy, be
+/// reported as zero or be dominated by roundoff, and their axes can be wrong. A
+/// large mean can dominate the uncentered Gram spectrum without contributing to
+/// centered score variance.
+///
+/// `explained_variance()` is the centered variance of the scores on the fitted
+/// axes, recomputed after the fit. It is not a Gram eigenvalue, need not be in
+/// descending order, and can be affected by errors in the fitted axes. Center
+/// the data or use PCA when a large mean is the cause, standardize or rescale
+/// the features when their scales differ, and use an SVD of the data matrix
+/// when trailing components matter (LAPACK). PPCA's closed form takes the same
+/// covariance or Gram approach.
 #[derive(Clone, Debug)]
 pub struct TruncatedSvd {
     n_components: usize,

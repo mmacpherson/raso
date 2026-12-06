@@ -99,6 +99,12 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   write them, and the repository's tool settings are left out. `cargo test` works in a clone of the repository, not in
   the unpacked crate.
 
+- PCA and TruncatedSVD (Rust, Python, JavaScript) are documented as covariance (Gram) solvers whose accuracy is
+  limited on ill-conditioned data: small covariance eigenvalues or squared singular values may lose all
+  relative accuracy or be reported as zero. The notes give the cause, what TruncatedSVD's `explained_variance_`
+  is, and what to do instead. The docstrings no longer call the solvers "exact". Results are unchanged. See
+  [the PCA section of docs/methods.md](docs/methods.md#pca-probabilistic-pca-and-classical-mds) (#42).
+
 ### Removed
 
 - **Breaking:** every Cargo feature except `parallel` (#24).

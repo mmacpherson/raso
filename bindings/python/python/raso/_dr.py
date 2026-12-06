@@ -297,10 +297,30 @@ class _Transformer(_Estimator):
 
 
 class TruncatedSVD(_Transformer):
-    """Exact dense uncentered SVD; explained variances use population variance.
+    """Dense uncentered SVD; explained variances use population variance.
 
     Unlike PCA this preserves the mean direction. This implementation forms a
     dense feature Gram matrix, so it is not a sparse text-matrix LSA backend.
+
+    Notes
+    -----
+    Accuracy: the solver forms the Gram matrix ``XᵀX`` of the uncentered data
+    and diagonalizes it. Its eigenvalues are the squared singular values, so
+    this squares the condition number of the data, and can introduce eigenvalue
+    errors on the scale of machine precision (2.2e-16) times the largest
+    eigenvalue, with constants that depend on the data and its dimensions.
+    Singular values near or below about 1e-8 of the largest may lose all
+    relative accuracy, be reported as zero or be dominated by roundoff, and
+    their axes can be wrong. A large mean can dominate the uncentered Gram
+    spectrum without contributing to centered score variance.
+
+    ``explained_variance_`` is the centered variance of the scores on the fitted
+    axes, recomputed after the fit. It is not a Gram eigenvalue, need not be in
+    descending order, and can be affected by errors in the fitted axes. Center
+    the data or use PCA when a large mean is the cause, standardize or rescale
+    the features when their scales differ, and use an SVD of the data matrix
+    when trailing components matter (``numpy.linalg.svd`` or LAPACK). PPCA's
+    closed form takes the same covariance or Gram approach.
     """
 
     components_: NDArray[np.float64]
@@ -525,7 +545,7 @@ class PaCMAP(_Transformer):
 
     apply_pca : bool, default=True
         With more than 100 features, centre the columns and reduce them to 100
-        dimensions by an exact truncated SVD before sampling pairs (pacmap's
+        dimensions by a deterministic truncated SVD before sampling pairs (pacmap's
         ``apply_pca``; pacmap uses a randomized float32 SVD). No effect with
         100 features or fewer.
     init : {"pca", "random"}, default="pca"
@@ -614,7 +634,29 @@ class PaCMAP(_Transformer):
 
 
 class PCA(_Transformer):
-    """Exact centered PCA (scikit-learn compatible API)."""
+    """Centered PCA (scikit-learn compatible API).
+
+    Notes
+    -----
+    Accuracy: the solver forms the covariance matrix and diagonalizes it, which
+    squares the condition number of the data. This can introduce eigenvalue
+    errors on the scale of machine precision (2.2e-16) times the largest
+    eigenvalue, with constants that depend on the data and its dimensions.
+    Components whose variance is near or below that scale (about 1e-16 of the
+    largest) may lose all relative accuracy, be reported as zero or be dominated
+    by roundoff, and their axes can be wrong. The potential relative error grows
+    as a component's variance shrinks relative to the largest.
+
+    Features of very different scales and nearly collinear columns are the usual
+    cause. Standardize or rescale the features when their scales differ, and use
+    an SVD of the centered data when trailing components matter (scikit-learn's
+    ``svd_solver="full"``, ``numpy.linalg.svd`` or LAPACK). scikit-learn's
+    default (``svd_solver="auto"``) uses the same kind of covariance solver for
+    dense input with at most 1000 features and at least ten times as many rows;
+    its "full" solver is usually more accurate on small singular values, though
+    not always (raso's centering is more accurate under a large common offset).
+    PPCA's closed form takes the same covariance or Gram approach.
+    """
 
     components_: NDArray[np.float64]
     mean_: NDArray[np.float64]

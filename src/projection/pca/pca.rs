@@ -40,7 +40,8 @@ pub enum PcaError {
     NoConvergence,
 }
 
-/// Centered, unscaled PCA with an exact symmetric Jacobi eigensolver.
+/// Centered, unscaled PCA: a symmetric Jacobi eigensolver diagonalizes the
+/// covariance matrix (deterministic, not randomized).
 ///
 /// Component rows are orthonormal feature-space axes. Variances use the sample
 /// divisor `n - 1`; ratios use total variance over **all** features, even when
@@ -48,10 +49,24 @@ pub enum PcaError {
 ///
 /// This covariance-based solver costs O(n d² + d³) work per bounded sweep count
 /// and O(d²) auxiliary storage. Input scaling avoids absolute-tolerance failures
-/// for very small/large values. As with other covariance solvers, squaring the
-/// singular-value condition number limits accuracy for nearly singular data;
-/// use PPCA when a small latent dimension and large feature count make forming
-/// the covariance matrix undesirable.
+/// for very small/large values. Use PPCA when a small latent dimension and large
+/// feature count make forming the covariance matrix undesirable.
+///
+/// # Accuracy
+///
+/// The solver forms the covariance matrix and diagonalizes it, which squares
+/// the condition number of the data. This can introduce eigenvalue errors on
+/// the scale of machine precision (2.2e-16) times the largest eigenvalue, with
+/// constants that depend on the data and its dimensions. Components whose
+/// variance is near or below that scale (about 1e-16 of the largest) may lose
+/// all relative accuracy, be reported as zero or be dominated by roundoff, and
+/// their axes can be wrong. The potential relative error grows as a component's
+/// variance shrinks relative to the largest.
+///
+/// Features of very different scales and nearly collinear columns are the usual
+/// cause. Standardize or rescale the features when their scales differ, and use
+/// an SVD of the centered data (LAPACK) when trailing components matter. PPCA's
+/// closed form takes the same covariance or Gram approach.
 #[derive(Clone, Debug)]
 pub struct Pca {
     n_components: usize,

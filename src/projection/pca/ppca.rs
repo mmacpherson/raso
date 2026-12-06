@@ -58,8 +58,10 @@ pub enum PpcaError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum PpcaSolver {
-    /// Exact maximum likelihood from an eigendecomposition (Tipping & Bishop
-    /// 1999, equations 7–8). Diagonalizes a `min(n, d)`-square matrix:
+    /// Closed-form maximum-likelihood solution from an eigendecomposition
+    /// (Tipping & Bishop 1999, equations 7–8), subject to the documented noise
+    /// floor. It takes the same covariance/Gram approach as
+    /// [`Pca`](crate::projection::pca::Pca) and shares its accuracy limits. Diagonalizes a `min(n, d)`-square matrix:
     /// `O(n*d*min(n, d))` work to form it, `O(min(n, d)^2)` extra storage and
     /// `O(min(n, d)^3)` per Jacobi sweep. Ignores `max_iter`, `tol` and
     /// `random_state`.
