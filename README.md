@@ -29,9 +29,7 @@ No Numba, LLVM, or native BLAS/LAPACK dependencies.
 
 ## Quick start
 
-> This README describes `main`, which will be released as **0.4**. The latest release on crates.io and PyPI is
-> **0.3.0**; its README is on [crates.io](https://crates.io/crates/raso/0.3.0). Coming from 0.3, see
-> [Migrating to 0.4](docs/migration-0.4.md).
+> Coming from 0.3, see [Migrating to 0.4](docs/migration-0.4.md).
 
 ### Python
 
@@ -62,7 +60,7 @@ follow scikit-learn's estimator protocol without requiring scikit-learn at runti
 
 ```toml
 [dependencies]
-raso = { git = "https://github.com/mmacpherson/raso" }   # main; use "0.4" once it is published
+raso = "0.4"
 ndarray = "0.16"
 ```
 
@@ -102,15 +100,14 @@ single-threaded or `wasm32-unknown-unknown` builds:
 
 ```toml
 [dependencies]
-raso = { git = "https://github.com/mmacpherson/raso", default-features = false }
+raso = { version = "0.4", default-features = false }
 ```
 
 In 0.3.0, `default-features = false` disables every algorithm; see [the migration guide](docs/migration-0.4.md#cargo-features).
 
 ### JavaScript and TypeScript (WebAssembly)
 
-The package, `@mmacpherson/raso` in [bindings/wasm/js](bindings/wasm/js), is not published to npm yet; that is planned
-for 0.4.0. It mirrors the Rust API: each estimator has `fit(x, options)`, which returns a model to free, plus a one-shot
+The package, `@mmacpherson/raso` in [bindings/wasm/js](bindings/wasm/js), is published on npm. It mirrors the Rust API: each estimator has `fit(x, options)`, which returns a model to free, plus a one-shot
 `fitTransform` or `fitPredict`. Data is a row-major `{ data, rows, cols }` matrix (a `Float32Array` or nested arrays are
 converted), options are camelCase objects whose omitted fields keep the Rust defaults, and every error the binding
 raises is a `RasoError` with a stable `code`. The package's own README,
@@ -194,8 +191,8 @@ size advisories rather than a 2,000-row cap. Parsing and fitting run in a
 cancellable worker; data is never sent to a server. See [web/README.md](web/README.md)
 for exact preparation semantics and reproducible browser checks.
 
-The demo uses the WebAssembly package in [bindings/wasm/js](bindings/wasm/js), `@mmacpherson/raso`. It is not
-published to npm yet; that is planned for 0.4.0. Build and test it, then the demo:
+The demo uses the WebAssembly package in [bindings/wasm/js](bindings/wasm/js), `@mmacpherson/raso`. Build and
+test it, then the demo:
 
 ```bash
 make test-web   # builds bindings/wasm/js (wasm-pack + TypeScript), tests it, then tests and builds web/

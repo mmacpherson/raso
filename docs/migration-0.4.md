@@ -1,6 +1,6 @@
 # Migrating from raso 0.3 to 0.4
 
-0.4 is not released yet; this guide describes `main`. Changes that affect results are listed even where no code
+This guide covers the changes from 0.3 to 0.4. Changes that affect results are listed even where no code
 needs to change. The full list of changes is in the [changelog](../CHANGELOG.md).
 
 - [Rust](#rust): [Cargo features](#cargo-features), [parameters and fitted models](#rust-parameters-and-fitted-models),
@@ -211,7 +211,7 @@ other threads.
 ## JavaScript and TypeScript
 
 raso 0.3.0 had no JavaScript package: its WebAssembly crate exported flat functions for the demo. 0.4 adds the package
-`@mmacpherson/raso`, which is not published to npm yet. Code written against the 0.3.0 exports has to move to it:
+`@mmacpherson/raso`. Code written against the 0.3.0 exports has to move to it:
 
 - call and await `init()` once;
 - each estimator has `fit(x, options)`, which returns a model with getters and out-of-sample methods, and a one-shot

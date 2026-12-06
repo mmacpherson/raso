@@ -16,8 +16,8 @@ Security fixes go into the latest released minor version. Before 1.0 that means 
 
 | Version | Supported |
 | --- | --- |
-| 0.3.x (latest release) | yes, until 0.4.0 is released |
-| 0.2.x and earlier | no |
+| 0.4.x (latest release) | yes |
+| 0.3.x and earlier | no |
 
 ## Scope
 

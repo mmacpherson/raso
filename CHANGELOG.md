@@ -6,11 +6,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ## [Unreleased]
 
-To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
+## [0.4.0] - 2026-12-06
+
+See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 
 ### Added
-
-<!-- npm publication: added by its own pull request. -->
 
 - Rust: progress reporting and early stop. Every estimator has `fit_with(x, observer)`, with `fit_predict_with` or
   `fit_transform_with` where the plain form exists, and `raso` exports `Progress`, `Phase`, `Total` and `Restart`. Once
@@ -40,7 +40,9 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
 - Browser playground: progress of the real run, by phase. A time shown for it is an estimate scoped to the current phase
   or run, never a bound (#37).
 - The JavaScript and TypeScript package `@mmacpherson/raso`, compiled to WebAssembly, covering every parameter, fitted
-  result and out-of-sample method; not yet published to npm (#30).
+  result and out-of-sample method (#30). It is published to npm by the release workflow, from the tarball that CI
+  built and tested, with provenance, and the release's other publishers are idempotent (#44). Its API suites also run
+  under Node against the packed package, and the browser demo is built from that tarball (#45).
 - Python: the wheels and the sdist carry, as PEP 639 licence files (in a wheel, under `.dist-info/licenses/licenses/`),
   `LICENSE` and `THIRD_PARTY_NOTICES`; the second holds the licence texts of the Rust crates compiled into the
   extension module. The metadata's licence is the SPDX expression `MIT AND BSD-2-Clause`, raso's MIT and the Rust
@@ -142,6 +144,7 @@ To be released as 0.4.0. See [Migrating from 0.3 to 0.4](docs/migration-0.4.md).
   PaCMAP, t-SNE, UMAP and HDBSCAN as Rust crates (#1 to #9).
 - Python bindings as an `abi3` wheel, and a browser demo on WebAssembly.
 
-[Unreleased]: https://github.com/mmacpherson/raso/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mmacpherson/raso/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mmacpherson/raso/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mmacpherson/raso/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mmacpherson/raso/releases/tag/v0.2.0
