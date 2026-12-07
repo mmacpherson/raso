@@ -182,8 +182,26 @@ try {
   await iterations.fill("120");
   await cancelButton().waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector("[role=status]")?.textContent === "Finished");
-  // Cancel leaves a state that can be retried: the Run button comes back.
+  // Recoloring never restarts or repeats a fit that is running: switching from a
+  // clustering to a plain coloring leaves the same fit going.
+  await page.getByLabel("Color by", { exact: true }).selectOption("hdbscan");
+  await finish();
   await iterations.fill("200000");
+  await cancelButton().waitFor();
+  const startedBeforeRecolor = await workers();
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await page.waitForTimeout(1200);
+  assert.equal(await workers(), startedBeforeRecolor);
+  await cancelButton().waitFor();
+  await cancelButton().click();
+  await page.waitForTimeout(800);
+  assert.equal(await workers(), startedBeforeRecolor);
+  assert.equal(await cancelButton().count(), 0);
+  await iterations.fill("120");
+  await finish();
+  await page.getByLabel("Color by", { exact: true }).selectOption("truth");
+  // Cancel leaves a state that can be retried: the Run button comes back.
+  await iterations.fill("200001");
   await cancelButton().waitFor();
   await cancelButton().click();
   await cancelButton().waitFor({ state: "detached" });
@@ -193,6 +211,37 @@ try {
   await cancelButton().click();
   await iterations.fill("120");
   await finish();
+  // A value that is no longer in use cannot fail a fit: an emptied seed of a method
+  // that was then replaced by one without a seed, and an emptied sample seed with
+  // sampling turned off.
+  const seedField = page.getByLabel("Projection seed", { exact: true });
+  await seedField.fill("");
+  await page.waitForFunction(() =>
+    /Seed must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  await page.getByLabel("Projection", { exact: true }).selectOption("pca");
+  await finish();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.getByLabel("Projection", { exact: true }).selectOption("umap");
+  await openSettings("Projection");
+  await seedField.fill("42");
+  await finish();
+  await page.locator(".data-options summary").click();
+  await page.getByLabel("Seeded random subsample", { exact: true }).check();
+  await page.getByLabel("Sample seed", { exact: true }).fill("");
+  await page.getByLabel("Seeded random subsample", { exact: true }).uncheck();
+  await finish();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  // Turning sampling back on brings the emptied seed back into use, and it is named.
+  await page.getByLabel("Seeded random subsample", { exact: true }).check();
+  await page.waitForFunction(() =>
+    /Seed must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  await page.getByLabel("Sample seed", { exact: true }).fill("42");
+  await finish();
+  await page.getByLabel("Seeded random subsample", { exact: true }).uncheck();
+  await finish();
+  await page.locator(".data-options summary").click();
   // The caption holds only for the preset's own settings: it was gone at 120 iterations.
   assert.equal(await page.getByTestId("expect").count(), 0);
   await iterations.fill("250");
@@ -580,6 +629,17 @@ try {
   await finish();
   assert.equal(await page.getByTestId("expect").count(), 0);
   assert.match(await page.getByTestId("grouping-note").innerText(), /found no groups/);
+  // Settings of a method that is not in use do not count: UMAP's iterations changed,
+  // then back to PCA, is the preset's view again.
+  await page.getByLabel("Minimum cluster size", { exact: true }).fill("5");
+  await page.getByLabel("Projection", { exact: true }).selectOption("umap");
+  await openSettings("Projection");
+  await page.getByLabel("Projection iterations", { exact: true }).fill("20");
+  await finish();
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  await page.getByLabel("Projection", { exact: true }).selectOption("pca");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Two interleaved arcs/);
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
