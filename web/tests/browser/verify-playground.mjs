@@ -1,3 +1,10 @@
+// How this test waits. A wait is on the page's state (a status line, a button, a count of
+// workers, an element) or on a clock that the test pauses and moves itself (page.clock); never
+// on elapsed real time. No assertion depends on how fast a probe or a fit runs, because the
+// runner's load changes between one and the other: assert what the page does, and report
+// timings without asserting them. When a step has to be waited for, wait for its end state
+// with a generous bound and print the page's state if the bound is hit (expectToAsk, diagnose).
+// Fixed sleeps below are only for "nothing happens" checks and are named as such.
 import { chromium } from "playwright";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import assert from "node:assert/strict";
