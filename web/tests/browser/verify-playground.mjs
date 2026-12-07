@@ -124,6 +124,13 @@ try {
   await finish();
   assert.notEqual(await seed.inputValue(), before);
   assert.match(await page.locator(".titlebar small").innerText(), new RegExp(`seed ${await seed.inputValue()}`));
+  // A clustering that finds no group, or one, says so in words under the plot.
+  const colorBy = page.getByLabel("Color by", { exact: true });
+  await colorBy.selectOption("dbscan");
+  await finish();
+  assert.match(await page.getByTestId("grouping-note").innerText(), /DBSCAN found no groups: every point is noise/);
+  await colorBy.selectOption("truth");
+  assert.equal(await page.getByTestId("grouping-note").count(), 0);
   await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
   await run();
   assert.equal(await page.locator("canvas").count(), 2);
@@ -475,14 +482,26 @@ try {
   await finish();
   assert.match(await page.locator(".result-summary").innerText(), /2,000 plotted rows/);
   await projection.selectOption("tsne");
-  await page
-    .locator(".estimate[data-ms]")
-    .waitFor({ state: "visible", timeout: 60000 });
-  assert.match(
-    await page.locator(".estimate").innerText(),
-    /Estimated fitting time on this machine: (about|over)/,
-  );
+  // A slow fit keeps the previous result, says so, and shows the Run button with
+  // its estimate where it can be seen, even with the settings open and a short window.
   const start = page.getByRole("button", { name: /^Run projection \(/ });
+  await start.waitFor({ state: "visible", timeout: 60000 });
+  assert.match(await start.innerText(), /\((about|over) /);
+  assert.equal(await page.locator(".estimate[data-ms]").count(), 0);
+  assert.match(await page.locator(".titlebar .previous").innerText(), /previous result/);
+  await openSettings("Projection");
+  for (const [width, height] of [[1440, 900], [1280, 700]]) {
+    await page.setViewportSize({ width, height });
+    assert.equal(
+      await start.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight;
+      }),
+      true,
+      `the Run button is inside a ${width}x${height} window`,
+    );
+  }
+  await page.setViewportSize({ width: 1440, height: 1100 });
   await start.click();
   await page.waitForFunction(
     () =>

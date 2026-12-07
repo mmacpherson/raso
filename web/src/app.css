@@ -384,7 +384,7 @@ label {
   align-items: center;
   gap: 10px;
 }
-.control-card label:first-of-type {
+.control-card > label:first-of-type {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -684,7 +684,7 @@ label {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
-  .control-card label:first-of-type {
+  .control-card > label:first-of-type {
     display: flex;
   }
   .plots {
@@ -838,13 +838,28 @@ label {
   min-height: 560px;
 }
 .controls {
-  overflow: auto;
   border-right: 1px solid #262e3a;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The settings scroll; the run controls and the status stay in view below them. */
+.controls-body {
+  flex: 1 1 auto;
+  overflow: auto;
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+}
+.controls .run-area {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: 8px 14px 10px;
+  border-top: 1px solid #262e3a;
+  background: #0d1117;
 }
 .controls .group {
   display: flex;
@@ -979,7 +994,12 @@ label {
   .controls {
     border-right: 0;
     border-bottom: 1px solid #262e3a;
+  }
+  .controls-body {
     overflow: visible;
+  }
+  .controls .run-area {
+    max-height: none;
   }
   .stage {
     overflow: visible;
@@ -1004,4 +1024,14 @@ label {
 }
 .stage .plots.single .plot header {
   display: none;
+}
+
+.titlebar .previous {
+  color: #e3b341;
+  font-size: 0.8rem;
+}
+.stage .grouping-note {
+  margin: 0 4px;
+  font-size: 0.85rem;
+  color: #c9d1d9;
 }

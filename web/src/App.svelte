@@ -146,6 +146,24 @@
           (mode === "compare" && preset.alsoCompare ? ` ${preset.alsoCompare}` : "")
       : null;
   });
+  // What a clustering found, in words: a plot that is all one color looks like
+  // coloring is off, and gray points are easy to miss.
+  const groupingNote = $derived.by(() => {
+    if (!result || !clusters(coloring) || stale) return null;
+    const method = CLUSTER_METHODS.find((m) => m.id === coloring)!;
+    const noise = result.labels.filter((l) => l < 0).length;
+    const groups = new Set(result.labels.filter((l) => l >= 0)).size;
+    const radius = coloring === "dbscan" ? ` With radius ${clustering.eps}` : "";
+    if (groups === 0)
+      return `${method.label} found no groups: every point is noise (gray).${
+        radius ? `${radius}, no point has ${clustering.minSamples} others within reach. Try a larger radius.` : ""
+      }`;
+    if (groups === 1 && noise === 0)
+      return `${method.label} found 1 group: every point is in it, so all points have one color.${
+        radius ? `${radius}, every point is within reach of another. Try a smaller radius.` : ""
+      }`;
+    return `${method.label} found ${groups} groups${noise ? ` and ${noise} noise points (gray)` : ""}.`;
+  });
   const stale = $derived(
     result !== null &&
       (resultProjectionKey !== projectionKey ||
@@ -452,6 +470,7 @@
   </header>
   <div class="layout">
     <aside class="controls" aria-label="Controls">
+      <div class="controls-body">
       <div class="mode-switch" aria-label="View mode">
         <button
           class:active={mode === "single"}
@@ -606,6 +625,7 @@
         bind:options={clustering}
         truth={dataset ? truthOptionLabel(dataset) : null}
       />
+      </div>
       <div class="run-area">
         {#if advisory}<aside class="advisory">
             <strong>Check the size before running</strong>
@@ -626,7 +646,7 @@
           </p>{/if}
         {#if estimating}<p class="estimate">
             Timing a sample of rows to estimate the fitting time…
-          </p>{:else if estimateShown}<p
+          </p>{:else if estimateShown && !needsButton}<p
             class="estimate"
             data-ms={Math.round(estimateMs!)}
           >
@@ -685,6 +705,11 @@
         <div class="titlebar">
           <h2>{title}</h2>
           <small>{subtitle}</small>
+          {#if stale && (busy || needsButton)}<span class="previous" role="note"
+              >{busy
+                ? "Fitting the new settings; this is the previous result."
+                : "This is the previous result. Run to update it."}</span
+            >{/if}
         </div>
         {#if result.converged === false}<p class="warning">
             The Gaussian mixture reached its iteration limit. Increase it to give
@@ -724,6 +749,9 @@
             </article>{/each}
         </div>
         {#if shown?.legend}<Legend legend={shown.legend} />{/if}
+        {#if groupingNote}<p class="grouping-note" data-testid="grouping-note">
+            {groupingNote}
+          </p>{/if}
         {#if expectation}<p class="expect" data-testid="expect">
             <strong>What you should see:</strong> {expectation}
           </p>{/if}
