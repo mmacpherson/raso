@@ -138,7 +138,7 @@ const diagnose = () =>
 async function expectToAsk(what) {
   try {
     await page.waitForFunction(
-      () => !/Timing a sample/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+      () => !/Timing a sample/.test(document.querySelector(".run-area")?.innerText ?? ""),
       {},
       { timeout: 180000 },
     );
@@ -727,6 +727,24 @@ try {
   // does not start by itself on a probe's say-so (a noisy probe once did, on CI).
   await expectToAsk("t-SNE on the 1,000-point roll");
   assert.doesNotMatch(await page.locator(".titlebar h2").innerText(), /^t-SNE/);
+  // A job that starts while the timing probe runs cuts it short. Here the job is reading a
+  // file that turns out to be empty and fails, leaving the same settings with no estimate:
+  // the probe must start again, and the page must come to ask, with a time.
+  const beforeProbe = await workers();
+  await projection.selectOption("kernel_pca");
+  // The probe is in flight once its worker exists (the page waits 300 ms for the settings to settle).
+  await page.waitForFunction((n) => window.__workers > n, beforeProbe, { timeout: 30000 });
+  await page.waitForFunction(() => /Timing a sample/.test(document.querySelector(".run-area")?.innerText ?? ""), {}, { timeout: 30000 });
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a table") });
+  await page.getByRole("alert").waitFor({ timeout: 30000 });
+  await expectToAsk("kernel PCA after a failed file read during its probe");
+  assert.match(
+    await page.getByRole("button", { name: /^Run projection/ }).innerText(),
+    /\(about \d+ (s|min)\)/,
+    "the probe was restarted and gave an estimate",
+  );
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
