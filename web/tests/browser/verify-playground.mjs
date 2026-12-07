@@ -96,7 +96,7 @@ try {
   assert.equal(await page.locator("canvas").count(), 1);
   assert.equal(await page.getByLabel("Projection", { exact: true }).inputValue(), "umap");
   assert.equal(
-    await page.getByLabel("Clustering method", { exact: true }).inputValue(),
+    await page.getByLabel("Color by", { exact: true }).inputValue(),
     "truth",
   );
   assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
