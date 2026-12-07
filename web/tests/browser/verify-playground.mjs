@@ -761,17 +761,20 @@ try {
   );
   // A probe that says nothing does not leave the page waiting for good: after the deadline
   // (PROBE_DEADLINE_MS, 15 s) the page asks, without a time, and an answer that comes later
-  // fills the time in. The clock is simulated, so the 15 s is jumped, not waited, and the
-  // test does not depend on how fast the probe is; the probe's reply is held back by the test.
+  // fills the time in. The page's clock is paused and moved by the test alone (the 300 ms
+  // debounce, the deadline and a delayed file read), and the probe's reply is held back by the
+  // test, so nothing depends on how fast the runner or the probe is. Real time is restored after.
   const DEADLINE = 15000;
   await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 60000));
   await page.evaluate(() => (window.__withhold = true));
   const beforeSilent = await workers();
   await projection.selectOption("isomap");
+  await page.clock.runFor(300); // the settings settle: the probe starts
   await page.waitForFunction((n) => window.__workers > n, beforeSilent, { timeout: 30000 });
-  await page.clock.fastForward(DEADLINE - 3000);
+  await page.clock.runFor(DEADLINE - 3000);
   assert.match(await page.locator(".run-area").innerText(), /Timing a sample/, "the page is still waiting before the deadline");
-  await page.clock.fastForward(4000);
+  await page.clock.runFor(4000);
   await expectToAsk("Isomap with the probe's reply withheld");
   const unanswered = await page.getByRole("button", { name: /^Run projection/ }).innerText();
   assert.doesNotMatch(unanswered, /\(/, `no time is shown without an estimate: ${unanswered}`);
@@ -786,17 +789,20 @@ try {
   await page.evaluate(() => (window.__withhold = true));
   const beforeRead = await workers();
   await projection.selectOption("spectral");
+  await page.clock.runFor(300);
   await page.waitForFunction((n) => window.__workers > n, beforeRead, { timeout: 30000 });
   await page.evaluate(() => (window.__delayParse = 40000));
   await page
     .getByLabel("Upload CSV or Parquet", { exact: true })
     .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a table") });
   await page.evaluate(() => (window.__withhold = false));
-  await page.clock.fastForward(DEADLINE + 2000);
-  await page.clock.fastForward(30000);
+  await page.clock.runFor(DEADLINE + 2000);
+  await page.clock.runFor(30000); // the delayed read reaches the worker, and fails
   await page.getByRole("alert").waitFor({ timeout: 30000 });
   await page.evaluate(() => (window.__delayParse = 0));
+  await page.clock.runFor(300); // the settings are unchanged: the probe starts again
   await page.getByRole("button", { name: /^Run projection \((about|over) / }).waitFor({ timeout: 60000 });
+  await page.clock.resume();
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
