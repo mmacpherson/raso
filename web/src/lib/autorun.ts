@@ -6,14 +6,13 @@
  * beside a Run button that says how long it will take, because a fit started by
  * every edit would waste the visitor's time and battery.
  *
- * How long a fit takes comes from the timing probe (estimate.ts) where the
- * method has a cost model and the table is big enough to probe. Below that, and
- * for methods whose time cannot be predicted from a sample (k-means, mixtures),
- * the rule is a row count per method, measured in this module's WebAssembly
- * build (see FAST_ROWS).
+ * Which is which depends on the method and the row count alone (see FAST_ROWS):
+ * at or under a method's count a change runs by itself; past it the page asks.
+ * The timing probe (estimate.ts) only supplies the time on the button. It never
+ * authorises a run, because a noisy timing once did, on a loaded runner.
  */
 import type { ClusterMethod } from "./clustering";
-import { CLUSTER_COSTS, needsEstimate, PROJECTION_COSTS } from "./estimate";
+import { needsEstimate } from "./estimate";
 import { clusters, type RunConfig } from "./playground";
 import type { ProjectionMethod } from "./projection";
 
@@ -47,34 +46,6 @@ export const FAST_ROWS: Record<ProjectionMethod | ClusterMethod, number> = {
   agglomerative: 5000,
 };
 
-/**
- * An estimate this much below what the row-count rule implies is not believed. A
- * method past its row limit (FAST_ROWS, about AUTO_RUN_MS there) takes about
- * AUTO_RUN_MS * (rows / limit) ^ power, by the cost model's power; a timing probe
- * that says far less measured noise, and a noisy measurement must not be what
- * starts a slow fit by itself. The visitor is asked, with whatever estimate there is.
- */
-export const PLAUSIBLE_FRACTION = 1 / 5;
-
-/** The least a believable estimate is, for these rows and methods; 0 within every row limit. */
-export function plausibleMs(
-  rows: number,
-  methods: (ProjectionMethod | ClusterMethod)[],
-): number {
-  let expected = 0;
-  for (const m of methods) {
-    if (rows <= FAST_ROWS[m]) continue;
-    const model =
-      m in PROJECTION_COSTS
-        ? PROJECTION_COSTS[m as ProjectionMethod]
-        : CLUSTER_COSTS[m as ClusterMethod];
-    if (model === null) continue;
-    const power = Math.max(model.setupPower, model.iterations?.power ?? 0);
-    expected = Math.max(expected, AUTO_RUN_MS * (rows / FAST_ROWS[m]) ** power);
-  }
-  return expected * PLAUSIBLE_FRACTION;
-}
-
 export type Decision =
   /** Run now. */
   | { action: "run" }
@@ -101,14 +72,8 @@ export function decide(args: {
     ...(clusters(config.coloring) ? [config.coloring] : []),
   ];
   if (methods.every((m) => rows <= FAST_ROWS[m])) return { action: "run" };
-  if (needsEstimate(rows, config)) {
-    if (estimateMs !== null)
-      return {
-        action:
-          estimateMs <= AUTO_RUN_MS && estimateMs >= plausibleMs(rows, methods) ? "run" : "ask",
-      };
-    return { action: estimating ? "wait" : "ask" };
-  }
+  // The button waits for the probe so that it can say how long the fit will take.
+  if (needsEstimate(rows, config) && estimateMs === null && estimating) return { action: "wait" };
   return { action: "ask" };
 }
 
