@@ -857,7 +857,9 @@ try {
   await page.getByLabel("Projection", { exact: true }).selectOption("kernel_pca");
   const kpca = page.getByRole("button", { name: /^Run projection \(/ });
   await kpca.waitFor({ state: "visible", timeout: 120000 });
-  const promised = Number((await kpca.innerText()).match(/about (\d+) s/)[1]);
+  // Estimates of 90 s or more are shown in minutes.
+  const shown = (await kpca.innerText()).match(/about (\d+) (s|min)/);
+  const promised = Number(shown[1]) * (shown[2] === "min" ? 60 : 1);
   await kpca.click();
   await finish();
   const took = Number((await page.locator(".titlebar small").innerText()).match(/fitted in ([\d.]+) s/)[1]);
