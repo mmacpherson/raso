@@ -96,6 +96,15 @@ cases = [
     case("swiss_roll_240_k2", swiss_roll(240), 2),
     case("blobs", data["blobs"], 14),
     case("s_curve", data["s_curve"], 9),
+    # Distinct points where the bandwidth floor binds (after Codex's case on
+    # PR #61): umap-learn's row mean counts the point's own zero distance, so
+    # its floor is k / (k + 1) of the mean over the k neighbours. Steps of
+    # 2**-12 are exact in float32, in which umap-learn's smooth_knn_dist runs.
+    case(
+        "floor_active",
+        np.array([[0.0], [1.0], [1 + 2**-12], [1 + 2**-11], [1 + 3 * 2**-12], [2.0]]),
+        4,
+    ),
     # Documented differences, where matching the count does not match the
     # graph. Near-duplicate clusters: raso's target leaves some memberships
     # at or below 1e-10, which raso drops and umap-learn keeps.

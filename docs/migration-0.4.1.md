@@ -11,21 +11,35 @@ raso's UMAP graph now follows umap-learn's `smooth_knn_dist` in two rules (Rust,
 | | 0.4.0 | 0.4.1 |
 |---|---|---|
 | rho, the distance subtracted before each membership | the nearest neighbour's distance, 0 for a point with an exact duplicate | the nearest *positive* neighbour distance (0 only if every neighbour is a duplicate), as in McInnes et al. and umap-learn |
-| smallest bandwidth | an absolute 1e-10 | 1e-3 times the row's mean neighbour distance (the mean over all rows when rho is 0), umap-learn's `MIN_K_DIST_SCALE` |
+| smallest bandwidth | an absolute 1e-10 | 1e-3 times the row's mean neighbour distance, counting the point's own zero distance as umap-learn does (k distances over k + 1; the mean over all rows when rho is 0), umap-learn's `MIN_K_DIST_SCALE` |
 
-**What changes for the same parameters and seed:**
+**What changes for the same parameters and seed.** Any row where either rule differs: a row with an exact duplicate,
+or a row where the new floor binds (its bandwidth search ends below the floor) or the old one did. In particular:
 
-- data with exact duplicate rows (iris, for example, has one duplicate pair): the duplicates' memberships, and so the
-  layout;
-- `n_neighbors = 2` on any data: raso's target, log2(2) = 1, is met by the nearest neighbour alone, so the bandwidth
-  search ends at the floor and the floor sets the second neighbour's membership;
-- data whose neighbour distances are below about 1e-10, which 0.4.0 turned into a graph of memberships near 1: the
-  graph is now the same as for the data at ordinary scale;
-- any row whose bandwidth search ends below 1e-3 of its mean neighbour distance.
+- **Exact duplicate rows.** iris, which has one duplicate pair, changed at every `n_neighbors` measured (2, 5, 10, 15
+  and 30).
+- **`n_neighbors = 2`.** raso's target, log2(2) = 1, is met by the nearest neighbour alone, so the search usually ends
+  at the floor and the floor sets the second neighbour's membership. The k = 2 fit changed on 10 of the 12 inputs
+  measured; on the two six-point duplicates cases it did not. A row whose two neighbours are at the same distance keeps
+  both memberships at 1 and does not change.
+- **Very small distances.** On blobs scaled by 1e-12, which 0.4.0 turned into a graph of memberships near 1, every
+  `n_neighbors` measured changed. The graph is now approximately the one at ordinary scale: on the 240-point swiss
+  roll scaled down to 1e-14, the same edges with weights within 2e-5. This was measured on that input; the bandwidth
+  search does not reach scales near 1e±100.
+- **Rows where the floor binds** at ordinary scale, such as tightly spaced neighbours with one far one: the
+  six points 0, 1, 1.000001, 1.000002, 1.000003, 1.001 change at `n_neighbors = 5`.
+- **Overflowing distances.** Finite rows whose neighbour distance overflows `f64` (Euclidean or cosine coordinates
+  beyond about 1e154) are now an error, `NumericalOverflow` (Python `ValueError`), instead of a fit on a graph built
+  from infinite or NaN distances.
 
-On every UMAP fixture input without duplicates (blobs, S-curve, nested clusters, `nn_data`, the spectral-layout
-cases and the swiss roll), fits at `n_neighbors` 5 to 30 give bitwise the same graph as 0.4.0.
+**Measured scope.** Release builds of 0.4.0 and 0.4.1 were compared on 122 outputs: every estimator on blobs, an
+S-curve, nested clusters and iris, and UMAP at `n_neighbors` 2, 5, 10, 15 and 30 on its fixture inputs (blobs,
+S-curve, nested clusters, iris, `nn_data`, the three spectral-layout cases, the swiss roll and the two duplicates
+cases) and on blobs scaled by 1e-12. 102 were bitwise identical: every other estimator, and UMAP at 5 to 30 on every
+input without duplicates at ordinary scale. The 20 that changed are those listed above, and `UMAP.transform` on iris.
+This is what these inputs show, not a guarantee for other data at 5 to 30.
 
-`UmapModel::transform` (Python `UMAP.transform`, JavaScript `transform`) is unchanged: its weighting differs from
-umap-learn's in other ways too, which [docs/methods.md](methods.md#neighbour-counts-and-the-reference-libraries)
-describes.
+**`transform`.** Its algorithm is unchanged, including its own rho and absolute 1e-10 floor
+([docs/methods.md](methods.md#neighbour-counts-and-the-reference-libraries)). It places new rows against the fitted
+embedding, so wherever the fit changes, transformed coordinates change too: in the comparison, `transform` on iris
+changed because the iris fit did.

@@ -22,15 +22,15 @@ const MIN_K_DIST_SCALE: f64 = 1e-3;
 /// distance (0 if every neighbour is a duplicate), and the bandwidth is at
 /// least `MIN_K_DIST_SCALE` (1e-3) times the row's mean neighbour distance (the
 /// mean over all rows when `rho` is 0), so the graph does not depend on the
-/// data's units.
+/// data's units. As in umap-learn, whose neighbour rows include the point
+/// itself, each mean counts the point's own zero distance: a row's k distances
+/// are summed and divided by k + 1. The distances must be finite; the fit checks them first.
 pub fn fuzzy_simplicial_set(nn: &NnIndex, n_neighbors: usize) -> FuzzyGraph {
     let n = nn.indices.nrows();
     let target = (n_neighbors as f64).ln() / std::f64::consts::LN_2;
-    let mean_all = if nn.distances.is_empty() {
-        0.0
-    } else {
-        nn.distances.iter().sum::<f64>() / nn.distances.len() as f64
-    };
+    // umap-learn's neighbour rows start with the point itself at distance 0,
+    // so its means count one zero per row: k + 1 values in a row's mean.
+    let mean_all = mean(nn.distances.iter(), nn.distances.len() + n);
 
     let mut directed: HashMap<(usize, usize), f64> = HashMap::new();
 
@@ -38,7 +38,7 @@ pub fn fuzzy_simplicial_set(nn: &NnIndex, n_neighbors: usize) -> FuzzyGraph {
         let row: Vec<f64> = nn.distances.row(i).to_vec();
         let rho = row.iter().copied().find(|&d| d > 0.0).unwrap_or(0.0);
         let scale = if rho > 0.0 {
-            row.iter().sum::<f64>() / row.len() as f64
+            mean(row.iter(), row.len() + 1)
         } else {
             mean_all
         };
@@ -83,6 +83,22 @@ pub fn fuzzy_simplicial_set(nn: &NnIndex, n_neighbors: usize) -> FuzzyGraph {
     FuzzyGraph {
         n_vertices: n,
         edges,
+    }
+}
+
+/// The sum of `values` divided by `count` (0 when `count` is 0): their mean
+/// when `count` is their number, or the mean with zeros added up to `count`.
+/// Finite values whose sum overflows are divided before summing, so the result
+/// is finite; otherwise the plain sum is divided, as umap-learn's `np.mean`.
+fn mean<'a>(values: impl Iterator<Item = &'a f64> + Clone, count: usize) -> f64 {
+    if count == 0 {
+        return 0.0;
+    }
+    let sum = values.clone().sum::<f64>();
+    if sum.is_finite() {
+        sum / count as f64
+    } else {
+        values.map(|v| v / count as f64).sum()
     }
 }
 
@@ -176,6 +192,7 @@ mod reference {
             "s_curve" => 0.07,
             "swiss_roll_240_k4" => 0.3,
             "swiss_roll_240_k2" => 0.85,
+            "floor_active" => 0.25,
             other => panic!("no bound recorded for {other}"),
         }
     }
@@ -242,9 +259,9 @@ mod reference {
             let dists = nn.distances.row(i).to_vec();
             let rho = dists.iter().copied().find(|&d| d > 0.0).unwrap_or(0.0);
             let scale = if rho > 0.0 {
-                dists.iter().sum::<f64>() / dists.len() as f64
+                dists.iter().sum::<f64>() / (dists.len() + 1) as f64
             } else {
-                nn.distances.iter().sum::<f64>() / nn.distances.len() as f64
+                nn.distances.iter().sum::<f64>() / (nn.distances.len() + x.nrows()) as f64
             };
             let sigma = bandwidth(&dists, rho, target).max(MIN_K_DIST_SCALE * scale);
             for (j, &d) in dists.iter().enumerate() {
@@ -328,6 +345,10 @@ mod reference {
         for case in cases() {
             let name = case["name"].as_str().unwrap();
             let k = usize_at(&case["umap_n_neighbors"]);
+            // With k = n - 1 both counts give the complete graph.
+            if k + 1 >= input(&case).nrows() {
+                continue;
+            }
             let (only, _) = compare(&raso_edges(&input(&case), k), &reference_edges(&case));
             assert!(only > 0, "{name}: the edge sets are equal");
         }
@@ -388,5 +409,40 @@ mod reference {
         let (only, largest) = compare(&edges_with_target(&x, k, ((k + 1) as f64).log2()), &theirs);
         assert_eq!(only, 0);
         assert!(largest <= SAME_TARGET_TOLERANCE, "{largest:e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::distance::DistanceMetric;
+    use super::super::nn::knn_search;
+    use super::{fuzzy_simplicial_set, mean};
+    use ndarray::Array2;
+
+    #[test]
+    fn mean_does_not_overflow() {
+        assert_eq!(mean([f64::MAX; 4].iter(), 4), f64::MAX);
+        assert_eq!(mean([1.0, 2.0, 6.0].iter(), 3), 3.0);
+        assert_eq!(mean([1.0, 2.0, 6.0].iter(), 4), 2.25);
+    }
+
+    /// Codex's case on PR #61: ten rows at `i * 1e307`, Manhattan, k = 9. The
+    /// distances are finite but row 0's sum is not; with an infinite mean the
+    /// floor is infinite and all nine neighbours get membership 1. With the
+    /// mean (4.5e307 with the point's own zero) the floor is 4.5e304, which
+    /// leaves only the nearest edge.
+    #[test]
+    fn huge_finite_distances_keep_row_zeros_nearest_edge_only() {
+        let x = Array2::from_shape_fn((10, 1), |(i, _)| i as f64 * 1e307);
+        let nn = knn_search(x.view(), 9, DistanceMetric::Manhattan);
+        assert!(nn.distances.iter().all(|d| d.is_finite()));
+        let graph = fuzzy_simplicial_set(&nn, 9);
+        let from_zero: Vec<usize> = graph
+            .edges
+            .iter()
+            .filter(|e| e.0 == 0)
+            .map(|e| e.1)
+            .collect();
+        assert_eq!(from_zero, [1]);
     }
 }

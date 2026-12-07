@@ -151,6 +151,12 @@ test("one code from each estimator's error table", () => {
   expect(got).toEqual(cases.map(([estimator, code]) => [estimator, estimator, code]));
 });
 
+test("UMAP reports neighbour distances that overflow as NumericalOverflow", () => {
+  const big = Array.from({ length: 10 }, (_, i) => [(i + 1) * 1e200, -(i + 1) * 1e200]);
+  const error = thrown(() => Umap.fit(big, { nNeighbors: 3, nEpochs: 1 }));
+  expect([error.estimator, error.code]).toEqual(["Umap", "NumericalOverflow"]);
+});
+
 test("repeated fit and free reuses WebAssembly memory", async () => {
   const { memory } = await rawInit(); // already initialised: returns the exports
   const cycle = () => {

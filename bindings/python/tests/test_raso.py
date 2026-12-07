@@ -150,3 +150,10 @@ def test_hdbscan_explicit_min_samples_must_be_below_n_samples():
         HDBSCAN(min_cluster_size=2, min_samples=4).fit(x)
     labels = HDBSCAN(min_cluster_size=10).fit(x).labels_
     assert np.all(labels == -1)
+
+
+def test_umap_overflowing_neighbour_distances_raise() -> None:
+    """Finite rows whose Euclidean distances overflow raise, not a wrong graph."""
+    big = np.outer(np.arange(1, 11), [1e200, -1e200])
+    with pytest.raises(ValueError, match="outside the finite f64 range"):
+        UMAP(n_neighbors=3, n_epochs=1).fit(big)
