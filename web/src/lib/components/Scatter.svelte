@@ -120,7 +120,7 @@
       {pointLabels[highlighted] ?? `Point ${highlighted + 1}`}
     </div>{/if}
   <canvas
-    class:large
+    class:large={large && !fill}
     class:fill
     bind:this={canvas}
     aria-label={title}

@@ -249,6 +249,17 @@ try {
     path: `${output}/mobile-single-csv.png`,
     fullPage: true,
   });
+  // On a phone the controls are a sheet over the plot: closed, it shows the method
+  // and its settings in one line and the plot is in view; open, it holds the controls.
+  const dataset390 = page.locator('select[aria-label="Dataset"]');
+  assert.equal(await dataset390.isVisible(), false);
+  assert.match(await page.locator(".sheet-toggle").innerText(), /sample\.csv/);
+  assert.equal(await page.locator("canvas").isVisible(), true);
+  await page.getByRole("button", { name: "Open the controls" }).click();
+  assert.equal(await dataset390.isVisible(), true);
+  await page.screenshot({ path: `${output}/mobile-sheet-open.png` });
+  await page.getByRole("button", { name: "Close the controls" }).click();
+  assert.equal(await dataset390.isVisible(), false);
   await page.setViewportSize({ width: 1440, height: 1100 });
   await page
     .getByRole("button", { name: "Compare two methods", exact: true })
@@ -321,9 +332,12 @@ try {
     path: `${output}/mobile-compare-parquet.png`,
     fullPage: true,
   });
+  // The mode switch is in the sheet on a phone.
+  await page.getByRole("button", { name: "Open the controls" }).click();
   await page
     .getByRole("button", { name: "Single method", exact: true })
     .click();
+  await page.getByRole("button", { name: "Close the controls" }).click();
   await run();
   await overflow();
   await page.screenshot({

@@ -41,6 +41,7 @@
   import Legend from "./lib/components/Legend.svelte";
   import { presetFor, projectionOf, clusteringOf, PRESETS } from "./lib/presets";
   import { AUTO_RUN_DELAY_MS, decide } from "./lib/autorun";
+  import { projectionSummary } from "./lib/summary";
   import { configProblem } from "./lib/validate";
   import {
     truthColours,
@@ -210,6 +211,16 @@
   const needsButton = $derived(decision.action === "ask");
   const wanted = $derived(projectionKey + "|" + groupingKey);
   let requestedKey = "";
+  let sheetOpen = $state(false);
+  // What the closed sheet says: the method, the data, and the settings in one line.
+  const sheetTitle = $derived(
+    `${METHODS.find((m) => m.id === a.method)?.label}${mode === "compare" ? ` and ${METHODS.find((m) => m.id === b.method)?.label}` : ""} · ${table.name}`,
+  );
+  const sheetSummary = $derived(
+    problem ??
+      (projectionSummary(a.method, a.options) || "no settings") +
+        (busy ? " · fitting…" : stale && needsButton ? " · run to update" : ""),
+  );
   const title = $derived.by(() => {
     if (!result) return "";
     const name = (m: string) => METHODS.find((x) => x.id === m)?.label ?? m;
@@ -469,7 +480,32 @@
     </nav>
   </header>
   <div class="layout">
-    <aside class="controls" aria-label="Controls">
+    <aside class="controls" class:open={sheetOpen} aria-label="Controls">
+      <!-- On a phone the controls are a sheet over the plot; this bar is what shows when it is closed. -->
+      <div class="sheet-bar">
+        <button
+          type="button"
+          class="sheet-toggle"
+          aria-expanded={sheetOpen}
+          aria-label={sheetOpen ? "Close the controls" : "Open the controls"}
+          onclick={() => (sheetOpen = !sheetOpen)}
+        >
+          <strong>{sheetTitle}</strong>
+          <small>{sheetSummary}</small>
+          <ChevronRight size={16} />
+        </button>
+        {#if busy}<button type="button" class="cancel" onclick={() => stop()}
+            ><Square size={14} />Cancel</button
+          >{:else if needsButton}<button
+            type="button"
+            class="primary compact"
+            disabled={!selected.length || Boolean(problem) || Boolean(advisory && !acceptedLarge)}
+            onclick={() => {
+              sheetOpen = false;
+              run();
+            }}><Play size={14} />Run</button
+          >{/if}
+      </div>
       <div class="controls-body">
       <div class="mode-switch" aria-label="View mode">
         <button

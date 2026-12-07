@@ -16,6 +16,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: the controls sit in a column beside the plot, which stays in place and fills the rest of the page; each method's settings are collapsed under a one-line summary of their values. A change runs by itself once typing has paused when the fit is fast (about two seconds or less, by the timing estimate or a row count per method); a slower one keeps the previous result, dimmed, with a Run button that gives the estimate. A value that cannot run, such as an empty field, is named and waits. Seeded methods have a button that draws again with a new seed (#52).
 
+- Browser playground: on a phone the controls are a sheet over the plot. Closed, it shows the method, the data and the settings in one line, with Run or Cancel beside it when needed; open, it holds all the controls.
+
 ### Fixed
 
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).
