@@ -30,6 +30,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ### Fixed
 
+- UMAP's fuzzy graph follows umap-learn's bandwidth rules (`smooth_knn_dist`). rho is now the distance to the nearest neighbour at a *positive* distance; before, a point with an exact duplicate took rho = 0, which lowered its other memberships. The bandwidth floor is now 1e-3 times the row's mean neighbour distance instead of an absolute 1e-10, so the graph no longer depends on the data's units: inputs scaled below about 1e-11 used to give nearly every membership 1. Results change for data with exact duplicate rows (for example iris), for `n_neighbors = 2` on any data (its target, log2(2) = 1, leaves the second neighbour's membership to the floor), for data whose neighbour distances are below about 1e-10, and wherever a row's bandwidth search ends below 1e-3 of its mean neighbour distance. On every UMAP fixture input without duplicates, fits at `n_neighbors` 5 to 30 are bitwise unchanged. `transform` is unchanged. See [docs/migration-0.4.1.md](docs/migration-0.4.1.md).
+
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).
 
 ## [0.4.0] - 2026-12-06
