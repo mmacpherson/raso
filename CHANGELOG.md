@@ -8,7 +8,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ### Added
 
-- Browser playground: points can be colored by the built-in dataset's own truth, as named groups or, for the swiss roll, a gradient along the roll, with a legend. Changing the coloring between this, none and a finished clustering does not refit the projection.
+- Browser playground: points can be colored by the built-in dataset's own truth, as named groups or, for the swiss roll, a gradient along the roll, with a legend. Changing the coloring between this, none and a finished clustering does not refit the projection (#49).
 
 ### Fixed
 
