@@ -24,7 +24,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: the run controls keep one size while a fit starts, reports progress, is cancelled or finishes: the Run button and Cancel take the same place, the status is one line, and the progress lines and bars come and go inside a slot of fixed size with numbers that do not change width, so nothing in the column or the plot moves (#56).
 
-- Browser playground: estimates of the slow methods match the fits that run. The timing probes now report progress as a run does (a fit that reports progress takes 2 to 4 times as long, which made the estimates 3 to 4 times too low: Isomap on 1,000 points said about 30 s and took about 100 s; kernel PCA 35 s against 144 s), the dense methods' cost exponents were checked in Chromium, and a run that passes its estimate says it is taking longer than estimated, with a bar that keeps moving. Real runs of those methods are also about twice as fast, since the code that reports progress is now warmed up before the fit (#57).
+- Browser playground: the timing probes behind the estimates now run fits that report progress, as a real run does (in a test with Bun a plain Isomap fit on 1,000 points took 25 s and the same fit with progress reporting 51 s, so estimates from plain fits were too low); the dense methods' cost exponents were rechecked in Chromium (#57). A run that passes its estimate says it is taking longer than estimated, with a bar that keeps moving.
 
 ### Fixed
 

@@ -37,9 +37,10 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     let observe: ((progress: Progress) => void) | undefined;
     const wasm = createBackend(() => (observe ? { onProgress: observe } : undefined));
     // The timing probes report progress too, to nobody: the real fit does, and a
-    // fit with progress reporting takes 2 to 4 times as long as one without (the
-    // eigensolver reports about 13,000 times on 1,000 points, each a call out of
-    // WebAssembly), so a probe without it measures a fit nobody runs.
+    // fit with progress reporting takes longer than one without (the eigensolver
+    // reports about 13,000 times on 1,000 points, each a call out of
+    // WebAssembly; in Bun, 51 s against 25 s), so a probe without it measures a
+    // fit nobody runs.
     const probing = createProbeBackend();
     // Before a slow run too: the probes are also the warm-up that lets the fit
     // use optimized code, which the estimate assumes.

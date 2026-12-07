@@ -21,8 +21,8 @@ import type { DemoBackend } from "./backend";
  * dense methods (Isomap, spectral embedding, kernel PCA) were checked against
  * Chromium on 300 to 1,000 rows, where fits with progress reporting, as real
  * runs are, ran at about n^3.1. The probes must report progress too (see
- * playground.worker.ts): a plain fit is 2 to 4 times faster, and an estimate
- * from it was 3 to 4 times too low at 1,000 rows.
+ * playground.worker.ts): a plain fit is faster (in Bun, Isomap on 1,000
+ * points took 25 s plain and 51 s with progress), so an estimate from it is low.
  */
 export interface CostModel {
   probeRows: number;
