@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { groupColour } from "../colouring";
+  import { groupColour, readColours } from "../colouring";
+  import { theme } from "../theme.svelte";
   let {
     coords,
     labels,
@@ -37,7 +38,10 @@
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#11191b";
+    // The page's colors for the current theme; the plot redraws when it changes.
+    void theme.resolved;
+    const palette = readColours();
+    ctx.fillStyle = palette.background;
     ctx.fillRect(0, 0, width, height);
     let normalizer = 0;
     for (const value of coords)
@@ -70,7 +74,7 @@
       const x = width / 2 + (coords[i * 2] / normalizer - midX) * scale;
       const y = height / 2 - (coords[i * 2 + 1] / normalizer - midY) * scale;
       points.push({ x, y });
-      ctx.fillStyle = colors ? colors[i] : groupColour(labels[i]);
+      ctx.fillStyle = colors ? colors[i] : groupColour(labels[i], palette);
       ctx.globalAlpha = highlighted === null || highlighted === i ? 0.9 : 0.4;
       ctx.beginPath();
       ctx.arc(
@@ -82,7 +86,7 @@
       );
       ctx.fill();
       if (highlighted === i) {
-        ctx.strokeStyle = "white";
+        ctx.strokeStyle = palette.highlight;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -140,9 +144,9 @@
     top: 12px;
     max-width: calc(100% - 24px);
     overflow-wrap: anywhere;
-    color: #e8ecee;
-    background: #24363a;
-    border: 1px solid #668279;
+    color: var(--plot-tooltip-text);
+    background: var(--plot-tooltip-bg);
+    border: 1px solid var(--plot-tooltip-line);
     border-radius: 5px;
     padding: 5px 10px;
     font-size: 12px;

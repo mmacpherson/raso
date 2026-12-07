@@ -52,7 +52,7 @@ const browser = await chromium.launch({
     : {}),
   args: ["--no-sandbox"],
 });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, colorScheme: "dark" });
 const errors = [],
   external = [];
 page.on("pageerror", (e) => errors.push(String(e)));
@@ -130,6 +130,40 @@ try {
     "truth",
   );
   assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
+  // The theme: the system's preference until a choice is made; the toggle steps system,
+  // light, dark; the choice is remembered; the plot is drawn in the theme's colors.
+  const theme = () => page.locator("html").getAttribute("data-theme");
+  const toggle = page.getByRole("button", { name: /^Color theme:/ });
+  const corner = () =>
+    page.locator("canvas").first().evaluate((c) => {
+      const px = c.getContext("2d").getImageData(2, 2, 1, 1).data;
+      return [px[0], px[1], px[2]];
+    });
+  assert.equal(await theme(), "dark");
+  assert.deepEqual(await corner(), [17, 25, 27]);
+  assert.match(await toggle.getAttribute("aria-label"), /system \(dark\)\. Switch to light/);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  assert.deepEqual(await corner(), [255, 255, 255]);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await toggle.focus();
+  await page.keyboard.press("Enter"); // system -> light, from the keyboard
+  assert.equal(await theme(), "light");
+  assert.match(await toggle.getAttribute("aria-label"), /Color theme: light\. Switch to dark/);
+  assert.equal(await page.evaluate(() => localStorage.getItem("raso-theme")), "light");
+  assert.notEqual(await toggle.evaluate((el) => getComputedStyle(el).outlineStyle), "none", "the focus ring shows");
+  await page.reload();
+  await finish();
+  assert.equal(await theme(), "light"); // remembered, though the system says dark
+  await page.keyboard.press("Tab").catch(() => {});
+  await toggle.focus();
+  await page.keyboard.press("Space"); // light -> dark
+  assert.equal(await theme(), "dark");
+  await page.keyboard.press("Space"); // dark -> system
+  assert.equal(await page.evaluate(() => localStorage.getItem("raso-theme")), null);
+  assert.match(await toggle.getAttribute("aria-label"), /system \(dark\)/);
+  assert.deepEqual(await corner(), [17, 25, 27]);
   // Typing: an empty field waits quietly, a valid value runs by itself, and the
   // reroll button draws again with a new seed.
   await openSettings("Projection");
@@ -806,6 +840,23 @@ try {
       screenshots: output,
     }),
   );
+  // No flash of the wrong theme: with a stored choice that differs from the system's, the
+  // page is themed before its first paint and its theme never changes afterwards.
+  const flash = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: "dark" });
+  await flash.addInitScript(() => {
+    localStorage.setItem("raso-theme", "light");
+    window.__themes = [];
+    new MutationObserver(() => window.__themes.push([document.documentElement.dataset.theme, performance.now()])).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-theme"] });
+    window.__paint = null;
+    new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.name === "first-paint") window.__paint = e.startTime; }).observe({ type: "paint", buffered: true });
+  });
+  await flash.goto(base);
+  await flash.waitForFunction(() => window.__paint !== null);
+  const log = await flash.evaluate(() => ({ themes: window.__themes, paint: window.__paint }));
+  assert.deepEqual(log.themes.map(([v]) => v), ["light"], "the theme is set once");
+  assert.ok(log.themes[0][1] < log.paint, "before the first paint");
+  await flash.close();
+  console.log("theme checks passed");
 } catch (e) {
   await page.screenshot({ path: `${output}/failure.png`, fullPage: true }).catch(() => {});
   throw e;

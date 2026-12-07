@@ -22,7 +22,7 @@
 <style>
   .legend {
     margin: 12px 4px 4px;
-    color: #9aa7ad;
+    color: var(--muted);
     font-size: 12.5px;
   }
   ul {

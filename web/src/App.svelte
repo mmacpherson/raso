@@ -9,7 +9,11 @@
     ChevronRight,
     Code2,
     Package,
+    Sun,
+    Moon,
+    Monitor,
   } from "@lucide/svelte";
+  import { NEXT, setChoice, theme } from "./lib/theme.svelte";
   import { DATASETS, type Dataset } from "./lib/datasets";
   import { makeTable, prepare, type Table, type Selection } from "./lib/table";
   import { METHODS } from "./lib/projection";
@@ -62,6 +66,7 @@
   } from "./lib/guidance";
   import { configProblem } from "./lib/validate";
   import {
+    readColours,
     truthColours,
     truthLegend,
     truthName,
@@ -208,7 +213,8 @@
     if (coloring === "truth" && dataset)
       return {
         labels: Array<number>(result.input.nSamples).fill(0),
-        colors: truthColours(dataset, result.input.sourceRows),
+        // The plot's colors are the theme's, read when the theme changes.
+        colors: (void theme.resolved, truthColours(dataset, result.input.sourceRows, readColours())),
         legend: truthLegend(dataset),
       };
     if (!clusters(coloring))
@@ -634,6 +640,16 @@
         ><Package size={15} /> crates.io</a
       >
     </nav>
+    <button
+      type="button"
+      class="theme-toggle"
+      data-choice={theme.choice}
+      aria-label={`Color theme: ${theme.choice === "system" ? `system (${theme.resolved})` : theme.choice}. Switch to ${NEXT[theme.choice]}.`}
+      title={`Theme: ${theme.choice === "system" ? `system (${theme.resolved})` : theme.choice}. Click for ${NEXT[theme.choice]}.`}
+      onclick={() => setChoice(NEXT[theme.choice])}
+    >
+      {#if theme.choice === "system"}<Monitor size={16} />{:else if theme.choice === "light"}<Sun size={16} />{:else}<Moon size={16} />{/if}
+    </button>
   </header>
   <div class="layout">
     <aside class="controls" class:open={sheetOpen} aria-label="Controls">

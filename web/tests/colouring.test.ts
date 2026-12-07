@@ -22,7 +22,11 @@ test("group colours cycle through the palette and noise is its own colour", () =
 });
 
 test("the gradient runs from dark to light and clamps outside 0 to 1", () => {
-  const lightness = (css: string) => css.match(/\d+/g)!.map(Number).reduce((a, b) => a + b);
+  // Relative luminance, so that the order of positions reads as lightness too.
+  const lightness = (css: string) => {
+    const [r, g, b] = css.match(/\d+/g)!.map((v) => Number(v) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
   expect(gradientColour(-3)).toBe(gradientColour(0));
   expect(gradientColour(7)).toBe(gradientColour(1));
   let last = -1;
@@ -53,7 +57,7 @@ test("truth colours follow the plotted rows, including a subsample", () => {
 test("each dataset's legend names its groups, with noise last, or the ends of its position", () => {
   expect(truthLegend(get("blobs-10d"))).toEqual({
     kind: "groups",
-    items: [1, 2, 3, 4, 5].map((n, i) => ({ label: `Group ${n}`, colour: PALETTE[i] })),
+    items: [1, 2, 3, 4, 5].map((n, i) => ({ label: `Group ${n}`, colour: `var(--cat-${i})` })),
   });
   const density = truthLegend(get("varying-density"));
   expect(density.kind === "groups" && density.items.map((i) => i.label)).toEqual([

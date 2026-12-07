@@ -10,6 +10,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: points can be colored by the built-in dataset's own truth, as named groups or, for the swiss roll, a gradient along the roll, with a legend. Changing the coloring between this, none and a finished clustering does not refit the projection (#49).
 
+- Browser playground: a light and a dark theme. The page follows the system preference, a toggle in the header (system, light, dark; keyboard-operable, labelled) remembers an explicit choice, and the theme is set before the first paint so there is no flash. Every color, including the plot's background, points, category palette, gradient, noise grey and dimmed previous result, comes from CSS variables; text and marks are contrast-checked in both themes by a test (#58).
+
 ### Changed
 
 - Browser playground: it opens in single-method mode, and each built-in dataset opens with the method and coloring that show its structure, and a line saying what to look for: 10D Blobs with UMAP colored by the dataset's own groups; the swiss roll with PaCMAP; the two 2D datasets with PCA colored by HDBSCAN. "Compare two methods" adds a second plot (PCA, or UMAP for the 2D datasets). Opening a file starts again from PCA with one color (#50, #51).
