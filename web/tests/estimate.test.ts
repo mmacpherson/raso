@@ -13,6 +13,7 @@ import {
   type CostModel,
 } from "../src/lib/estimate";
 import { defaultClustering, defaultProjection, type RunConfig } from "../src/lib/playground";
+import { createProbeBackend } from "../src/lib/backend";
 import { loadWasm } from "./support/wasm";
 
 // These tests run real fits in WebAssembly. Bun's 5 s default leaves too
@@ -126,5 +127,20 @@ test("durations are coarse", () => {
 test("the running line says what is known", () => {
   expect(describeProgress(3400, null)).toBe("3 s elapsed");
   expect(describeProgress(12000, 55000)).toBe("12 s elapsed · estimated total about 55 s, about 45 s left");
-  expect(describeProgress(70000, 55000)).toBe("70 s elapsed · longer than the 55 s estimated");
+  expect(describeProgress(70000, 55000)).toBe("70 s elapsed · taking longer than the 55 s estimated");
+});
+
+test("the timing probes report progress as the real fit does, so that they time what the fit costs", () => {
+  const roll = DATASETS.find((d) => d.id === "swiss-roll")!;
+  const input = { data: roll.data, nSamples: roll.nSamples, nFeatures: roll.nFeatures };
+  const isomap: RunConfig = { ...config("mds"), a: { method: "isomap", options: defaultProjection() } };
+  let reports = 0;
+  const probing = createProbeBackend(() => reports++);
+  expect(estimateRun(input, isomap, probing)).not.toBeNull();
+  // The eigensolver alone reports thousands of times on the probe's 300 rows.
+  expect(reports).toBeGreaterThan(1000);
+  // A plain backend reports nothing: the estimate it gave was for a fit that is not run.
+  reports = 0;
+  estimateRun(input, isomap, wasm);
+  expect(reports).toBe(0);
 });

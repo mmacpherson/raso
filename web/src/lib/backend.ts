@@ -311,5 +311,19 @@ export function createBackend(hooks: () => raso.FitHooks | undefined = () => und
   };
 }
 
+/**
+ * The backend the timing probes use. Its fits report progress, to nobody (or to
+ * `onCall`, which tests use to see that they do): the real fit reports progress
+ * to the page, and a fit that does takes 2 to 4 times as long as one that does
+ * not, so an estimate from plain fits is that much too low.
+ */
+export function createProbeBackend(onCall: () => void = () => {}) {
+  return createBackend(() => ({
+    onProgress: () => {
+      onCall();
+    },
+  }));
+}
+
 /** The demo's backend: what `createBackend` returns. */
 export type DemoBackend = ReturnType<typeof createBackend>;

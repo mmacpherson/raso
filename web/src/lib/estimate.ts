@@ -17,7 +17,12 @@ import type { DemoBackend } from "./backend";
  * Fit time as `setup * (n / m)^setupPower + T * perIteration * (n / m)^power`
  * for `n` rows when measured on `m = probeRows`. Methods without an
  * `iterations` entry have only the first term. The powers were fitted to
- * timings of the demo's WebAssembly module on 250 to 4,000 rows.
+ * timings of the demo's WebAssembly module on 250 to 4,000 rows; those of the
+ * dense methods (Isomap, spectral embedding, kernel PCA) were checked against
+ * Chromium on 300 to 1,000 rows, where fits with progress reporting, as real
+ * runs are, ran at about n^3.1. The probes must report progress too (see
+ * playground.worker.ts): a plain fit is 2 to 4 times faster, and an estimate
+ * from it was 3 to 4 times too low at 1,000 rows.
  */
 export interface CostModel {
   probeRows: number;
@@ -40,8 +45,8 @@ export const PROJECTION_COSTS: Record<ProjectionMethod, CostModel | null> = {
   // Dense n-by-n eigenproblems. Above n^3 where the matrix outgrows the cache.
   mds: { probeRows: 400, setupPower: 2.4 },
   kernel_pca: { probeRows: 300, setupPower: 3.4 },
-  spectral: { probeRows: 300, setupPower: 3.4 },
-  isomap: { probeRows: 300, setupPower: 3.4 },
+  spectral: { probeRows: 300, setupPower: 3.3 },
+  isomap: { probeRows: 300, setupPower: 3.2 },
   // Exact t-SNE: affinities and every iteration visit all pairs of rows.
   tsne: {
     probeRows: 400,
@@ -241,5 +246,5 @@ export function describeProgress(
   const left = estimateMs - elapsedMs;
   return left > 0
     ? `${elapsed} · ${total}, ${describeDuration(left)} left`
-    : `${elapsed} · longer than the ${describeDuration(estimateMs).replace("about ", "")} estimated`;
+    : `${elapsed} · taking longer than the ${describeDuration(estimateMs).replace("about ", "")} estimated`;
 }
