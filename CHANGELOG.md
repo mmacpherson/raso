@@ -12,7 +12,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ### Changed
 
-- Browser playground: each built-in dataset opens with the method and coloring that show its structure, and a line saying what to look for: 10D Blobs with UMAP beside PCA, colored by the dataset's own groups; the swiss roll with PaCMAP; the two 2D datasets colored by HDBSCAN. Opening a file starts again from PCA beside classical MDS with one color.
+- Browser playground: each built-in dataset opens with the method and coloring that show its structure, and a line saying what to look for: 10D Blobs with UMAP beside PCA, colored by the dataset's own groups; the swiss roll with PaCMAP; the two 2D datasets colored by HDBSCAN. Opening a file starts again from PCA beside classical MDS with one color (#50).
 
 ### Fixed
 
