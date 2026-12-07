@@ -226,7 +226,9 @@ impl Pacmap {
         self
     }
     /// Set the requested number of neighbour pairs per sample (default 10);
-    /// must be positive. Small inputs get fewer; see [`Pacmap`].
+    /// must be positive. Small inputs get fewer; see [`Pacmap`]. Neighbours
+    /// exclude the sample itself, as in pacmap: the same value gives the same
+    /// count of neighbour pairs.
     #[must_use]
     pub fn n_neighbors(mut self, n: usize) -> Self {
         self.n_neighbors = n;

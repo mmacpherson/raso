@@ -535,7 +535,8 @@ class PaCMAP(_Transformer):
     Uses exact locally scaled neighbors, mid-near and further pairs, and the
     original three-phase loss with Adam. n_iter is split in a 100:100:250 ratio
     (at least one iteration per phase). Small datasets rebalance pair counts as
-    pacmap does.
+    pacmap does. n_neighbors excludes the point itself, as in pacmap (the same
+    value gives the same count of neighbour pairs).
 
     num_iters : tuple of three ints, optional
         The iteration counts of the three weight phases (neighbour, mid-near
@@ -844,6 +845,10 @@ class MDS(_Transformer):
 class TSNE(_Transformer):
     """Exact t-SNE (van der Maaten & Hinton, 2008).
 
+    ``perplexity`` sets each point's conditional distribution over all other
+    points, as in scikit-learn's exact method, so the same value means the
+    same as there.
+
     ``early_exaggeration_iter`` (default 250, as in scikit-learn) is the length
     of the early-exaggeration phase; if ``n_iter`` is at or below it, every
     iteration is exaggerated. scikit-learn rejects ``max_iter < 250``.
@@ -929,6 +934,18 @@ class UMAP(_Transformer):
 
     Under ``metric="cosine"`` a zero vector is at distance 1 from any nonzero
     vector and 0 from another zero vector.
+
+    ``n_neighbors`` counts the nearest neighbours of each point **excluding
+    the point itself**. umap-learn counts the point as its own first
+    neighbour, so its ``n_neighbors`` is raso's plus one for the same number
+    of other points (umap-learn's 15 is raso's 14). This converts the count;
+    it does not make the graphs identical. The membership weights differ,
+    more at small values, because raso's bandwidth search aims for log2(k)
+    and umap-learn's for log2(k + 1), and duplicate points and ties in
+    neighbour distance can make the graphs differ further. One neighbour more
+    or fewer matters mainly on small or sparse data near a connectivity
+    threshold, where it can add or remove the edges that join separate parts
+    of the data.
 
     ``n_neighbors`` must be less than the number of samples; raso raises
     ``ValueError`` where umap-learn warns and truncates it to

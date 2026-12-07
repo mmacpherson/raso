@@ -374,7 +374,11 @@ export const Mds = Object.freeze({
 export interface GraphOptions {
   /** Output dimensions (default 2). */
   nComponents?: number;
-  /** Nearest neighbours of each point, excluding the point itself (default 5). */
+  /**
+   * Nearest neighbours of each point, excluding the point itself (default 5).
+   * scikit-learn's `SpectralEmbedding` counts the point, so its value is this
+   * plus one; scikit-learn's `Isomap` excludes it, so its value is the same.
+   */
   nNeighbors?: number;
 }
 
@@ -475,7 +479,10 @@ export const Isomap = Object.freeze({
 export interface PacmapOptions {
   /** Output dimensions (default 2). */
   nComponents?: number;
-  /** Requested neighbour pairs per sample (default 10). */
+  /**
+   * Requested neighbour pairs per sample (default 10), excluding the sample
+   * itself, as in pacmap (the same value gives the same count).
+   */
   nNeighbors?: number;
   /** Mid-near pairs per requested neighbour (default 0.5). */
   mnRatio?: number;
@@ -547,7 +554,11 @@ export const Pacmap = Object.freeze({
 export interface TsneOptions {
   /** Output dimensions (default 2). */
   nComponents?: number;
-  /** Perplexity (default 30), less than the number of samples. */
+  /**
+   * Perplexity (default 30), less than the number of samples. Each point's
+   * distribution is over all other points, as in scikit-learn's exact method,
+   * so the same value means the same as there.
+   */
   perplexity?: number;
   /** Learning rate (default 200). */
   learningRate?: number;
@@ -609,7 +620,19 @@ export const Tsne = Object.freeze({
 
 /** Options for {@link Umap}. */
 export interface UmapOptions {
-  /** Neighbours in the fuzzy graph (default 15), less than the number of samples. */
+  /**
+   * Nearest neighbours of each point in the fuzzy graph, excluding the point
+   * itself (default 15), less than the number of samples. umap-learn counts the
+   * point as its own first neighbour, so its `n_neighbors` is this plus one for
+   * the same number of other points (umap-learn's 15 is raso's 14). This
+   * converts the count; it does not make the graphs identical. The membership
+   * weights differ, more at small values, because raso's bandwidth search aims
+   * for log2(k) and umap-learn's for log2(k + 1), and duplicate points and ties
+   * in neighbour distance can make the graphs differ further. One neighbour more
+   * or fewer matters mainly on small or sparse data near a connectivity
+   * threshold, where it can add or remove the edges that join separate parts of
+   * the data.
+   */
   nNeighbors?: number;
   /** Output dimensions (default 2). */
   nComponents?: number;
