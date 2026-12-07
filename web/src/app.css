@@ -1158,7 +1158,7 @@ label {
   font-variant-numeric: tabular-nums;
 }
 .controls .run-bar {
-  height: 44px;
+  height: 3rem;
   padding: 0;
   flex-wrap: nowrap;
   display: flex;
@@ -1167,33 +1167,35 @@ label {
   flex: none;
 }
 .controls .run-bar button {
-  height: 40px;
+  min-height: 2.7rem;
   white-space: nowrap;
 }
 .status-line {
   margin: 0;
-  height: 20px;
-  line-height: 20px;
   font-size: 0.8rem;
+  /* Heights in the text's own unit, so that larger text (the visitor's default size) is not clipped. */
+  height: 1.5em;
+  line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   flex: none;
 }
 .progress-slot {
-  height: 84px;
+  font-size: 0.8rem;
+  height: 5.6em;
   flex: none;
   display: grid;
-  grid-template-rows: 20px 8px 20px 8px;
-  row-gap: 4px;
+  grid-template-rows: 1.5em 0.6em 1.5em 0.6em;
+  row-gap: 0.3em;
   align-content: start;
   overflow: hidden;
 }
 .progress-slot .line {
   margin: 0;
-  height: 20px;
-  line-height: 20px;
-  font-size: 0.8rem;
+  height: 1.5em;
+  line-height: 1.5;
+  font-size: 1em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1202,7 +1204,7 @@ label {
 .progress-slot .bar-gap {
   display: block;
   width: 100%;
-  height: 8px;
+  height: 0.6em;
 }
 @media (max-width: 720px) {
   .controls .run-bar p {

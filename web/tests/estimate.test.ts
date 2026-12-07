@@ -125,6 +125,11 @@ test("durations are coarse", () => {
 
 test("the running line says what is known", () => {
   expect(describeProgress(3400, null)).toBe("3 s elapsed");
+  // A step the estimate leaves out is named, and no time left is claimed.
+  expect(describeProgress(12000, 55000, "k-means")).toBe("12 s elapsed · estimated about 55 s without k-means, which is not estimated");
+  expect(describeProgress(70000, 55000, "k-means")).toBe("70 s elapsed · taking longer than the 55 s estimated without k-means");
+  expect(describeProgress(3400, null, "the Gaussian mixture")).toBe("3 s elapsed · the time of the Gaussian mixture is not estimated");
+  expect(describeProgress(12000, 55000, null)).toBe("12 s elapsed · estimated total about 55 s, about 45 s left");
   expect(describeProgress(12000, 55000)).toBe("12 s elapsed · estimated total about 55 s, about 45 s left");
   expect(describeProgress(70000, 55000)).toBe("70 s elapsed · longer than the 55 s estimated");
 });
