@@ -947,6 +947,28 @@ try {
   assert.deepEqual(log.themes.map(([v]) => v), ["light"], "the theme is set once");
   assert.ok(log.themes[0][1] < log.paint, "before the first paint");
   await flash.close();
+  // Storage that is blocked (reading it throws) or holds nonsense falls through to the
+  // system's preference, before the first paint, whichever the preference is.
+  for (const scheme of ["light", "dark"])
+    for (const storage of ["blocked", "garbage"]) {
+      const probe = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: scheme });
+      await probe.addInitScript((storage) => {
+        if (storage === "blocked")
+          Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+        else localStorage.setItem("raso-theme", "banana");
+        window.__themes = [];
+        new MutationObserver(() => window.__themes.push([document.documentElement.dataset.theme, performance.now()])).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-theme"] });
+        window.__paint = null;
+        new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.name === "first-paint") window.__paint = e.startTime; }).observe({ type: "paint", buffered: true });
+      }, storage);
+      await probe.goto(base);
+      await probe.waitForFunction(() => window.__paint !== null);
+      await probe.waitForSelector(".theme-toggle");
+      const seen = await probe.evaluate(() => ({ themes: window.__themes, paint: window.__paint }));
+      assert.deepEqual(seen.themes.map(([v]) => v), [scheme], `${storage} storage under a ${scheme} system: the theme is set once, to the system's`);
+      assert.ok(seen.themes[0][1] < seen.paint, `${storage} storage under a ${scheme} system: before the first paint`);
+      await probe.close();
+    }
   console.log("theme checks passed");
 } catch (e) {
   await page.screenshot({ path: `${output}/failure.png`, fullPage: true }).catch(() => {});
