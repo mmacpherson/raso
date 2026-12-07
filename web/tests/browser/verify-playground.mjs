@@ -131,6 +131,11 @@ try {
   assert.match(await page.getByTestId("grouping-note").innerText(), /DBSCAN found no groups: every point is noise/);
   await colorBy.selectOption("truth");
   assert.equal(await page.getByTestId("grouping-note").count(), 0);
+  // The caption holds only for the preset's own settings: it was gone at 120 iterations.
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  await iterations.fill("250");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
   await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
   await run();
   assert.equal(await page.locator("canvas").count(), 2);
@@ -456,6 +461,15 @@ try {
     /between 0 and 1/.test(document.querySelector("[role=status]")?.textContent ?? ""),
   );
   assert.equal(await page.getByRole("alert").count(), 0);
+  // The line about what to look for goes as soon as a setting makes it untrue.
+  await dataset.selectOption("moons");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Two interleaved arcs/);
+  await openSettings("Color by");
+  await page.getByLabel("Minimum cluster size", { exact: true }).fill("220");
+  await finish();
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  assert.match(await page.getByTestId("grouping-note").innerText(), /found no groups/);
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
