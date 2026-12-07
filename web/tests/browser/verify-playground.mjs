@@ -419,6 +419,13 @@ try {
   await projection.selectOption("umap");
   await page.getByLabel("Projection minimum spacing").fill("1.5");
   await refused(/between 0 and 1/);
+  // The line about what to look for goes as soon as a setting makes it untrue.
+  await dataset.selectOption("moons");
+  await run();
+  assert.match(await page.getByTestId("expect").innerText(), /Two interleaved arcs/);
+  await page.getByLabel("Minimum cluster size", { exact: true }).fill("220");
+  await run();
+  assert.equal(await page.getByTestId("expect").count(), 0);
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");

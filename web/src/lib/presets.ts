@@ -7,10 +7,12 @@ import type { ClusterOptions } from "./clustering";
 import {
   defaultClustering,
   defaultProjection,
+  clusters,
   type Coloring,
   type ProjectionConfig,
 } from "./playground";
 import type { ProjectionMethod, ProjectionOptions } from "./projection";
+import type { Mode } from "./playground";
 
 export interface Preset {
   /** Projection A. */
@@ -80,3 +82,35 @@ export const clusteringOf = (p: Preset): ClusterOptions => ({
   ...defaultClustering(),
   ...p.clustering,
 });
+
+/** Everything the line about what to look for depends on. */
+export interface View {
+  mode: Mode;
+  a: ProjectionConfig;
+  b: ProjectionConfig;
+  coloring: Coloring;
+  clustering: ClusterOptions;
+  /** The rows and columns the fit uses, as the built-in dataset opens. */
+  preparation: { standardize: boolean; subsample: boolean; allFeatures: boolean };
+}
+
+// A seed redraws a layout without changing what it shows, so it does not count.
+const stable = (o: object) =>
+  JSON.stringify(Object.entries(o).filter(([k]) => k !== "seed").sort(([x], [y]) => x.localeCompare(y)));
+const same = (x: object, y: object) => stable(x) === stable(y);
+
+/**
+ * Whether the view is the preset's: the same methods and coloring with the same
+ * settings, on the same rows and columns. The line about what to look for is a
+ * statement about that view only, so any other settings take it away.
+ */
+export function matchesPreset(preset: Preset, view: View): boolean {
+  if (view.coloring !== preset.coloring) return false;
+  const p = view.preparation;
+  if (p.standardize || p.subsample || !p.allFeatures) return false;
+  const projection = (shown: ProjectionConfig, wanted: Preset["a"]) =>
+    shown.method === wanted.method && same(shown.options, projectionOf(wanted).options);
+  if (!projection(view.a, preset.a)) return false;
+  if (view.mode === "compare" && !projection(view.b, preset.b)) return false;
+  return !clusters(preset.coloring) || same(view.clustering, clusteringOf(preset));
+}
