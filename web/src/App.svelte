@@ -11,7 +11,7 @@
     Package,
   } from "@lucide/svelte";
   import { DATASETS, type Dataset } from "./lib/datasets";
-  import { makeTable, type Table, type Selection } from "./lib/table";
+  import { makeTable, prepare, type Table, type Selection } from "./lib/table";
   import { METHODS } from "./lib/projection";
   import { CLUSTER_METHODS } from "./lib/clustering";
   import {
@@ -42,6 +42,14 @@
   import { presetFor, projectionOf, clusteringOf, PRESETS } from "./lib/presets";
   import { AUTO_RUN_DELAY_MS, decide } from "./lib/autorun";
   import { projectionSummary } from "./lib/summary";
+  import {
+    columnReport,
+    constantColumns,
+    dominatingColumn,
+    incompleteRows,
+    round2,
+    suggestRadius,
+  } from "./lib/guidance";
   import { configProblem } from "./lib/validate";
   import {
     truthColours,
@@ -211,6 +219,25 @@
   const needsButton = $derived(decision.action === "ask");
   const wanted = $derived(projectionKey + "|" + groupingKey);
   let requestedKey = "";
+  // What a file the visitor opened gets: which columns are used, how many rows
+  // are left out, whether one column would dominate, and a DBSCAN radius.
+  const own = $derived(source === "uploaded");
+  const columnNotes = $derived(own ? columnReport(table, selected, label) : null);
+  const incomplete = $derived(own ? incompleteRows(table, selected) : null);
+  const constants = $derived(own ? constantColumns(table, selected) : []);
+  const dominating = $derived(
+    own && !standardize ? dominatingColumn(table, selected) : null,
+  );
+  const suggestedEps = $derived.by(() => {
+    if (coloring !== "dbscan" || !selected.length) return null;
+    try {
+      const rows = Math.min(table.rows.length, subsample ? sampleSize : 2000);
+      const p = prepare(table, { ...selection, sample: rows < table.rows.length ? rows : null });
+      return suggestRadius(p.data, p.nSamples, p.nFeatures, clustering.minSamples);
+    } catch {
+      return null;
+    }
+  });
   let sheetOpen = $state(false);
   // What the closed sheet says: the method, the data, and the settings in one line.
   const sheetTitle = $derived(
@@ -296,7 +323,8 @@
     selected = next.numeric.flatMap((yes, i) => (yes ? [i] : []));
     label = next.columns.findIndex((_, i) => !next.numeric[i]);
     if (label === -1) label = null;
-    standardize = false;
+    // Own data may have columns in different units; the built-in ones share a scale.
+    standardize = source === "uploaded";
     subsample = false;
     // An uploaded table has no truth to color by.
     if (coloring === "truth" && source === "uploaded") coloring = "none";
@@ -566,6 +594,35 @@
             }}
           />
         </div>
+        {#if own && columnNotes && incomplete}<div class="data-notes" aria-label="About this table">
+            <p>
+              <strong>Using {columnNotes.used.length} of {table.columns.length} columns:</strong>
+              {columnNotes.used.join(", ") || "none"}.
+            </p>
+            {#if columnNotes.left.length}<p>
+                Left out: {#each columnNotes.left as column, i}{i ? "; " : ""}<em>{column.name}</em>
+                  ({column.reason}){/each}.
+              </p>{/if}
+            {#if incomplete.dropped}<p>
+                {incomplete.dropped.toLocaleString()} of {incomplete.total.toLocaleString()} rows are left out:
+                {#each incomplete.columns as c, i}{i ? ", " : ""}<em>{c.name}</em> is missing or not a number in
+                  {c.count.toLocaleString()}{/each}.
+              </p>{/if}
+            {#if constants.length}<p>
+                <em>{constants.join(", ")}</em> {constants.length === 1 ? "has" : "have"} the same value in
+                every row and tells the methods nothing; uncheck {constants.length === 1 ? "it" : "them"}.
+              </p>{/if}
+            {#if dominating}<p class="warning-line">
+                <strong>{dominating.name}</strong> varies about {round2(dominating.times).toLocaleString("en-US")}
+                times more than the other columns, so distances are mostly about it.
+                <button type="button" class="linklike" onclick={() => (standardize = true)}
+                  >Standardize</button
+                >
+                to give every column the same weight.
+              </p>{:else if standardize}<p>
+                Standardized: each column is rescaled to the same spread, so each counts equally.
+              </p>{/if}
+          </div>{/if}
         <details class="data-options">
           <summary>Columns & preparation <ChevronRight size={15} /></summary>
           <div class="preparation">
@@ -660,6 +717,7 @@
         bind:method={coloring}
         bind:options={clustering}
         truth={dataset ? truthOptionLabel(dataset) : null}
+        {suggestedEps}
       />
       </div>
       <div class="run-area">
@@ -785,6 +843,10 @@
             </article>{/each}
         </div>
         {#if shown?.legend}<Legend legend={shown.legend} />{/if}
+        {#if own}<p class="grouping-note reminder">
+            A plot shows distances between points. A gap or an island is a hint,
+            not proof of a group: check it against the data.
+          </p>{/if}
         {#if groupingNote}<p class="grouping-note" data-testid="grouping-note">
             {groupingNote}
           </p>{/if}

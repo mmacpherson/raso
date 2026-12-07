@@ -199,10 +199,21 @@ try {
       .count(),
     6,
   );
+  // What an opened file gets: the columns used and left out, rows left out, and
+  // standardization on by default.
+  const notes = page.getByLabel("About this table", { exact: true });
+  assert.match(await notes.innerText(), /Using 3 of 4 columns: x, y, z\./);
+  assert.match(await notes.innerText(), /Left out: id \(used to name the points\)/);
+  assert.match(await notes.innerText(), /2 of 8 rows are left out/);
+  assert.match(await notes.innerText(), /Standardized: each column is rescaled/);
   await page.locator(".data-options summary").click();
   assert.equal(
     await page.getByLabel("Point label / ID", { exact: true }).inputValue(),
     "0",
+  );
+  assert.equal(
+    await page.getByLabel("Standardize features (z-score)", { exact: true }).isChecked(),
+    true,
   );
   await page
     .getByLabel("Standardize features (z-score)", { exact: true })
@@ -221,6 +232,17 @@ try {
     await page.locator(".result-summary").innerText(),
     /2 features · standardized/,
   );
+  assert.match(await page.locator(".reminder").innerText(), /not proof of a group/);
+  // DBSCAN's radius is suggested from the data, and the suggestion can be used.
+  await page.getByLabel("Color by", { exact: true }).selectOption("dbscan");
+  const hint = page.getByRole("button", { name: /^\d/ }).first();
+  const suggestion = await hint.innerText();
+  assert.match(await page.locator(".control-card .hint").filter({ hasText: "Suggested radius" }).innerText(), /95th percentile/);
+  await hint.click();
+  await openSettings("Color by");
+  assert.equal(await page.getByLabel("DBSCAN radius", { exact: true }).inputValue(), suggestion);
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await finish();
   // Find a visible colored point using canvas pixels, then inspect its real label.
   const point = await page.locator("canvas").evaluate((c) => {
     const d = c.getContext("2d").getImageData(0, 0, c.width, c.height);

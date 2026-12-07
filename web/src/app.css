@@ -1118,3 +1118,35 @@ label {
     margin-bottom: 72px;
   }
 }
+
+.data-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #c9d1d9;
+}
+.data-notes p {
+  margin: 0;
+}
+.data-notes em {
+  font-style: normal;
+  color: #e6edf3;
+  font-weight: 600;
+}
+.data-notes .warning-line {
+  color: #e3b341;
+}
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #58a6ff;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+.stage .reminder {
+  color: #8b949e;
+  font-size: 0.8rem;
+}

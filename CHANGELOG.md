@@ -20,6 +20,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: the swiss roll has 1,000 points instead of 240, enough for PaCMAP and UMAP to unroll it in about a second; Isomap, spectral embedding, kernel PCA and t-SNE take 8 to 37 s on it, so they show a Run button with the estimate (#54).
 
+- Browser playground: a file you open gets guidance. The page lists the columns it uses and those it leaves out with the reason, how many rows are left out and why, columns that hold one value, and a warning that names a column whose spread dwarfs the others, with a button to standardize. Standardizing (z-score) is on by default for your own files. Choosing DBSCAN suggests a radius computed from the data, and a one-line reminder says that a gap or island in a plot is a hint, not proof of a group (#55).
+
 ### Fixed
 
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).

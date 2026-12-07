@@ -6,11 +6,14 @@
     method = $bindable(),
     options = $bindable(),
     truth = null,
+    suggestedEps = null,
   }: {
     method: Coloring;
     options: ClusterOptions;
     /** What the dataset's own truth is called ("The dataset's own groups"), or null if it has none. */
     truth?: string | null;
+    /** A DBSCAN radius worked out from the data, if there is one. */
+    suggestedEps?: number | null;
   } = $props();
   const summary = $derived(
     method !== "none" && method !== "truth" ? clusteringSummary(method, options) : "",
@@ -36,6 +39,17 @@
         ? "All points use one color."
         : "Gray points are noise."}{/if}
   </p>
+  {#if method === "dbscan" && suggestedEps !== null}<p class="hint">
+      Suggested radius for these data:
+      <button
+        type="button"
+        class="linklike"
+        title="Use this radius"
+        onclick={() => (options.eps = suggestedEps)}>{suggestedEps}</button
+      >, so that almost every point has {options.minSamples} points within reach (the
+      95th percentile of each point's distance to its {options.minSamples}th
+      nearest point). A starting point, not an answer.
+    </p>{/if}
   {#if method !== "none" && method !== "truth"}<details class="settings">
     <summary>Settings<small>{summary}</small></summary>
   {#if ["kmeans", "agglomerative", "gmm"].includes(method)}<label
