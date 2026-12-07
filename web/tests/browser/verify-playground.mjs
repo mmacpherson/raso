@@ -838,6 +838,32 @@ try {
     /2,000 plotted rows/,
   );
   assert.equal(await page.locator(".plots.stale").count(), 0);
+  // The estimate is for the fit that runs: kernel PCA on 600 rows, estimated, then fitted, with
+  // progress reported as in every run. It was a quarter of the real time when the probes were plain fits.
+  const rollCsv = (n) => {
+    let a = 7;
+    const rnd = () => ((a = (a * 48271) % 2147483647) / 2147483647);
+    const rows = ["x,y,z"];
+    for (let i = 0; i < n; i++) {
+      const u = 1.5 * Math.PI * (1 + 2 * (i / n));
+      rows.push(`${u * Math.cos(u) + rnd() * 0.3},${rnd() * 10},${u * Math.sin(u) + rnd() * 0.3}`);
+    }
+    return rows.join("\n");
+  };
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({ name: "roll600.csv", mimeType: "text/csv", buffer: Buffer.from(rollCsv(600)) });
+  await finish();
+  await page.getByLabel("Projection", { exact: true }).selectOption("kernel_pca");
+  const kpca = page.getByRole("button", { name: /^Run projection \(/ });
+  await kpca.waitFor({ state: "visible", timeout: 120000 });
+  // Estimates of 90 s or more are shown in minutes.
+  const shown = (await kpca.innerText()).match(/about (\d+) (s|min)/);
+  const promised = Number(shown[1]) * (shown[2] === "min" ? 60 : 1);
+  await kpca.click();
+  await finish();
+  const took = Number((await page.locator(".titlebar small").innerText()).match(/fitted in ([\d.]+) s/)[1]);
+  assert.ok(promised / took > 0.5 && promised / took < 2, `estimated ${promised} s, took ${took} s`);
   // While k-means colors 10,001 rows its time is not estimated, and the running line says what
   // the estimate covers.
   const many = "x,y,z\n" + Array.from({ length: 10001 }, (_, i) => `${Math.sin(i)},${Math.cos(i * 1.3)},${(i % 7) / 7}`).join("\n");

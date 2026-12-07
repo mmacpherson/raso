@@ -102,7 +102,9 @@ that phase or run (`src/lib/fitprogress.ts`). It is an estimate, never a bound.
 | UMAP | n · setup + T · n |
 | PaCMAP | n² · setup + T · n |
 | Classical MDS | n^2.4 |
-| Kernel PCA, spectral embedding, Isomap | n^3.4 |
+| Kernel PCA | n^3.4 |
+| Spectral embedding | n^3.3 |
+| Isomap | n^3.2 |
 | HDBSCAN, DBSCAN, agglomerative | n² |
 | PCA, SVD, PPCA | not estimated: quick at this size |
 | k-Means, Gaussian mixture | not estimated: depends on convergence |
@@ -110,7 +112,20 @@ that phase or run (`src/lib/fitprogress.ts`). It is an estimate, never a bound.
 The column count enters through the timing itself. Under V8, estimates were
 mostly within about 25% on 700 to 8,000 rows; the cubic methods vary the most.
 Each worker runs every probe once before timing it, so that V8 has optimized the
-code: this also makes the following fit faster.
+code: this also makes the following fit faster. The probes report progress, to
+nobody, as a real fit does; the fit is then faster in Chromium than without the
+probe, because the browser optimizes the progress-reporting path first (measured:
+Isomap on 1,000 points 101.9 s to 47.5 s, with identical results; a browser
+effect, not a change to the library).
+
+The estimate is a heuristic. It assumes the probe sample is representative of the
+rows and that the machine's speed stays the same between the probe and the fit: a
+sample whose neighbour graph is disconnected, a slower or throttled machine after
+the probe, or a change in load can make it wrong. When a fit passes its estimate
+the page says so. The probes cost a few seconds for the dense methods (about 4 s
+for Isomap on 1,000 points), shown as "Timing a sample…". Run starts a new worker,
+which times the sample again before the fit (the warm-up is why it does), so a
+run that follows an estimate pays for the probe twice.
 
 ## Development and verification
 

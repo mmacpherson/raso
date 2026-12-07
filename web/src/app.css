@@ -1211,3 +1211,12 @@ label {
     flex-basis: auto;
   }
 }
+
+/* Past the estimate the bar no longer fills up: it keeps moving, in the warning color. */
+.progress-slot .bar.over {
+  accent-color: #e3b341;
+}
+.progress-slot .line.over,
+.progress-slot .line:has(+ .bar.over) {
+  color: #e3b341;
+}

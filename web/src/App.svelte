@@ -924,6 +924,10 @@
                 aria-label="Estimated progress, from elapsed time only"
                 max={estimateMs}
                 value={now - runningSince}
+              ></progress>{:else if estimateShown}<progress
+                class="bar over"
+                title="The estimate has passed; the fit is still running"
+                aria-label="The fit is taking longer than estimated"
               ></progress>{:else}<span class="bar-gap"></span>{/if}
             {#if fitView}<p class="line fit-progress" data-phase={fitView.phase} title={describeFit(fitView, describeDuration)}
                 >{describeFit(fitView, describeDuration)}</p
