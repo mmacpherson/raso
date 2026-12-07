@@ -59,6 +59,12 @@ pub enum UmapError {
     #[error("input contains non-finite values (NaN or Inf)")]
     NonFiniteInput,
 
+    /// A neighbour distance between finite rows is not finite in `f64`: with
+    /// the Euclidean or cosine metric, coordinates beyond about `1e154`; with
+    /// Manhattan, coordinate differences summing beyond about `1.8e308`.
+    #[error("a neighbour distance is outside the finite f64 range")]
+    NumericalOverflow,
+
     /// Input to [`transform`](super::UmapModel::transform) has a different number
     /// of features from the training data.
     #[error("input has {got} features, expected {expected}")]

@@ -539,6 +539,29 @@ fn all_identical_and_large_scale_inputs_remain_finite_and_separable() {
     assert!(cluster_separation_ratio(emb_large.view(), &labels) > 1.5);
 }
 
+/// Finite rows whose distances overflow `f64` are an error, not a graph built
+/// from infinite or NaN distances: Euclidean squares overflow beyond about
+/// 1e154, and cosine's dot product and norms do too.
+#[test]
+fn overflowing_neighbour_distances_are_an_error() {
+    let big = Array2::from_shape_fn((10, 2), |(i, j)| {
+        (i as f64 + 1.0) * 1e200 * if j == 0 { 1.0 } else { -1.0 }
+    });
+    for metric in [DistanceMetric::Euclidean, DistanceMetric::Cosine] {
+        assert!(
+            matches!(
+                Umap::new()
+                    .n_neighbors(3)
+                    .metric(metric)
+                    .n_epochs(1)
+                    .fit(big.view()),
+                Err(UmapError::NumericalOverflow)
+            ),
+            "{metric:?}"
+        );
+    }
+}
+
 #[test]
 fn min_dist_above_spread_and_negative_learning_rate_are_rejected() {
     let data = Array2::from_shape_fn((20, 3), |(i, j)| (i * 3 + j) as f64 * 0.1);

@@ -156,20 +156,37 @@ distances tie or where a reference searches approximately, or the same result fr
 **UMAP.** umap-learn counts each point as its own first neighbour, so its `n_neighbors` is raso's plus one for the
 same number of other points. This converts the count; it does not make the graphs identical.
 
-- **Measured agreement.** On four fixture datasets with no exact ties or duplicate points (a 240-point swiss roll from
-  the playground's generator at raso's 14 and 4, blobs at 14 and an S-curve at 9), raso's graph at k and umap-learn
-  0.6.0's at k + 1 have the same edges. The membership weights differ, because raso's bandwidth search aims for
-  log2(k) and umap-learn's for log2(k + 1) over the same points. The largest difference is 0.022 on the roll at 14
-  and 0.28 on the roll at 4. With umap-learn's target substituted, the weights agree within 1e-5 (largest
-  6.124e-6), the tolerance of both bandwidth searches together with umap-learn's float32 arithmetic.
-- **Known exceptions.** With near-duplicate clusters, raso's target can leave memberships at or below 1e-10, which raso
-  drops and umap-learn keeps (six 1D points at raso's 3: 10 directed edges in umap-learn's graph only). With exact
-  duplicate points, the libraries' bandwidth calculations differ beyond the target: umap-learn's rho is the nearest
-  *positive* distance and its sigma floor is relative to the mean distance, while raso's rho is the nearest distance,
-  zero for a duplicate, and its floor is 1e-10 (six 1D points with one duplicate: a weight difference of 0.382 with
-  umap-learn's target). Ties in neighbour distance can also select different neighbours.
+- **Measured agreement.** On six fixture cases with no exact ties or duplicate points (a 240-point swiss roll from
+  the playground's generator at raso's 14, 4 and 2, blobs at 14, an S-curve at 9, and six 1D points where the
+  bandwidth floor binds, at 4), raso's graph at k and umap-learn 0.6.0's at k + 1 have the same edges. The membership
+  weights differ, because raso's bandwidth search aims for log2(k) and umap-learn's for log2(k + 1) over the same
+  points. The largest difference is 0.022 on the roll at 14, 0.28 at 4 and 0.83 at 2, where raso's target
+  log2(2) = 1 leaves the second neighbour's membership to the bandwidth floor. With umap-learn's target substituted,
+  the weights agree within 1e-5 (largest 6.124e-6), the tolerance of both bandwidth searches together with
+  umap-learn's float32 arithmetic.
+- **Bandwidth rules.** As in umap-learn's `smooth_knn_dist`, rho is the distance to the nearest neighbour at a
+  *positive* distance (0 if every neighbour is a duplicate), and the bandwidth is at least 1e-3 times the row's mean
+  neighbour distance (the mean over all rows when rho is 0). The mean is umap-learn's too: its neighbour rows start
+  with the point itself at distance 0, so a row's k distances are summed and divided by k + 1 (and the mean over all
+  rows counts one zero per row). Where the floor binds this matters: on the fixture's floor-active points, dividing by
+  k instead differs from umap-learn by 0.080 with its target substituted; dividing by k + 1, by 2.7e-8. The floor
+  makes the graph approximately independent of the data's units: on the 240-point roll at raso's 14 and 2, scaled by
+  1e-6 to 1e-14, the edges are the same and the weights within 2e-5 (the search starts at a bandwidth of 1, so at
+  another scale it stops elsewhere within its tolerance). This is measured on that input, not shown in general; the
+  search takes at most 64 steps from 1 in both libraries, so neither reaches bandwidths near 1e±100. Before 0.4.1 raso
+  took the nearest distance, 0 for a point with a duplicate, as rho, and floored the bandwidth at an absolute 1e-10,
+  below which nearly every membership went to 1 (inputs scaled below about 1e-11).
+- **Overflow.** A neighbour distance between finite rows that is not finite in `f64` (Euclidean or cosine with
+  coordinates beyond about 1e154; Manhattan with differences summing beyond about 1.8e308) is an error,
+  `UmapError::NumericalOverflow` (Python `ValueError`, JavaScript code `NumericalOverflow`). umap-learn instead leaves
+  non-finite distances out of rho and the mean. Finite distances always give a finite mean: when their sum
+  overflows, each is divided before summing.
+- **Known exceptions.** With near-duplicate clusters or exact duplicates, raso's own target can leave memberships at
+  or below 1e-10, which raso drops and umap-learn keeps (six 1D points at raso's 3: 10 directed edges in umap-learn's
+  graph only, and 4 with one exact duplicate; with umap-learn's target substituted, both agree within 1e-5). Ties in
+  neighbour distance can also select different neighbours.
 - **Tests.** Checked by the unit tests in `src/projection/umap/graph.rs` against `tests/fixtures/umap/fuzzy_graph.json`,
-  including both exceptions.
+  including both exceptions, a k = 2 case, a floor-active case, a scale test and an overflow case.
 - **Layouts.** One neighbour more or fewer matters mainly on small or sparse data near a connectivity threshold,
   where it can add or remove the edges that join separate parts of the data. On the 240-point roll at 250 and 500
   epochs, the measured global-order scores over 200 seeds showed no significant difference between raso at 14 and

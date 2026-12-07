@@ -246,6 +246,7 @@ impl Coded for UmapError {
                 MinDistAboveSpread,
                 InvalidLearningRate,
                 NonFiniteInput,
+                NumericalOverflow,
                 FeatureMismatch,
             ]
         )
