@@ -22,7 +22,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: a file you open gets guidance. The page lists the columns it uses and those it leaves out with the reason, how many rows are left out and why, columns that hold one value, and a warning that names a column whose spread dwarfs the others, with a button to standardize. Standardizing (z-score) is on by default for your own files. Choosing DBSCAN suggests a radius computed from the data, and a one-line reminder says that a gap or island in a plot is a hint, not proof of a group (#55).
 
-- Browser playground: the run controls keep one size while a fit starts, reports progress, is cancelled or finishes: the Run button and Cancel take the same place, the status is one line, and the progress lines and bars come and go inside a slot of fixed size with numbers that do not change width, so nothing in the column or the plot moves.
+- Browser playground: the run controls keep one size while a fit starts, reports progress, is cancelled or finishes: the Run button and Cancel take the same place, the status is one line, and the progress lines and bars come and go inside a slot of fixed size with numbers that do not change width, so nothing in the column or the plot moves (#56).
 
 ### Fixed
 
