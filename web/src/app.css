@@ -779,3 +779,14 @@ label {
   color: var(--text);
   font-weight: 600;
 }
+
+.expect {
+  margin: 4px 0 0;
+  max-width: 78ch;
+  font-size: 0.9rem;
+  color: #9aa7ad;
+  line-height: 1.5;
+}
+.expect strong {
+  color: #e8ecee;
+}

@@ -10,6 +10,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: points can be colored by the built-in dataset's own truth, as named groups or, for the swiss roll, a gradient along the roll, with a legend. Changing the coloring between this, none and a finished clustering does not refit the projection (#49).
 
+### Changed
+
+- Browser playground: each built-in dataset opens with the method and coloring that show its structure, and a line saying what to look for: 10D Blobs with UMAP beside PCA, colored by the dataset's own groups; the swiss roll with PaCMAP; the two 2D datasets colored by HDBSCAN. Opening a file starts again from PCA beside classical MDS with one color.
+
 ### Fixed
 
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).

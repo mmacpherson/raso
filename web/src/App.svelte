@@ -39,6 +39,7 @@
   import ClusterControls from "./lib/components/ClusterControls.svelte";
   import Scatter from "./lib/components/Scatter.svelte";
   import Legend from "./lib/components/Legend.svelte";
+  import { presetFor, projectionOf, clusteringOf, PRESETS } from "./lib/presets";
   import {
     truthColours,
     truthLegend,
@@ -71,16 +72,11 @@
     sampleSize = $state(1000),
     sampleSeed = $state(42);
   let mode = $state<Mode>("compare");
-  let a = $state<ProjectionConfig>({
-      method: "pca",
-      options: defaultProjection(),
-    }),
-    b = $state<ProjectionConfig>({
-      method: "mds",
-      options: defaultProjection(),
-    });
-  let coloring = $state<Coloring>("none"),
-    clustering = $state(defaultClustering());
+  const opening = presetFor(DATASETS[0].id);
+  let a = $state<ProjectionConfig>(projectionOf(opening.a)),
+    b = $state<ProjectionConfig>(projectionOf(opening.b));
+  let coloring = $state<Coloring>(opening.coloring),
+    clustering = $state(clusteringOf(opening));
   let result = $state<RunResult | null>(null),
     error = $state<string | null>(null),
     busy = $state(false),
@@ -135,6 +131,16 @@
       config,
     ),
   );
+  // The line about what to look for holds only while the view is set up as the preset.
+  const expectation = $derived.by(() => {
+    const preset = dataset ? PRESETS[dataset.id] : undefined;
+    if (!preset || !result || stale) return null;
+    const same =
+      a.method === preset.a.method &&
+      (mode === "single" || b.method === preset.b.method) &&
+      coloring === preset.coloring;
+    return same ? preset.expect : null;
+  });
   const stale = $derived(
     result !== null &&
       (resultProjectionKey !== projectionKey ||
@@ -230,8 +236,18 @@
     error = null;
     highlighted = null;
   }
+  // A built-in dataset opens with the methods and coloring that show its
+  // structure; any other table opens with the generic pair.
+  function applyPreset(datasetId: string | null) {
+    const preset = presetFor(datasetId);
+    a = projectionOf(preset.a);
+    b = projectionOf(preset.b);
+    coloring = preset.coloring;
+    clustering = clusteringOf(preset);
+  }
   function changeSource() {
     stop("Ready");
+    applyPreset(source === "uploaded" ? null : source);
     setTable(
       source === "uploaded"
         ? uploaded!
@@ -284,6 +300,7 @@
       if (message.kind !== "table") return;
       uploaded = message.table;
       source = "uploaded";
+      applyPreset(null);
       setTable(message.table);
       status = `Loaded ${table.name}. Choose features, then run.`;
     });
@@ -681,6 +698,9 @@
           </article>{/each}
       </div>
       {#if shown?.legend}<Legend legend={shown.legend} />{/if}
+      {#if expectation}<p class="expect" data-testid="expect">
+          <strong>What you should see:</strong> {expectation}
+        </p>{/if}
       <div class="point-info" aria-live="polite">
         {#if highlighted !== null}<strong
             >{result.input.labels[highlighted]}</strong

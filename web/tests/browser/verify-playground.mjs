@@ -93,6 +93,14 @@ try {
   await page.goto(base);
   await finish();
   assert.equal(await page.locator("canvas").count(), 2);
+  // The first view: UMAP beside PCA, colored by the blobs' own groups, with what to look for.
+  assert.equal(await page.getByLabel("Projection A", { exact: true }).inputValue(), "umap");
+  assert.equal(await page.getByLabel("Projection B", { exact: true }).inputValue(), "pca");
+  assert.equal(
+    await page.getByLabel("Clustering method", { exact: true }).inputValue(),
+    "truth",
+  );
+  assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
   await overflow();
   await page.screenshot({
     path: `${output}/desktop-compare.png`,
@@ -428,6 +436,8 @@ try {
       mimeType: "text/csv",
       buffer: Buffer.from(slow),
     });
+  // A new table opens with the generic pair; choose t-SNE for it.
+  await projection.selectOption("tsne");
   await page
     .locator(".estimate[data-ms]")
     .waitFor({ state: "visible", timeout: 60000 });
