@@ -62,12 +62,14 @@ still require using a smaller file/sample.
 
 ## Which changes run by themselves
 
-A fit expected to take about two seconds or less runs at once (after a 450 ms
-pause); a slower one keeps the previous result and shows a **Run** button that
-says how long it will take. Where a method has a cost model and the table is big
-enough to probe, the timing probe below decides. Otherwise a row count per
-method decides (`FAST_ROWS` in `src/lib/autorun.ts`), measured in this module's
-WebAssembly build on one desktop machine, with the demo's defaults:
+A change whose fit is expected to take about two seconds or less runs at once
+(after a 450 ms pause); a slower one keeps the previous result and shows a
+**Run** button that says how long it will take. Which is which is decided by a
+row count per method (`FAST_ROWS` in `src/lib/autorun.ts`), measured in this
+module's WebAssembly build on one desktop machine with the demo's defaults. At or
+under the count a change runs by itself; **past it the page always asks**, in
+single and in compare mode (either method past its count asks, and so does a
+clustering past its count), whatever any timing says:
 
 | Method | Rows fitted in about 2 s |
 | --- | --- |
@@ -80,6 +82,16 @@ WebAssembly build on one desktop machine, with the demo's defaults:
 | Gaussian mixture | 20,000 |
 | HDBSCAN | 7,000 |
 | DBSCAN, agglomerative | 5,000 |
+
+The timing probe (below) supplies the time shown on the button; it never decides
+that a run starts by itself: on CI the probe's estimate for t-SNE on 1,000 rows
+was once far too low (at most 2 s, for a fit that took 11.7 s: an underestimate of
+at least six times), the fit started unasked, and the cause was not established.
+What
+this costs: a machine much faster than the measured one no longer gets automatic
+runs past the counts, whatever the estimate. When the two timings of an iterative
+method (t-SNE, UMAP, PaCMAP) do not show more iterations taking longer, even after
+measuring again, there is no estimate and the button has no time.
 
 The size advisory always asks first.
 

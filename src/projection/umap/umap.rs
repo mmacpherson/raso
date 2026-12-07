@@ -347,6 +347,11 @@ impl Umap {
             self.metric,
             checkpoints,
         ))?;
+        // Finite rows can still be at a non-finite distance (Euclidean or
+        // cosine beyond about 1e154); a graph built from it would be wrong.
+        if nn.distances.iter().any(|d| !d.is_finite()) {
+            return Err(UmapError::NumericalOverflow.into());
+        }
         let graph = fuzzy_simplicial_set(&nn, self.n_neighbors);
         let (a, b) = find_ab_params(self.spread, self.min_dist);
         let n_epochs = self.default_epochs(n_samples);

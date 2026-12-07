@@ -61,7 +61,7 @@ const EXPECTED = {
   "lifecycle.test.ts": 1,
   "finalizers.test.ts": 3,
   "precedence.test.ts": 2,
-  "contracts.test.ts": 9,
+  "contracts.test.ts": 10,
   "progress.test.ts": 18,
   "progress-lifecycle.test.ts": 5,
   "progress-mutation.test.ts": 43,

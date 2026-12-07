@@ -21,9 +21,9 @@ test("a fit within the method's row limit runs by itself", () => {
 
 test("beyond the limit the timing probe decides, and the Run button is the fallback", () => {
   const slow = config("tsne");
-  const rows = FAST_ROWS.tsne + 1500;
+  const rows = FAST_ROWS.tsne + 200;
   expect(decide({ ...base, rows, config: slow, estimating: true })).toEqual({ action: "wait" });
-  expect(decide({ ...base, rows, config: slow, estimateMs: AUTO_RUN_MS - 1 })).toEqual({ action: "run" });
+  expect(decide({ ...base, rows, config: slow, estimateMs: AUTO_RUN_MS - 1 })).toEqual({ action: "ask" });
   expect(decide({ ...base, rows, config: slow, estimateMs: AUTO_RUN_MS + 1 })).toEqual({ action: "ask" });
   expect(decide({ ...base, rows, config: slow })).toEqual({ action: "ask" });
 });
@@ -61,8 +61,8 @@ test("on the 1,000-point roll, the fast methods run and the dense ones ask", () 
     expect(decide({ ...base, rows, config: config(m), estimating: true })).toEqual({ action: "wait" });
     expect(decide({ ...base, rows, config: config(m), estimateMs: 8000 })).toEqual({ action: "ask" });
   }
-  // Classical MDS is 0.6 s: over its row limit, so the probe decides, and runs.
-  expect(decide({ ...base, rows, config: config("mds"), estimateMs: 700 })).toEqual({ action: "run" });
+  // Classical MDS is about 1.3 s here but over its row limit (700): the page asks, with the time.
+  expect(decide({ ...base, rows, config: config("mds"), estimateMs: 1400 })).toEqual({ action: "ask" });
 });
 
 import { mayAutoRun, needsRunButton, supersedes } from "../src/lib/autorun";
@@ -98,4 +98,42 @@ test("a fit is stopped when the settings it was started for no longer apply, but
   expect(supersedes(job, { projection: "p2", grouping: "", clustered: false })).toBe(true);
   expect(supersedes(job, { projection: "p1", grouping: "hdbscan", clustered: false })).toBe(false);
   expect(supersedes(job, { projection: "p1", grouping: "hdbscan", clustered: true })).toBe(true);
+});
+
+test("past a method's row limit the page always asks, whatever the timing says", () => {
+  const estimates = [0, 1, 1990, AUTO_RUN_MS, 5000, 1e6, null];
+  const methods = Object.keys(FAST_ROWS) as (keyof typeof FAST_ROWS)[];
+  for (const method of methods) {
+    const limit = FAST_ROWS[method];
+    if (!Number.isFinite(limit)) continue;
+    const projections = ["pca", "svd", "ppca", "mds", "umap", "tsne", "kernel_pca", "spectral", "isomap", "pacmap"];
+    const cfg = projections.includes(method)
+      ? config(method as ProjectionMethod)
+      : config("pca", { coloring: method as RunConfig["coloring"] });
+    // At the limit a change runs by itself, with or without a timing.
+    for (const estimateMs of [null, 100, 1990])
+      expect(decide({ ...base, rows: limit, config: cfg, estimateMs }), `${method} at ${limit}`).toEqual({ action: "run" });
+    for (const rows of [limit + 1, limit * 2, limit * 20])
+      for (const estimateMs of estimates)
+        expect(decide({ ...base, rows, config: cfg, estimateMs }).action, `${method} at ${rows} with ${estimateMs}`).not.toBe("run");
+  }
+});
+
+test("a probe in flight waits, and then the answer is to ask, with or without a number", () => {
+  const tsne = config("tsne");
+  expect(decide({ ...base, rows: 1000, config: tsne, estimating: true })).toEqual({ action: "wait" });
+  expect(decide({ ...base, rows: 1000, config: tsne, estimateMs: 8000 })).toEqual({ action: "ask" });
+  expect(decide({ ...base, rows: 1000, config: tsne })).toEqual({ action: "ask" });
+});
+
+test("the failing CI case: an injected estimate of 1,990 ms for 1,000 rows of t-SNE asks", () => {
+  expect(decide({ ...base, rows: 1000, config: config("tsne"), estimateMs: 1990 })).toEqual({ action: "ask" });
+});
+
+test("compare mode asks when either method is past its limit", () => {
+  const compare = config("pca", { mode: "compare", b: { method: "tsne", options: defaultProjection() } });
+  expect(decide({ ...base, rows: FAST_ROWS.tsne, config: compare })).toEqual({ action: "run" });
+  expect(decide({ ...base, rows: FAST_ROWS.tsne + 1, config: compare, estimateMs: 0 }).action).not.toBe("run");
+  const first = config("tsne", { mode: "compare", b: { method: "pca", options: defaultProjection() } });
+  expect(decide({ ...base, rows: FAST_ROWS.tsne + 1, config: first, estimateMs: 0 }).action).not.toBe("run");
 });

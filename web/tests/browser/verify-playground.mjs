@@ -52,7 +52,7 @@ const browser = await chromium.launch({
     : {}),
   args: ["--no-sandbox"],
 });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, colorScheme: "dark" });
 const errors = [],
   external = [];
 page.on("pageerror", (e) => errors.push(String(e)));
@@ -100,12 +100,16 @@ async function overflow() {
 // to check scheduling that depends on timing without replacing any computation.
 await page.addInitScript(() => {
   window.__workers = 0;
+  window.__estimates = [];
   window.__delayParse = 0;
   const Original = window.Worker;
   window.Worker = class extends Original {
     constructor(...args) {
       super(...args);
       window.__workers++;
+      this.addEventListener("message", (e) => {
+        if (e.data && e.data.kind === "estimate") window.__estimates.push(e.data.ms);
+      });
     }
     postMessage(message, ...rest) {
       if (message && message.kind === "parse" && window.__delayParse) {
@@ -118,6 +122,33 @@ await page.addInitScript(() => {
   };
 });
 const workers = () => page.evaluate(() => window.__workers);
+// What a failure needs to explain itself: the page's words, the estimates its workers
+// returned, and how many workers it started.
+const diagnose = () =>
+  page.evaluate(() => ({
+    status: document.querySelector("[role=status]")?.textContent ?? null,
+    runArea: document.querySelector(".run-area")?.innerText ?? null,
+    title: document.querySelector(".titlebar")?.innerText ?? null,
+    estimates: window.__estimates,
+    workers: window.__workers,
+  }));
+// Waits for the timing probe to end (the status line stops saying it is timing), then
+// requires the Run button: the page's rule is that a slow fit asks, and it asks with a
+// time when the estimate is worth showing. No wall time is assumed beyond a generous bound.
+async function expectToAsk(what) {
+  try {
+    await page.waitForFunction(
+      () => !/Timing a sample/.test(document.querySelector(".run-area")?.innerText ?? ""),
+      {},
+      { timeout: 180000 },
+    );
+    const button = page.getByRole("button", { name: /^Run (projection|comparison)/ });
+    await button.waitFor({ state: "visible", timeout: 10000 });
+    return button;
+  } catch (e) {
+    throw new Error(`${what}: the page did not ask to run: ${JSON.stringify(await diagnose())}\n${e.message}`);
+  }
+}
 const cancelButton = () => page.getByRole("button", { name: "Cancel", exact: true });
 try {
   await page.goto(base);
@@ -130,6 +161,40 @@ try {
     "truth",
   );
   assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
+  // The theme: the system's preference until a choice is made; the toggle steps system,
+  // light, dark; the choice is remembered; the plot is drawn in the theme's colors.
+  const theme = () => page.locator("html").getAttribute("data-theme");
+  const toggle = page.getByRole("button", { name: /^Color theme:/ });
+  const corner = () =>
+    page.locator("canvas").first().evaluate((c) => {
+      const px = c.getContext("2d").getImageData(2, 2, 1, 1).data;
+      return [px[0], px[1], px[2]];
+    });
+  assert.equal(await theme(), "dark");
+  assert.deepEqual(await corner(), [17, 25, 27]);
+  assert.match(await toggle.getAttribute("aria-label"), /system \(dark\)\. Switch to light/);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  assert.deepEqual(await corner(), [255, 255, 255]);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await toggle.focus();
+  await page.keyboard.press("Enter"); // system -> light, from the keyboard
+  assert.equal(await theme(), "light");
+  assert.match(await toggle.getAttribute("aria-label"), /Color theme: light\. Switch to dark/);
+  assert.equal(await page.evaluate(() => localStorage.getItem("raso-theme")), "light");
+  assert.notEqual(await toggle.evaluate((el) => getComputedStyle(el).outlineStyle), "none", "the focus ring shows");
+  await page.reload();
+  await finish();
+  assert.equal(await theme(), "light"); // remembered, though the system says dark
+  await page.keyboard.press("Tab").catch(() => {});
+  await toggle.focus();
+  await page.keyboard.press("Space"); // light -> dark
+  assert.equal(await theme(), "dark");
+  await page.keyboard.press("Space"); // dark -> system
+  assert.equal(await page.evaluate(() => localStorage.getItem("raso-theme")), null);
+  assert.match(await toggle.getAttribute("aria-label"), /system \(dark\)/);
+  assert.deepEqual(await corner(), [17, 25, 27]);
   // Typing: an empty field waits quietly, a valid value runs by itself, and the
   // reroll button draws again with a new seed.
   await openSettings("Projection");
@@ -694,9 +759,28 @@ try {
   await finish();
   await page.getByLabel("Color by", { exact: true }).selectOption("truth");
   await projection.selectOption("tsne");
+  // t-SNE on 1,000 rows takes seconds to a minute whatever the machine: it asks, and
+  // does not start by itself on a probe's say-so (an estimate once came out far too low on CI, and it did).
+  await expectToAsk("t-SNE on the 1,000-point roll");
+  assert.doesNotMatch(await page.locator(".titlebar h2").innerText(), /^t-SNE/);
+  // A job that starts while the timing probe runs cuts it short. Here the job is reading a
+  // file that turns out to be empty and fails, leaving the same settings with no estimate:
+  // the probe must start again, and the page must come to ask, with a time.
+  const beforeProbe = await workers();
+  await projection.selectOption("kernel_pca");
+  // The probe is in flight once its worker exists (the page waits 300 ms for the settings to settle).
+  await page.waitForFunction((n) => window.__workers > n, beforeProbe, { timeout: 30000 });
+  await page.waitForFunction(() => /Timing a sample/.test(document.querySelector(".run-area")?.innerText ?? ""), {}, { timeout: 30000 });
   await page
-    .getByRole("button", { name: /^Run projection \(/ })
-    .waitFor({ state: "visible", timeout: 60000 });
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a table") });
+  await page.getByRole("alert").waitFor({ timeout: 30000 });
+  await expectToAsk("kernel PCA after a failed file read during its probe");
+  assert.match(
+    await page.getByRole("button", { name: /^Run projection/ }).innerText(),
+    /\(about \d+ (s|min)\)/,
+    "the probe was restarted and gave an estimate",
+  );
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
@@ -731,8 +815,7 @@ try {
   await projection.selectOption("tsne");
   // A slow fit keeps the previous result, says so, and shows the Run button with
   // its estimate where it can be seen, even with the settings open and a short window.
-  const start = page.getByRole("button", { name: /^Run projection \(/ });
-  await start.waitFor({ state: "visible", timeout: 60000 });
+  const start = await expectToAsk("t-SNE on 2,000 rows");
   assert.match(await start.innerText(), /\((about|over) /);
   assert.equal(await page.locator(".estimate[data-ms]").count(), 0);
   assert.match(await page.locator(".titlebar .previous").innerText(), /previous result/);
@@ -782,6 +865,27 @@ try {
     assert.deepEqual(await layout(), idle, `the layout moved ${i * 250} ms into the fit`);
   }
   assert.ok(seen.size > 1, "the progress lines did change while the layout held");
+  // The previous result recedes, the marks only: hovering a point of it shows a tooltip, and the
+  // titles, footers and tooltip are at full strength (no ancestor dims them), the canvas at 0.6.
+  const box = await page.locator(".plot canvas").first().boundingBox();
+  let tip = false;
+  for (let y = 0.1; y < 0.95 && !tip; y += 0.04)
+    for (let x = 0.1; x < 0.95 && !tip; x += 0.04) {
+      await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
+      tip = (await page.locator(".plot .tooltip").count()) > 0;
+    }
+  assert.ok(tip, "a point of the previous result can be hovered");
+  const effective = (selector) =>
+    page.evaluate((selector) => {
+      let product = 1;
+      for (let el = document.querySelector(selector); el; el = el.parentElement) product *= Number(getComputedStyle(el).opacity);
+      return product;
+    }, selector);
+  assert.equal(await effective(".plot .tooltip"), 1, "the tooltip is not dimmed");
+  assert.equal(await effective(".plot footer"), 1, "the footer is not dimmed");
+  assert.equal(await effective(".plot header"), 1, "the title line is not dimmed");
+  assert.equal(await effective(".plot canvas"), 0.6, "the previous result's marks are dimmed once");
+  await page.mouse.move(2, 2);
   // At doubled default text size the rows grow with their text: nothing is clipped
   // vertically, and the layout still holds from one frame to the next.
   await page.evaluate(() => (document.documentElement.style.fontSize = "32px"));
@@ -855,8 +959,7 @@ try {
     .setInputFiles({ name: "roll600.csv", mimeType: "text/csv", buffer: Buffer.from(rollCsv(600)) });
   await finish();
   await page.getByLabel("Projection", { exact: true }).selectOption("kernel_pca");
-  const kpca = page.getByRole("button", { name: /^Run projection \(/ });
-  await kpca.waitFor({ state: "visible", timeout: 120000 });
+  const kpca = await expectToAsk("kernel PCA on 600 rows");
   // Estimates of 90 s or more are shown in minutes.
   const shown = (await kpca.innerText()).match(/about (\d+) (s|min)/);
   const promised = Number(shown[1]) * (shown[2] === "min" ? 60 : 1);
@@ -874,8 +977,7 @@ try {
   await page.getByLabel("Color by", { exact: true }).selectOption("kmeans");
   await page.getByLabel("Projection", { exact: true }).selectOption("tsne");
   await page.getByLabel("Run with these rows and methods", { exact: true }).check();
-  const big = page.getByRole("button", { name: /^Run projection/ });
-  await big.waitFor({ state: "visible", timeout: 120000 });
+  const big = await expectToAsk("t-SNE on 10,001 rows with k-means");
   await big.click();
   await page.waitForFunction(() => /without k-means/.test(document.querySelector(".run-area")?.textContent ?? ""), {}, { timeout: 120000 });
   assert.doesNotMatch(await page.locator(".progress-slot .line").first().innerText(), /estimated total|left/);
@@ -897,7 +999,47 @@ try {
       screenshots: output,
     }),
   );
+  // No flash of the wrong theme: with a stored choice that differs from the system's, the
+  // page is themed before its first paint and its theme never changes afterwards.
+  const flash = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: "dark" });
+  await flash.addInitScript(() => {
+    localStorage.setItem("raso-theme", "light");
+    window.__themes = [];
+    new MutationObserver(() => window.__themes.push([document.documentElement.dataset.theme, performance.now()])).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-theme"] });
+    window.__paint = null;
+    new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.name === "first-paint") window.__paint = e.startTime; }).observe({ type: "paint", buffered: true });
+  });
+  await flash.goto(base);
+  await flash.waitForFunction(() => window.__paint !== null);
+  const log = await flash.evaluate(() => ({ themes: window.__themes, paint: window.__paint }));
+  assert.deepEqual(log.themes.map(([v]) => v), ["light"], "the theme is set once");
+  assert.ok(log.themes[0][1] < log.paint, "before the first paint");
+  await flash.close();
+  // Storage that is blocked (reading it throws) or holds nonsense falls through to the
+  // system's preference, before the first paint, whichever the preference is.
+  for (const scheme of ["light", "dark"])
+    for (const storage of ["blocked", "garbage"]) {
+      const probe = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: scheme });
+      await probe.addInitScript((storage) => {
+        if (storage === "blocked")
+          Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+        else localStorage.setItem("raso-theme", "banana");
+        window.__themes = [];
+        new MutationObserver(() => window.__themes.push([document.documentElement.dataset.theme, performance.now()])).observe(document, { subtree: true, attributes: true, attributeFilter: ["data-theme"] });
+        window.__paint = null;
+        new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.name === "first-paint") window.__paint = e.startTime; }).observe({ type: "paint", buffered: true });
+      }, storage);
+      await probe.goto(base);
+      await probe.waitForFunction(() => window.__paint !== null);
+      await probe.waitForSelector(".theme-toggle");
+      const seen = await probe.evaluate(() => ({ themes: window.__themes, paint: window.__paint }));
+      assert.deepEqual(seen.themes.map(([v]) => v), [scheme], `${storage} storage under a ${scheme} system: the theme is set once, to the system's`);
+      assert.ok(seen.themes[0][1] < seen.paint, `${storage} storage under a ${scheme} system: before the first paint`);
+      await probe.close();
+    }
+  console.log("theme checks passed");
 } catch (e) {
+  console.error("page at failure:", JSON.stringify(await diagnose().catch(() => null)));
   await page.screenshot({ path: `${output}/failure.png`, fullPage: true }).catch(() => {});
   throw e;
 } finally {

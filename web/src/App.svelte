@@ -9,7 +9,11 @@
     ChevronRight,
     Code2,
     Package,
+    Sun,
+    Moon,
+    Monitor,
   } from "@lucide/svelte";
+  import { NEXT, setChoice, theme } from "./lib/theme.svelte";
   import { DATASETS, type Dataset } from "./lib/datasets";
   import { makeTable, prepare, type Table, type Selection } from "./lib/table";
   import { METHODS } from "./lib/projection";
@@ -62,6 +66,7 @@
   } from "./lib/guidance";
   import { configProblem } from "./lib/validate";
   import {
+    readColours,
     truthColours,
     truthLegend,
     truthName,
@@ -111,6 +116,11 @@
     });
   const job = jobSlot<Request, Reply>(newWorker);
   const probe = jobSlot<Request, Reply>(newWorker);
+  // A job that starts cancels the idle probe, and the probe effect depends only on the
+  // settings; so when a job ends having cut a probe short, this tells the effect to look
+  // again, and the settings that still have no estimate get their probe.
+  let probeCut = false,
+    probeRetry = $state(0);
   // The estimate belongs to one combination of data and settings.
   let estimate = $state<{ key: string; ms: number | null } | null>(null),
     runningSince = $state<number | null>(null),
@@ -208,7 +218,8 @@
     if (coloring === "truth" && dataset)
       return {
         labels: Array<number>(result.input.nSamples).fill(0),
-        colors: truthColours(dataset, result.input.sourceRows),
+        // The plot's colors are the theme's, read when the theme changes.
+        colors: (void theme.resolved, truthColours(dataset, result.input.sourceRows, readColours())),
         legend: truthLegend(dataset),
       };
     if (!clusters(coloring))
@@ -364,10 +375,13 @@
   // Time a sample of the selected rows shortly after the settings settle.
   $effect(() => {
     const forKey = wanted;
+    void probeRetry;
     // Nothing to time for settings that cannot run, a result that is current, or a
     // fit that is already running for what is wanted.
     if (problem || (result !== null && !stale) || compatibleRunning) return;
     if (!untrack(() => needsEstimate(rowsToFit, config))) return;
+    // Already timed (a job that cut the probe short has ended, but the estimate came).
+    if (untrack(() => estimate?.key === forKey)) return;
     const timer = setTimeout(() => {
       const done = (ms: number | null) => (estimate = { key: forKey, ms });
       probe.start(
@@ -407,6 +421,10 @@
   });
   function stop(message = "Cancelled. Change settings or run again.") {
     job.cancel();
+    if (probeCut) {
+      probeCut = false;
+      probeRetry++;
+    }
     job_ = null;
     busy = false;
     runningSince = null;
@@ -469,6 +487,7 @@
     status = request.kind === "parse" ? "Reading file…" : "Preparing rows…";
     if (request.kind === "run") runningSince = now = performance.now();
     // The run times its own sample, so an idle probe would only compete.
+    if (probe.active()) probeCut = true;
     probe.cancel();
     const failed = (message: string) => {
       const ending = attempt?.ended === "running" ? attempt.key : null;
@@ -654,6 +673,16 @@
         ><Package size={15} /> crates.io</a
       >
     </nav>
+    <button
+      type="button"
+      class="theme-toggle"
+      data-choice={theme.choice}
+      aria-label={`Color theme: ${theme.choice === "system" ? `system (${theme.resolved})` : theme.choice}. Switch to ${NEXT[theme.choice]}.`}
+      title={`Theme: ${theme.choice === "system" ? `system (${theme.resolved})` : theme.choice}. Click for ${NEXT[theme.choice]}.`}
+      onclick={() => setChoice(NEXT[theme.choice])}
+    >
+      {#if theme.choice === "system"}<Monitor size={16} />{:else if theme.choice === "light"}<Sun size={16} />{:else}<Moon size={16} />{/if}
+    </button>
   </header>
   <div class="layout">
     <aside class="controls" class:open={sheetOpen} aria-label="Controls">
@@ -984,6 +1013,7 @@
                 large={!result.b}
                 fill
                 {highlighted}
+                dimOthers={!(stale || busy)}
                 onhighlight={(index) => (highlighted = index)}
               />
               <footer>

@@ -105,10 +105,14 @@ test("an estimate runs the real probes and scales them", () => {
     nSamples: 1000,
     nFeatures: 3,
   };
-  // A clock that charges each probe 100 ms: no per-iteration cost, so t-SNE's
-  // 100 ms of setup on 400 rows becomes 625 ms on 1000.
+  // A clock that charges each probe 100 ms: no per-iteration cost shows. That is not an
+  // estimate of "free iterations" (625 ms on 1,000 rows, the setup alone, which would let
+  // a long fit start by itself) but no estimate: see the noise tests below.
   let t = 0;
-  expect(estimateRun(input, config("tsne"), wasm, () => (t += 100))).toBeCloseTo(625);
+  expect(estimateRun(input, config("tsne"), wasm, () => (t += 100))).toBeNull();
+  // Methods timed once, with no iterations to separate, scale their one timing.
+  t = 0;
+  expect(estimateRun(input, config("mds"), wasm, () => (t += 100))).toBeCloseTo(100 * (1000 / 400) ** 2.4, 0);
   const measured = estimateRun(input, config("mds"), wasm);
   expect(measured).toBeGreaterThan(0);
 });
@@ -148,4 +152,39 @@ test("the timing probes report progress as the real fit does, so that they time 
   reports = 0;
   estimateRun(input, isomap, wasm);
   expect(reports).toBe(0);
+});
+
+// A clock that gives each timed fit the next duration in the list (the untimed warm-up does not call it).
+const steppedClock = (durations: number[]) => {
+  let now = 0,
+    calls = 0,
+    next = 0;
+  return () => {
+    if (calls++ % 2 === 1) now += durations[next++] ?? 0;
+    return now;
+  };
+};
+const rollInput = () => {
+  const roll = DATASETS.find((d) => d.id === "swiss-roll")!;
+  return { data: roll.data, nSamples: roll.nSamples, nFeatures: roll.nFeatures };
+};
+
+test("timings that do not show more iterations taking longer give no estimate, not a small one", () => {
+  const tsne = config("tsne");
+  // The second timing (51 iterations) is not slower than the first (1): noise. Measured again, still noise.
+  expect(estimateRun(rollInput(), tsne, wasm, steppedClock([300, 280, 310, 300]))).toBeNull();
+  expect(estimateRun(rollInput(), tsne, wasm, steppedClock([300, 300, 300, 300]))).toBeNull();
+  // Noise that clears on the second measurement gives an estimate from that one.
+  const again = estimateRun(rollInput(), tsne, wasm, steppedClock([300, 280, 300, 800]));
+  expect(again).not.toBeNull();
+  expect(again!).toBeGreaterThan(2000);
+});
+
+test("a first measurement that is fine is used as it is", () => {
+  const estimate = estimateRun(rollInput(), config("tsne"), wasm, steppedClock([300, 800]));
+  expect(estimate).not.toBeNull();
+  // (800 - 300) / 50 ms per iteration, at 1,000 iterations on 1,000 rows (2.5 times 400), squared.
+  const each = 10,
+    setup = 300 - each;
+  expect(estimate!).toBeCloseTo(setup * 2.5 ** 2 + 1000 * each * 2.5 ** 2, 0);
 });
