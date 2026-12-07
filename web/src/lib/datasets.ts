@@ -5,8 +5,17 @@ export interface Dataset {
   nSamples: number;
   nFeatures: number;
   data: Float64Array;
-  /** Optional ground-truth group or continuous color coordinate (0..1) for reference. */
+  /**
+   * The dataset's own truth, one value per row. For `truthKind` "groups" it is a
+   * group number from 0 (the group names, in order, are `groupNames`) and -1
+   * marks scattered noise. For "position" it is a coordinate from 0 to 1.
+   */
   truth: number[];
+  truthKind: "groups" | "position";
+  /** Names of groups 0, 1, 2, ... when `truthKind` is "groups"; noise is always "Noise". */
+  groupNames: string[];
+  /** What a position of 0 and of 1 mean, when `truthKind` is "position". */
+  positionEnds: [string, string];
 }
 
 function mulberry32(seed: number): () => number {
@@ -62,6 +71,9 @@ function makeHighDimBlobs(): Dataset {
     nFeatures,
     data,
     truth,
+    truthKind: "groups",
+    groupNames: ["Group 1", "Group 2", "Group 3", "Group 4", "Group 5"],
+    positionEnds: ["", ""],
   };
 }
 
@@ -90,6 +102,9 @@ function makeSwissRoll(): Dataset {
     nFeatures,
     data,
     truth,
+    truthKind: "position",
+    groupNames: [],
+    positionEnds: ["inside end of the roll", "outside end of the roll"],
   };
 }
 
@@ -98,18 +113,18 @@ function makeMoons(): Dataset {
   const perMoon = 110;
   const nSamples = perMoon * 2;
   const data = new Float64Array(nSamples * 2);
-  const truth: number[] = [];
+  // Rows 0 to perMoon - 1 are the upper moon, the rest the lower one.
+  const truth: number[] = new Array(nSamples).fill(0);
 
   for (let i = 0; i < perMoon; i++) {
     const angle = (Math.PI * i) / perMoon;
     data[i * 2 + 0] = Math.cos(angle) + normal(rng) * 0.06;
     data[i * 2 + 1] = Math.sin(angle) + normal(rng) * 0.06;
-    truth.push(0);
 
     const j = perMoon + i;
     data[j * 2 + 0] = 1 - Math.cos(angle) + normal(rng) * 0.06;
     data[j * 2 + 1] = 0.5 - Math.sin(angle) + normal(rng) * 0.06;
-    truth.push(1);
+    truth[j] = 1;
   }
 
   return {
@@ -120,6 +135,9 @@ function makeMoons(): Dataset {
     nFeatures: 2,
     data,
     truth,
+    truthKind: "groups",
+    groupNames: ["Upper moon", "Lower moon"],
+    positionEnds: ["", ""],
   };
 }
 
@@ -159,6 +177,9 @@ function makeVaryingDensity(): Dataset {
     nFeatures: 2,
     data,
     truth,
+    truthKind: "groups",
+    groupNames: ["Tight group", "Wide group", "Medium group"],
+    positionEnds: ["", ""],
   };
 }
 
