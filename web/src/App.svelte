@@ -344,8 +344,9 @@
   // Time a sample of the selected rows shortly after the settings settle.
   $effect(() => {
     const forKey = wanted;
-    // Nothing to time for settings that cannot run, or a result that is current.
-    if (problem || (result !== null && !stale)) return;
+    // Nothing to time for settings that cannot run, a result that is current, or a
+    // fit that is already running for what is wanted.
+    if (problem || (result !== null && !stale) || compatibleRunning) return;
     if (!untrack(() => needsEstimate(rowsToFit, config))) return;
     const timer = setTimeout(() => {
       const done = (ms: number | null) => (estimate = { key: forKey, ms });

@@ -678,6 +678,21 @@ try {
   await page.waitForTimeout(1500);
   assert.equal(await workers(), roll0);
   await page.getByLabel("Color by", { exact: true }).selectOption("truth");
+  // The same while a long fit is running: a recoloring starts no timing probe for it either.
+  await page.getByLabel("Color by", { exact: true }).selectOption("hdbscan");
+  await finish();
+  await openSettings("Projection");
+  await page.getByLabel("Projection iterations", { exact: true }).fill("200000");
+  await cancelButton().waitFor();
+  await page.waitForTimeout(800); // the run's own timing and the idle probe have started by now
+  const rollRunning = await workers();
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await page.waitForTimeout(1500);
+  assert.equal(await workers(), rollRunning);
+  await cancelButton().click();
+  await page.getByLabel("Projection iterations", { exact: true }).fill("450");
+  await finish();
+  await page.getByLabel("Color by", { exact: true }).selectOption("truth");
   await projection.selectOption("tsne");
   await page
     .getByRole("button", { name: /^Run projection \(/ })
