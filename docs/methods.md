@@ -176,8 +176,31 @@ same number of other points. This converts the count; it does not make the graph
   umap-learn at 15 (umap-learn 0.5.12, and 0.6.0 with `compatibility_layout=True`). At the same value, 15, raso kept
   the roll's order in fewer runs than umap-learn. No layout comparison was made at small neighbour counts such as 4.
 - **`transform`.** The count does not shift: in both libraries each new row uses its `n_neighbors` nearest training
-  rows, so a raso model fitted with 14 uses 14 where umap-learn's fitted with 15 uses 15. The weights it gives them
-  are not covered here.
+  rows, so a raso model fitted with 14 uses 14 where umap-learn's fitted with 15 uses 15. raso's `transform` follows
+  umap-learn's approach (place each new row at the weighted mean of its neighbours' embedded positions, then refine it
+  against the fixed training embedding), but not its weights or its refinement:
+
+  | | raso | umap-learn 0.6.0 (legacy pipeline) |
+  |---|---|---|
+  | rho | the nearest training row's distance, so that row gets weight 1 | none: `local_connectivity - 1 = 0` |
+  | bandwidth target | log2(k) over all k neighbours | log2(k) over the k - 1 after the nearest |
+  | bandwidth floor | an absolute 1e-10 | relative to the mean distance |
+  | refinement | 100 epochs over every neighbour, gradient scaled by weight, learning rate 1 falling to 0, 5 negative samples per row per epoch | its layout optimiser: edges sampled in proportion to weight after pruning those below max/`n_epochs`, negatives per edge sample, learning rate a quarter of the fit's, `n_epochs // 3` epochs (100 by default) |
+
+  So raso puts 1/log2(k) of each row's weight on its nearest training row (0.256 at k = 15), against 0.09 to 0.14 in
+  umap-learn, and its weights act like 7 to 8 neighbours where umap-learn's act like 12 to 15. Measured with
+  umap-learn 0.6.0 (`compatibility_layout=True`) at k = 15 over 20 seeds, on blobs (150 × 10), an S-curve (200), the
+  playground's swiss roll at 1,000 points and the digits (1,797 × 64), each split 80/20:
+  - **New rows:** the share of a held-out row's 10 nearest training rows (in input space) that are among the 10
+    nearest to its transformed position differed by at most 0.026 between the libraries: raso higher on the digits
+    (+0.020), lower on the S-curve (-0.017) and the roll (-0.007), no significant difference on blobs.
+  - **Rows the model was fitted on**, transformed again: raso places them closer to their fitted positions, 0.76 to
+    1.65 median nearest-neighbour distances of the embedding against 1.31 to 3.60 for umap-learn, mostly because of
+    the refinement. (umap-learn returns its stored embedding when given exactly its training data; the rows were
+    displaced by 1e-9.)
+
+  These measures are local (10 neighbours), on small dense data at k = 15; they say nothing of where a new row lands
+  relative to distant clusters.
 
 ## Clustering in original feature space
 

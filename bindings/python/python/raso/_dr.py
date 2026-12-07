@@ -1028,6 +1028,14 @@ class UMAP(_Transformer):
         }
 
     def transform(self, X: ArrayLike) -> NDArray[np.float64]:
-        """Project new points ``X`` into the fitted embedding space."""
+        """Project new points ``X`` into the fitted embedding space.
+
+        Each new row starts at the weighted mean of its ``n_neighbors`` nearest
+        training rows' embedded positions and is refined for 100 epochs against
+        the fixed training embedding. The weights and the refinement differ
+        from umap-learn's ``transform``: the nearest training row gets weight 1,
+        and every neighbour is used in every epoch with its gradient scaled by
+        its weight. ``docs/methods.md`` (neighbour counts) compares the two.
+        """
         self._fitted()
         return self._model.transform(self._input(X))

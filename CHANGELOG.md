@@ -12,6 +12,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ### Changed
 
+- Documentation only; no output changes. How UMAP's `transform` places new rows, and how its weights and refinement differ from umap-learn's, with measured consequences, in [docs/methods.md](docs/methods.md#neighbour-counts-and-the-reference-libraries) and the Rust, Python and JavaScript documentation.
+
 - Documentation only; no output changes. UMAP's `n_neighbors` counts other points, while umap-learn counts the point as its own first neighbour, so umap-learn's value is raso's plus one for the same number of other points (its 15 is raso's 14). That converts the count; the graphs are not identical (the membership weights differ, more at small values, and duplicate points and ties can change more). The Rust, Python and JavaScript documentation now says so, and [docs/methods.md](docs/methods.md#neighbour-counts-and-the-reference-libraries) gives the correspondence for every method with a neighbour count (spectral embedding, Isomap, PaCMAP, t-SNE's perplexity, HDBSCAN and DBSCAN). A new reference test checks UMAP's graph against umap-learn 0.6.0's `fuzzy_simplicial_set` at the shifted value, pins the known exceptions, and checks that equal values give different edges.
 
 - Browser playground: it opens in single-method mode, and each built-in dataset opens with the method and coloring that show its structure, and a line saying what to look for: 10D Blobs with UMAP colored by the dataset's own groups; the swiss roll with PaCMAP; the two 2D datasets with PCA colored by HDBSCAN. "Compare two methods" adds a second plot (PCA, or UMAP for the 2D datasets). Opening a file starts again from PCA with one color (#50, #51).
