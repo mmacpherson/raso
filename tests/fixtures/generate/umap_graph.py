@@ -7,8 +7,8 @@ in src/projection/umap/graph.rs (the neighbour-count convention).
 
 umap-learn counts each point as its own first neighbour, so its
 `n_neighbors = k + 1` uses as many other points as raso's `n_neighbors = k`.
-That converts the count; the graphs still differ in their weights, and more
-with duplicates (the tests say how much). Each case stores the input and
+That converts the count; the graphs still differ in their weights (the tests
+say how much). Each case stores the input and
 umap-learn's graph at `umap_n_neighbors`, unpruned: `fuzzy_simplicial_set` on
 exact Euclidean distances, which is what `UMAP.fit` uses below 4096 samples
 (metric="precomputed" on `pairwise_distances`). umap-learn computes the
@@ -17,8 +17,9 @@ memberships in float32; the weights are stored as those float32 values.
 swiss_roll_240 is the web demo's swiss-roll generator (web/src/lib/datasets.ts,
 makeSwissRoll: mulberry32(7), Box-Muller noise) at 240 points, where the
 neighbour count decides whether UMAP unrolls it; blobs and s_curve are the
-quality datasets of the reference suite. Two six-point cases record where the
-correspondence fails (see `difference` in each).
+quality datasets of the reference suite. Two six-point cases cover duplicates:
+exact duplicates, and near-duplicate clusters, where the correspondence fails
+(see `difference`).
 """
 
 import math
@@ -90,8 +91,20 @@ data = dict(datasets())
 cases = [
     case("swiss_roll_240", swiss_roll(240), 14),
     case("swiss_roll_240_k4", swiss_roll(240), 4),
+    # raso 2: its target log2(2) = 1 leaves the second neighbour's membership
+    # to the bandwidth floor, so the floor rule decides it.
+    case("swiss_roll_240_k2", swiss_roll(240), 2),
     case("blobs", data["blobs"], 14),
     case("s_curve", data["s_curve"], 9),
+    # Distinct points where the bandwidth floor binds (after Codex's case on
+    # PR #61): umap-learn's row mean counts the point's own zero distance, so
+    # its floor is k / (k + 1) of the mean over the k neighbours. Steps of
+    # 2**-12 are exact in float32, in which umap-learn's smooth_knn_dist runs.
+    case(
+        "floor_active",
+        np.array([[0.0], [1.0], [1 + 2**-12], [1 + 2**-11], [1 + 3 * 2**-12], [2.0]]),
+        4,
+    ),
     # Documented differences, where matching the count does not match the
     # graph. Near-duplicate clusters: raso's target leaves some memberships
     # at or below 1e-10, which raso drops and umap-learn keeps.
@@ -101,15 +114,15 @@ cases = [
         3,
         "edges",
     ),
-    # Exact duplicates: umap-learn's rho is the nearest positive distance and
-    # its sigma floor is relative to the mean distance; raso's rho is the
-    # nearest distance, zero here, and its floor is 1e-10. The weights differ
-    # even with umap-learn's target.
+    # Exact duplicates: rho is the nearest *positive* distance and the sigma
+    # floor is relative to the mean distance in both libraries (raso since
+    # 0.4.1), so with umap-learn's target the weights agree; with raso's own
+    # target some memberships fall to 1e-10 or below and raso drops them.
     case(
         "duplicates",
         np.array([[0.0], [0.0], [1.0], [2.0], [3.0], [10.0]]),
         3,
-        "rho",
+        "edges",
     ),
 ]
 packages = {
