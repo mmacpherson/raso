@@ -7,6 +7,7 @@ import {
   estimateRun,
   needsEstimate,
   predict,
+  PROBE_DEADLINE_MS,
   PROJECTION_COSTS,
   sampleRows,
   unestimated,
@@ -187,4 +188,9 @@ test("a first measurement that is fine is used as it is", () => {
   const each = 10,
     setup = 300 - each;
   expect(estimate!).toBeCloseTo(setup * 2.5 ** 2 + 1000 * each * 2.5 ** 2, 0);
+});
+
+test("the probe's deadline is the one the browser test simulates", () => {
+  // tests/browser/verify-playground.mjs jumps its (simulated) clock by this much.
+  expect(PROBE_DEADLINE_MS).toBe(15000);
 });

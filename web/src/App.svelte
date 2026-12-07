@@ -117,8 +117,14 @@
   // again, and the settings that still have no estimate get their probe.
   let probeCut = false,
     probeRetry = $state(0);
+  // The probe's deadline: it lives and dies with the probe, whatever cancels the probe.
+  let giveUp: ReturnType<typeof setTimeout> | undefined;
+  function cancelProbe() {
+    clearTimeout(giveUp);
+    probe.cancel();
+  }
   // The estimate belongs to one combination of data and settings.
-  let estimate = $state<{ key: string; ms: number | null } | null>(null),
+  let estimate = $state<{ key: string; ms: number | null; expired?: boolean } | null>(null),
     runningSince = $state<number | null>(null),
     now = $state(0);
   // The fit in progress, from the worker's throttled events.
@@ -375,9 +381,9 @@
     // fit that is already running for what is wanted.
     if (problem || (result !== null && !stale) || compatibleRunning) return;
     if (!untrack(() => needsEstimate(rowsToFit, config))) return;
-    // Already timed (a job that cut the probe short has ended, but the estimate came).
-    if (untrack(() => estimate?.key === forKey)) return;
-    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    // Already timed (a job that cut the probe short has ended, but the estimate came). A
+    // "none" that only the deadline recorded does not count: the probe is tried again.
+    if (untrack(() => estimate?.key === forKey && !estimate.expired)) return;
     const timer = setTimeout(() => {
       let answered = false;
       const done = (ms: number | null) => {
@@ -387,7 +393,7 @@
       };
       // No answer in time: ask without a time, and let a late answer fill it in.
       giveUp = setTimeout(() => {
-        if (!answered) estimate = { key: forKey, ms: null };
+        if (!answered) estimate = { key: forKey, ms: null, expired: true };
       }, PROBE_DEADLINE_MS);
       probe.start(
         {
@@ -409,8 +415,7 @@
     }, 300);
     return () => {
       clearTimeout(timer);
-      clearTimeout(giveUp);
-      probe.cancel();
+      cancelProbe();
     };
   });
   $effect(() => {
@@ -494,7 +499,7 @@
     if (request.kind === "run") runningSince = now = performance.now();
     // The run times its own sample, so an idle probe would only compete.
     if (probe.active()) probeCut = true;
-    probe.cancel();
+    cancelProbe();
     const failed = (message: string) => {
       const ending = attempt?.ended === "running" ? attempt.key : null;
       stop("Could not finish.");

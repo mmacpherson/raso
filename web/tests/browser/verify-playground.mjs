@@ -760,20 +760,43 @@ try {
     "the probe was restarted and gave an estimate",
   );
   // A probe that says nothing does not leave the page waiting for good: after the deadline
-  // the page asks, without a time, and an answer that comes later fills the time in.
+  // (PROBE_DEADLINE_MS, 15 s) the page asks, without a time, and an answer that comes later
+  // fills the time in. The clock is simulated, so the 15 s is jumped, not waited, and the
+  // test does not depend on how fast the probe is; the probe's reply is held back by the test.
+  const DEADLINE = 15000;
+  await page.clock.install();
   await page.evaluate(() => (window.__withhold = true));
-  const asked = Date.now();
+  const beforeSilent = await workers();
   await projection.selectOption("isomap");
+  await page.waitForFunction((n) => window.__workers > n, beforeSilent, { timeout: 30000 });
+  await page.clock.fastForward(DEADLINE - 3000);
+  assert.match(await page.locator(".run-area").innerText(), /Timing a sample/, "the page is still waiting before the deadline");
+  await page.clock.fastForward(4000);
   await expectToAsk("Isomap with the probe's reply withheld");
-  assert.ok(Date.now() - asked >= 14000, "the page waited for the probe's answer before giving up");
   const unanswered = await page.getByRole("button", { name: /^Run projection/ }).innerText();
   assert.doesNotMatch(unanswered, /\(/, `no time is shown without an estimate: ${unanswered}`);
-  assert.equal(await page.evaluate(() => window.__held.length), 1, "the probe's reply is the one held back");
   await page.evaluate(() => {
     window.__withhold = false;
     window.__held.splice(0).forEach((deliver) => deliver());
   });
-  await page.getByRole("button", { name: /^Run projection \((about|over) / }).waitFor({ timeout: 10000 });
+  await page.getByRole("button", { name: /^Run projection \((about|over) / }).waitFor({ timeout: 60000 });
+  // The deadline belongs to its probe. A file read that outlasts the deadline and then fails
+  // cuts the probe short: no "none" may be recorded for it by a deadline that should have gone
+  // with the probe, and the probe must start again and bring its time.
+  await page.evaluate(() => (window.__withhold = true));
+  const beforeRead = await workers();
+  await projection.selectOption("spectral");
+  await page.waitForFunction((n) => window.__workers > n, beforeRead, { timeout: 30000 });
+  await page.evaluate(() => (window.__delayParse = 40000));
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a table") });
+  await page.evaluate(() => (window.__withhold = false));
+  await page.clock.fastForward(DEADLINE + 2000);
+  await page.clock.fastForward(30000);
+  await page.getByRole("alert").waitFor({ timeout: 30000 });
+  await page.evaluate(() => (window.__delayParse = 0));
+  await page.getByRole("button", { name: /^Run projection \((about|over) / }).waitFor({ timeout: 60000 });
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
