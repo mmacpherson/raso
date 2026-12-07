@@ -6,17 +6,19 @@ in src/projection/umap/graph.rs (the neighbour-count convention).
         --with umap-learn==0.6.0 python tests/fixtures/generate/umap_graph.py
 
 umap-learn counts each point as its own first neighbour, so its
-`n_neighbors = k + 1` builds the graph raso builds with `n_neighbors = k`
-(k other points). Each case stores the input and umap-learn's graph at
-`umap_n_neighbors`, unpruned: `fuzzy_simplicial_set` on exact Euclidean
-distances, which is what `UMAP.fit` uses below 4096 samples
+`n_neighbors = k + 1` uses as many other points as raso's `n_neighbors = k`.
+That converts the count; the graphs still differ in their weights, and more
+with duplicates (the tests say how much). Each case stores the input and
+umap-learn's graph at `umap_n_neighbors`, unpruned: `fuzzy_simplicial_set` on
+exact Euclidean distances, which is what `UMAP.fit` uses below 4096 samples
 (metric="precomputed" on `pairwise_distances`). umap-learn computes the
 memberships in float32; the weights are stored as those float32 values.
 
 swiss_roll_240 is the web demo's swiss-roll generator (web/src/lib/datasets.ts,
 makeSwissRoll: mulberry32(7), Box-Muller noise) at 240 points, where the
 neighbour count decides whether UMAP unrolls it; blobs and s_curve are the
-quality datasets of the reference suite.
+quality datasets of the reference suite. Two six-point cases record where the
+correspondence fails (see `difference` in each).
 """
 
 import math
@@ -64,7 +66,7 @@ def swiss_roll(n):
     return x
 
 
-def case(name, x, raso_k):
+def case(name, x, raso_k, difference=None):
     graph, _, _ = fuzzy_simplicial_set(
         pairwise_distances(x), raso_k + 1, np.random.RandomState(0), "precomputed"
     )
@@ -74,6 +76,7 @@ def case(name, x, raso_k):
     order = np.lexsort((graph.col, graph.row))
     return {
         "name": name,
+        "difference": difference,
         "raso_n_neighbors": raso_k,
         "umap_n_neighbors": raso_k + 1,
         "x": x.tolist(),
@@ -89,6 +92,25 @@ cases = [
     case("swiss_roll_240_k4", swiss_roll(240), 4),
     case("blobs", data["blobs"], 14),
     case("s_curve", data["s_curve"], 9),
+    # Documented differences, where matching the count does not match the
+    # graph. Near-duplicate clusters: raso's target leaves some memberships
+    # at or below 1e-10, which raso drops and umap-learn keeps.
+    case(
+        "near_duplicates",
+        np.array([[0], [0.001], [0.0027], [1], [1.0013], [1.0031]]),
+        3,
+        "edges",
+    ),
+    # Exact duplicates: umap-learn's rho is the nearest positive distance and
+    # its sigma floor is relative to the mean distance; raso's rho is the
+    # nearest distance, zero here, and its floor is 1e-10. The weights differ
+    # even with umap-learn's target.
+    case(
+        "duplicates",
+        np.array([[0.0], [0.0], [1.0], [2.0], [3.0], [10.0]]),
+        3,
+        "rho",
+    ),
 ]
 packages = {
     name: version(name) for name in ["umap-learn", "numba", "numpy", "scikit-learn"]

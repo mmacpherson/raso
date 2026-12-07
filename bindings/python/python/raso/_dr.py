@@ -937,13 +937,15 @@ class UMAP(_Transformer):
 
     ``n_neighbors`` counts the nearest neighbours of each point **excluding
     the point itself**. umap-learn counts the point as its own first
-    neighbour, so its ``n_neighbors`` is raso's plus one for the same
-    neighbours (umap-learn's 15 is raso's 14). The graphs then have the same
-    edges, but their membership weights differ, more at small values: raso's
-    bandwidth search aims for log2(k), umap-learn's for log2(k + 1). One
-    neighbour more or fewer matters mainly on small or sparse data near a
-    connectivity threshold, where it can add or remove the edges that join
-    separate parts of the data.
+    neighbour, so its ``n_neighbors`` is raso's plus one for the same number
+    of other points (umap-learn's 15 is raso's 14). This converts the count;
+    it does not make the graphs identical. The membership weights differ,
+    more at small values, because raso's bandwidth search aims for log2(k)
+    and umap-learn's for log2(k + 1), and duplicate points and ties in
+    neighbour distance can make the graphs differ further. One neighbour more
+    or fewer matters mainly on small or sparse data near a connectivity
+    threshold, where it can add or remove the edges that join separate parts
+    of the data.
 
     ``n_neighbors`` must be less than the number of samples; raso raises
     ``ValueError`` where umap-learn warns and truncates it to

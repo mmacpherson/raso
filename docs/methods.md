@@ -140,9 +140,10 @@ Seeds and platforms: see [Reproducibility](../README.md#reproducibility).
 
 Every raso neighbour count except DBSCAN's `min_samples` counts **other points**: the point itself is not one of its
 own neighbours. Some reference libraries count it, so the same number can mean one neighbour fewer there. To port a
-setting:
+setting, convert the count as below. The table converts counts only: it does not promise the same neighbours where
+distances tie or where a reference searches approximately, or the same result from what follows.
 
-| Method and setting | Reference | Reference value for the same neighbours |
+| Method and setting | Reference | Reference value for the same number of other points |
 |---|---|---|
 | UMAP `n_neighbors` | umap-learn | raso's plus one (umap-learn's 15 is raso's 14); see below |
 | `SpectralEmbedding` `n_neighbors` | scikit-learn `SpectralEmbedding` | raso's plus one |
@@ -152,17 +153,31 @@ setting:
 | HDBSCAN `min_samples` | hdbscan; scikit-learn `HDBSCAN` | the same as hdbscan; raso's plus one in scikit-learn |
 | DBSCAN `min_samples` | scikit-learn `DBSCAN` | the same: both count the point itself |
 
-**UMAP.** umap-learn counts each point as its own first neighbour, so its `n_neighbors` is raso's plus one for the same
-neighbours, and the fuzzy graphs then have the same edges. Their membership weights still differ: raso's bandwidth
-search aims for log2(k) over its k neighbours, and umap-learn's for log2(k + 1) over the same points. Against
-umap-learn 0.6.0 the largest weight difference was 0.022 at raso's 14 on a 240-point swiss roll (the playground's
-generator), and 0.28 at raso's 4 on the same data; with umap-learn's target substituted, the weights agree to 6e-6
-(`src/projection/umap/graph.rs`, fixture `tests/fixtures/umap/fuzzy_graph.json`). One neighbour more or fewer matters
-mainly on small or sparse data near a connectivity threshold, where it can add or remove the edges that join separate
-parts of the data. On that roll, raso's 14 and umap-learn's 15 gave layouts whose global order was statistically
-indistinguishable over 200 seeds, while raso's 15 kept the roll's order in fewer runs than umap-learn's 15. `transform` does not
-shift: in both libraries it places each new row by its `n_neighbors` nearest training rows, so a raso model fitted
-with 14 uses 14 where umap-learn's fitted with 15 uses 15.
+**UMAP.** umap-learn counts each point as its own first neighbour, so its `n_neighbors` is raso's plus one for the
+same number of other points. This converts the count; it does not make the graphs identical.
+
+- **Measured agreement.** On four fixture datasets with no exact ties or duplicate points (a 240-point swiss roll from
+  the playground's generator at raso's 14 and 4, blobs at 14 and an S-curve at 9), raso's graph at k and umap-learn
+  0.6.0's at k + 1 have the same edges. The membership weights differ, because raso's bandwidth search aims for
+  log2(k) and umap-learn's for log2(k + 1) over the same points. The largest difference is 0.022 on the roll at 14
+  and 0.28 on the roll at 4. With umap-learn's target substituted, the weights agree within 1e-5 (largest
+  6.124e-6), the tolerance of both bandwidth searches together with umap-learn's float32 arithmetic.
+- **Known exceptions.** With near-duplicate clusters, raso's target can leave memberships at or below 1e-10, which raso
+  drops and umap-learn keeps (six 1D points at raso's 3: 10 directed edges in umap-learn's graph only). With exact
+  duplicate points, the libraries' bandwidth calculations differ beyond the target: umap-learn's rho is the nearest
+  *positive* distance and its sigma floor is relative to the mean distance, while raso's rho is the nearest distance,
+  zero for a duplicate, and its floor is 1e-10 (six 1D points with one duplicate: a weight difference of 0.382 with
+  umap-learn's target). Ties in neighbour distance can also select different neighbours.
+- **Tests.** Checked by the unit tests in `src/projection/umap/graph.rs` against `tests/fixtures/umap/fuzzy_graph.json`,
+  including both exceptions.
+- **Layouts.** One neighbour more or fewer matters mainly on small or sparse data near a connectivity threshold,
+  where it can add or remove the edges that join separate parts of the data. On the 240-point roll at 250 and 500
+  epochs, the measured global-order scores over 200 seeds showed no significant difference between raso at 14 and
+  umap-learn at 15 (umap-learn 0.5.12, and 0.6.0 with `compatibility_layout=True`). At the same value, 15, raso kept
+  the roll's order in fewer runs than umap-learn. No layout comparison was made at small neighbour counts such as 4.
+- **`transform`.** The count does not shift: in both libraries each new row uses its `n_neighbors` nearest training
+  rows, so a raso model fitted with 14 uses 14 where umap-learn's fitted with 15 uses 15. The weights it gives them
+  are not covered here.
 
 ## Clustering in original feature space
 

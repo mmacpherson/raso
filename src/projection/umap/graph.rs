@@ -112,12 +112,16 @@ pub(crate) fn find_sigma_from_dists(dists: &[f64], rho: f64, target: f64) -> f64
 /// datasets; fixture from tests/fixtures/generate/umap_graph.py.
 ///
 /// raso's `n_neighbors` counts other points; umap-learn counts the point as its
-/// own first neighbour. So raso at `k` keeps the neighbours umap-learn keeps at
-/// `k + 1`, and the two graphs have the same edges. Their weights differ
-/// slightly: raso's bandwidth search aims for log2(k) over its `k` neighbours,
-/// umap-learn's for log2(k + 1) over the same points. With umap-learn's target
-/// the weights agree to float32 rounding. At equal values the edges differ,
-/// which documents the convention.
+/// own first neighbour. So raso at `k` uses as many other points as umap-learn
+/// at `k + 1`: a conversion of the count, not an identity of graphs. On the four
+/// measured datasets (no exact ties or duplicates) the edges are the same and
+/// the weights differ, because raso's bandwidth search aims for log2(k) and
+/// umap-learn's for log2(k + 1); with umap-learn's target substituted they
+/// agree within float32 arithmetic and the 1e-5 tolerance of both bandwidth
+/// searches. Two six-point cases pin known exceptions: near-duplicate
+/// clusters, where raso's target leaves memberships at or below 1e-10 that
+/// raso drops, and exact duplicates, where the libraries' rho and sigma floors
+/// differ. At equal values the edges differ, which documents the convention.
 #[cfg(test)]
 mod reference {
     use std::collections::{BTreeMap, HashMap};
@@ -133,8 +137,8 @@ mod reference {
 
     /// umap-learn computes memberships in float32, and both libraries stop the
     /// bandwidth search once the membership sum is within 1e-5 of its target.
-    /// With the same target the largest difference over the fixture cases is
-    /// 6.1e-6 (`swiss_roll_240_k4`).
+    /// With the same target the largest difference over the matching cases is
+    /// 6.124e-6 (`swiss_roll_240_k4`).
     const SAME_TARGET_TOLERANCE: f64 = 1e-5;
 
     /// Bound on the largest difference between raso's own weights and
@@ -152,10 +156,26 @@ mod reference {
 
     type Edges = BTreeMap<(usize, usize), f64>;
 
-    fn cases() -> Vec<Value> {
+    /// Every case, the documented differences included.
+    fn all_cases() -> Vec<Value> {
         let all: Value = serde_json::from_str(FIXTURE).unwrap();
         assert_eq!(all["packages"]["umap-learn"], "0.6.0");
         all["cases"].as_array().unwrap().clone()
+    }
+
+    /// The cases where the count conversion gives the same edges.
+    fn cases() -> Vec<Value> {
+        all_cases()
+            .into_iter()
+            .filter(|c| c["difference"].is_null())
+            .collect()
+    }
+
+    fn difference(name: &str) -> Value {
+        all_cases()
+            .into_iter()
+            .find(|c| c["name"] == name && !c["difference"].is_null())
+            .unwrap()
     }
 
     fn usize_at(v: &Value) -> usize {
@@ -264,7 +284,7 @@ mod reference {
 
     #[test]
     fn copy_with_rasos_target_reproduces_raso() {
-        for case in cases() {
+        for case in all_cases() {
             let (name, k) = shifted(&case);
             let x = input(&case);
             let copy = edges_with_target(&x, k, (k as f64).log2());
@@ -280,5 +300,38 @@ mod reference {
             let (only, _) = compare(&raso_edges(&input(&case), k), &reference_edges(&case));
             assert!(only > 0, "{name}: the edge sets are equal");
         }
+    }
+
+    /// Near-duplicate clusters at raso 3 against umap-learn 4: raso's target
+    /// leaves memberships at or below 1e-10 that raso drops, so 10 directed
+    /// edges are in umap-learn's graph only. umap-learn's target restores them.
+    #[test]
+    fn near_duplicates_lose_edges_to_the_target() {
+        let case = difference("near_duplicates");
+        let (_, k) = shifted(&case);
+        let x = input(&case);
+        let theirs = reference_edges(&case);
+        assert_eq!(compare(&raso_edges(&x, k), &theirs).0, 10);
+        let (only, largest) = compare(&edges_with_target(&x, k, ((k + 1) as f64).log2()), &theirs);
+        assert_eq!(only, 0);
+        assert!(largest <= SAME_TARGET_TOLERANCE, "{largest:e}");
+    }
+
+    /// Exact duplicates at raso 3 against umap-learn 4: umap-learn's rho is the
+    /// nearest positive distance and its sigma floor is relative to the mean
+    /// distance; raso's rho is the nearest distance (zero for a duplicate) and
+    /// its floor is 1e-10. With umap-learn's target the weights still differ
+    /// by 0.382.
+    #[test]
+    fn duplicates_differ_beyond_the_target() {
+        let case = difference("duplicates");
+        let (_, k) = shifted(&case);
+        let x = input(&case);
+        let (only, largest) = compare(
+            &edges_with_target(&x, k, ((k + 1) as f64).log2()),
+            &reference_edges(&case),
+        );
+        assert_eq!(only, 0);
+        assert!((largest - 0.382).abs() < 1e-3, "{largest:e}");
     }
 }
