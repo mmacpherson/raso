@@ -18,6 +18,7 @@
     needsEstimate,
     describeDuration,
     describeProgress,
+    PROBE_DEADLINE_MS,
     WORTH_SHOWING_MS,
     unestimated,
   } from "./lib/estimate";
@@ -376,8 +377,18 @@
     if (!untrack(() => needsEstimate(rowsToFit, config))) return;
     // Already timed (a job that cut the probe short has ended, but the estimate came).
     if (untrack(() => estimate?.key === forKey)) return;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
-      const done = (ms: number | null) => (estimate = { key: forKey, ms });
+      let answered = false;
+      const done = (ms: number | null) => {
+        answered = true;
+        clearTimeout(giveUp);
+        estimate = { key: forKey, ms };
+      };
+      // No answer in time: ask without a time, and let a late answer fill it in.
+      giveUp = setTimeout(() => {
+        if (!answered) estimate = { key: forKey, ms: null };
+      }, PROBE_DEADLINE_MS);
       probe.start(
         {
           kind: "estimate",
@@ -398,6 +409,7 @@
     }, 300);
     return () => {
       clearTimeout(timer);
+      clearTimeout(giveUp);
       probe.cancel();
     };
   });

@@ -101,6 +101,8 @@ async function overflow() {
 await page.addInitScript(() => {
   window.__workers = 0;
   window.__estimates = [];
+  window.__withhold = false;
+  window.__held = [];
   window.__delayParse = 0;
   const Original = window.Worker;
   window.Worker = class extends Original {
@@ -110,6 +112,18 @@ await page.addInitScript(() => {
       this.addEventListener("message", (e) => {
         if (e.data && e.data.kind === "estimate") window.__estimates.push(e.data.ms);
       });
+    }
+    // Estimate replies can be held back, to see what the page does while the probe says nothing.
+    set onmessage(handler) {
+      super.onmessage = handler
+        ? (e) => {
+            if (window.__withhold && e.data && e.data.kind === "estimate") window.__held.push(() => handler(e));
+            else handler(e);
+          }
+        : handler;
+    }
+    get onmessage() {
+      return super.onmessage;
     }
     postMessage(message, ...rest) {
       if (message && message.kind === "parse" && window.__delayParse) {
@@ -745,6 +759,21 @@ try {
     /\(about \d+ (s|min)\)/,
     "the probe was restarted and gave an estimate",
   );
+  // A probe that says nothing does not leave the page waiting for good: after the deadline
+  // the page asks, without a time, and an answer that comes later fills the time in.
+  await page.evaluate(() => (window.__withhold = true));
+  const asked = Date.now();
+  await projection.selectOption("isomap");
+  await expectToAsk("Isomap with the probe's reply withheld");
+  assert.ok(Date.now() - asked >= 14000, "the page waited for the probe's answer before giving up");
+  const unanswered = await page.getByRole("button", { name: /^Run projection/ }).innerText();
+  assert.doesNotMatch(unanswered, /\(/, `no time is shown without an estimate: ${unanswered}`);
+  assert.equal(await page.evaluate(() => window.__held.length), 1, "the probe's reply is the one held back");
+  await page.evaluate(() => {
+    window.__withhold = false;
+    window.__held.splice(0).forEach((deliver) => deliver());
+  });
+  await page.getByRole("button", { name: /^Run projection \((about|over) / }).waitFor({ timeout: 10000 });
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");

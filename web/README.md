@@ -104,6 +104,8 @@ before a run in a separate worker, and again in the run's own worker before the
 fit. While fitting it shows elapsed time, and the estimated total and remainder;
 the bar is elapsed time against the estimate.
 
+If the probe before a run has said nothing after 15 seconds (`PROBE_DEADLINE_MS`), the page stops waiting: it shows the Run button without a time, and a probe answer that comes later fills the time in.
+
 Beside it, the page shows the progress the running fit reports: the current
 phase and its own bar, and during a main loop an estimate of the time left in
 that phase or run (`src/lib/fitprogress.ts`). It is an estimate, never a bound.
