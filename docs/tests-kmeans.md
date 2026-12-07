@@ -14,7 +14,12 @@ their conclusion mentions and scikit-learn uses (`_kmeans_plusplus`, `n_local_tr
 unit tests check the squared-distance draw's frequencies, the exact probabilities of the greedy choice on 0, 1
 and 3, and the candidate count. `one_greedy_start_recovers_the_playground_blobs` (`tests/kmeans.rs`) fits one
 start on the playground's five 10-D blobs for seeds 0 to 399: greedy seeding misses the five groups 6 times
-(bound 12); plain k-means++, raso 0.4.0's, missed 76 (scikit-learn: 2). Our independent
+(bound 12); plain k-means++, raso 0.4.0's, missed 76 (scikit-learn: 2). The gap to scikit-learn's 2 is the random
+stream (ChaCha8 against NumPy's MT19937), not the rule: over seeds 0 to 1999 (Python wheel, scikit-learn 1.9.1) raso
+misses 15 and scikit-learn 9, by blocks of 400 seeds 6, 2, 2, 3, 2 against 2, 1, 1, 2, 3 (Fisher's exact test,
+p = 0.31). Two boundary conventions differ from `_kmeans_plusplus`, both documented in `src/cluster/kmeans.rs`: the
+draw takes the first cumulative weight strictly above the target (NumPy's `searchsorted` takes at or above), and when
+every sample coincides with a centre the next is sample `c % n` with no draw. Our independent
 analytic fixture verifies that objective, while transform returns Euclidean distances.
 No cross-library RNG equality is assumed. Repeated fits with the same seed must agree;
 increasing n_init must retain the first run and cannot worsen its objective.

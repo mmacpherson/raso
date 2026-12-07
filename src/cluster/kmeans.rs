@@ -504,6 +504,9 @@ fn initialize(x: &Array2<f64>, k: usize, rng: &mut ChaCha8Rng) -> Array2<f64> {
     let trials = local_trials(k);
     for c in 1..k {
         let total = distances.iter().sum::<f64>();
+        // Unlike scikit-learn, which still draws its candidates here: every
+        // sample coincides with a centre, so any choice gives a location
+        // already chosen. Kept from 0.4.0, deterministic and draw-free.
         if total == 0. {
             centers.row_mut(c).assign(&x.row(c % n));
             continue;
@@ -541,6 +544,13 @@ fn local_trials(k: usize) -> usize {
 
 /// The sample whose cumulative squared distance first exceeds `target`
 /// (the last sample if rounding leaves `target` beyond the sum).
+///
+/// Strictly exceeds: NumPy's `searchsorted`, which scikit-learn uses, takes
+/// the first cumulative value at or above the target, so at a target on a
+/// boundary the two choose neighbouring samples. Strict comparison never
+/// chooses a sample of weight 0 (one already a centre): with weights 0, 1, 1
+/// and target 0, `searchsorted` chooses sample 0. Either way each sample is
+/// drawn with probability proportional to its weight.
 fn squared_distance_draw(distances: &[f64], target: f64) -> usize {
     let mut cumulative = 0.;
     for (i, &distance) in distances.iter().enumerate() {

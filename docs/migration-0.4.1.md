@@ -14,7 +14,7 @@ candidate per centre.
 **What changes for the same parameters and seed:**
 
 - `KMeans` with k-means++ seeding and `n_clusters` of 2 or more: the seeding draws more numbers from the seed's
-  stream, so every restart after the first centre starts elsewhere, and the result can differ, for any `n_init`;
+  stream, which can change later centres and subsequent restarts, so the result can differ, for any `n_init`;
 - `GaussianMixture` with its default start: each restart starts from a one-start k-means, so its result can differ
   too.
 
