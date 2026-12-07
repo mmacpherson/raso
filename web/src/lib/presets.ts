@@ -36,7 +36,7 @@ export const PRESETS: Record<string, Preset> = {
     b: { method: "pca" },
     coloring: "truth",
     expect:
-      "UMAP and PaCMAP unroll the roll into a band whose color changes from dark to light along its length, in order. PCA only looks at the roll end-on, as a spiral. Gaps in the band are sampling: there are only 240 points.",
+      "PaCMAP unrolls the roll into a band whose color changes from dark to light along its length, in order. PCA only looks at the roll end-on, as a spiral. Gaps in the band are sampling: there are only 240 points.",
   },
   moons: {
     a: { method: "pca" },
