@@ -96,6 +96,29 @@ async function overflow() {
     false,
   );
 }
+// Count the workers the page starts, and optionally delay the reading of a file,
+// to check scheduling that depends on timing without replacing any computation.
+await page.addInitScript(() => {
+  window.__workers = 0;
+  window.__delayParse = 0;
+  const Original = window.Worker;
+  window.Worker = class extends Original {
+    constructor(...args) {
+      super(...args);
+      window.__workers++;
+    }
+    postMessage(message, ...rest) {
+      if (message && message.kind === "parse" && window.__delayParse) {
+        const delay = window.__delayParse;
+        setTimeout(() => super.postMessage(message, ...rest), delay);
+        return;
+      }
+      return super.postMessage(message, ...rest);
+    }
+  };
+});
+const workers = () => page.evaluate(() => window.__workers);
+const cancelButton = () => page.getByRole("button", { name: "Cancel", exact: true });
 try {
   await page.goto(base);
   await finish();
@@ -129,8 +152,52 @@ try {
   await colorBy.selectOption("dbscan");
   await finish();
   assert.match(await page.getByTestId("grouping-note").innerText(), /DBSCAN found no groups: every point is noise/);
+  // An emptied field is named and nothing runs with a default in its place.
+  await colorBy.selectOption("kmeans");
+  await finish();
+  await openSettings("Color by");
+  await page.getByLabel("Iteration limit", { exact: true }).fill("");
+  await page.waitForFunction(() =>
+    /Iteration limit must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  const startedBefore = await workers();
+  await page.waitForTimeout(1200);
+  assert.equal(await workers(), startedBefore);
+  assert.equal(await cancelButton().count(), 0);
+  await page.getByLabel("Iteration limit", { exact: true }).fill("300");
+  await finish();
   await colorBy.selectOption("truth");
   assert.equal(await page.getByTestId("grouping-note").count(), 0);
+  // Changing a setting stops a fit that no longer applies, even when nothing new starts.
+  await iterations.fill("200000");
+  await cancelButton().waitFor();
+  await iterations.fill("");
+  await cancelButton().waitFor({ state: "detached" });
+  await page.waitForFunction(() =>
+    /Iterations must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  // Going back to the settings on the page stops the fit too, and nothing runs again.
+  await iterations.fill("200000");
+  await cancelButton().waitFor();
+  await iterations.fill("120");
+  await cancelButton().waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector("[role=status]")?.textContent === "Finished");
+  // Cancel leaves a state that can be retried: the Run button comes back.
+  await iterations.fill("200000");
+  await cancelButton().waitFor();
+  await cancelButton().click();
+  await cancelButton().waitFor({ state: "detached" });
+  assert.match(await page.getByRole("status").innerText(), /Cancelled\. Run to try again/);
+  await runButton().click();
+  await cancelButton().waitFor();
+  await cancelButton().click();
+  await iterations.fill("120");
+  await finish();
+  // The caption holds only for the preset's own settings: it was gone at 120 iterations.
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  await iterations.fill("250");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
   await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
   await run();
   assert.equal(await page.locator("canvas").count(), 2);
@@ -179,6 +246,9 @@ try {
     10,
   );
   assert.ok((await page.locator("canvas").boundingBox()).height >= 500);
+  // A change waiting for its pause must not end the reading of a file that follows it.
+  await page.evaluate(() => (window.__delayParse = 1500));
+  await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
   await page
     .getByLabel("Upload CSV or Parquet", { exact: true })
     .setInputFiles({
@@ -191,6 +261,9 @@ try {
       .querySelector("[role=status]")
       ?.textContent?.startsWith("Loaded sample.csv"),
   );
+  await page.evaluate(() => (window.__delayParse = 0));
+  assert.match(await page.locator(".table-overview").innerText(), /sample\.csv/);
+  await page.getByRole("button", { name: "Single method", exact: true }).click();
   // An uploaded table has no truth to color by.
   assert.equal(
     await page
@@ -258,6 +331,34 @@ try {
   await page.getByRole("button", { name: "Open the controls" }).click();
   assert.equal(await dataset390.isVisible(), true);
   await page.screenshot({ path: `${output}/mobile-sheet-open.png` });
+  // The sheet scrolls inside itself: wheeling over it brings the last control into
+  // view above the pinned run area, where it can be operated; the page stays put.
+  const body = await page.locator(".controls-body").boundingBox();
+  const scrolledBefore = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
+  await page.mouse.wheel(0, 4000);
+  await page.waitForTimeout(300);
+  const last = page.getByLabel("Color by", { exact: true });
+  await last.click({ trial: true });
+  assert.equal(await page.evaluate(() => window.scrollY), scrolledBefore);
+  const fits = (locator) =>
+    locator.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const area = document.querySelector(".controls-body").getBoundingClientRect();
+      return r.top >= area.top && r.bottom <= area.bottom;
+    });
+  assert.equal(await fits(last), true);
+  await last.selectOption("none");
+  // From the keyboard: focusing the first control and the last each scrolls it into view.
+  await dataset390.focus();
+  assert.equal(await fits(dataset390), true);
+  await last.focus();
+  assert.equal(await fits(last), true);
+  // Escape closes the sheet and returns focus to its toggle.
+  await page.keyboard.press("Escape");
+  assert.equal(await dataset390.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement?.className), "sheet-toggle");
+  await page.getByRole("button", { name: "Open the controls" }).click();
   await page.getByRole("button", { name: "Close the controls" }).click();
   assert.equal(await dataset390.isVisible(), false);
   await page.setViewportSize({ width: 1440, height: 1100 });
@@ -470,11 +571,26 @@ try {
     /between 0 and 1/.test(document.querySelector("[role=status]")?.textContent ?? ""),
   );
   assert.equal(await page.getByRole("alert").count(), 0);
+  // The line about what to look for goes as soon as a setting makes it untrue.
+  await dataset.selectOption("moons");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Two interleaved arcs/);
+  await openSettings("Color by");
+  await page.getByLabel("Minimum cluster size", { exact: true }).fill("220");
+  await finish();
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  assert.match(await page.getByTestId("grouping-note").innerText(), /found no groups/);
   // The roll opens with PaCMAP on its 1,000 points; t-SNE there takes seconds, so it asks.
   await dataset.selectOption("swiss-roll");
   await finish();
   assert.match(await page.locator(".titlebar h2").innerText(), /^PaCMAP of 3D Swiss Roll/);
   assert.match(await page.locator(".titlebar small").innerText(), /^1,000 points/);
+  // Recoloring starts no worker, not even a timing probe.
+  const roll0 = await workers();
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await page.waitForTimeout(1500);
+  assert.equal(await workers(), roll0);
+  await page.getByLabel("Color by", { exact: true }).selectOption("truth");
   await projection.selectOption("tsne");
   await page
     .getByRole("button", { name: /^Run projection \(/ })
