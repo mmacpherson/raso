@@ -39,7 +39,7 @@
   import ClusterControls from "./lib/components/ClusterControls.svelte";
   import Scatter from "./lib/components/Scatter.svelte";
   import Legend from "./lib/components/Legend.svelte";
-  import { presetFor, projectionOf, clusteringOf, PRESETS } from "./lib/presets";
+  import { presetFor, projectionOf, clusteringOf, matchesPreset, PRESETS } from "./lib/presets";
   import {
     truthColours,
     truthLegend,
@@ -134,12 +134,20 @@
   // The line about what to look for holds only while the view is set up as the preset.
   const expectation = $derived.by(() => {
     const preset = dataset ? PRESETS[dataset.id] : undefined;
-    if (!preset || !result || stale) return null;
-    const same =
-      a.method === preset.a.method &&
-      (mode === "single" || b.method === preset.b.method) &&
-      coloring === preset.coloring;
-    return same ? preset.expect : null;
+    if (!preset || !dataset || !result || stale) return null;
+    const view = {
+      mode,
+      a,
+      b,
+      coloring,
+      clustering,
+      preparation: {
+        standardize,
+        subsample,
+        allFeatures: selected.length === dataset.nFeatures,
+      },
+    };
+    return matchesPreset(preset, view) ? preset.expect : null;
   });
   const stale = $derived(
     result !== null &&
