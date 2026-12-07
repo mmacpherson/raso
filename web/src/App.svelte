@@ -1000,6 +1000,7 @@
                 large={!result.b}
                 fill
                 {highlighted}
+                dimOthers={!(stale || busy)}
                 onhighlight={(index) => (highlighted = index)}
               />
               <footer>

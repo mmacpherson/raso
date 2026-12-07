@@ -566,7 +566,8 @@ label {
 .plots.single {
   grid-template-columns: minmax(0, 1fr);
 }
-.plots.stale {
+.plots.stale .plot canvas {
+  /* The previous result recedes; the marks only: titles, footers and tooltips are text and stay at full strength. */
   opacity: 0.6;
 }
 .plot {

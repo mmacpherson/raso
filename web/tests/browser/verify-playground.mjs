@@ -816,6 +816,27 @@ try {
     assert.deepEqual(await layout(), idle, `the layout moved ${i * 250} ms into the fit`);
   }
   assert.ok(seen.size > 1, "the progress lines did change while the layout held");
+  // The previous result recedes, the marks only: hovering a point of it shows a tooltip, and the
+  // titles, footers and tooltip are at full strength (no ancestor dims them), the canvas at 0.6.
+  const box = await page.locator(".plot canvas").first().boundingBox();
+  let tip = false;
+  for (let y = 0.1; y < 0.95 && !tip; y += 0.04)
+    for (let x = 0.1; x < 0.95 && !tip; x += 0.04) {
+      await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
+      tip = (await page.locator(".plot .tooltip").count()) > 0;
+    }
+  assert.ok(tip, "a point of the previous result can be hovered");
+  const effective = (selector) =>
+    page.evaluate((selector) => {
+      let product = 1;
+      for (let el = document.querySelector(selector); el; el = el.parentElement) product *= Number(getComputedStyle(el).opacity);
+      return product;
+    }, selector);
+  assert.equal(await effective(".plot .tooltip"), 1, "the tooltip is not dimmed");
+  assert.equal(await effective(".plot footer"), 1, "the footer is not dimmed");
+  assert.equal(await effective(".plot header"), 1, "the title line is not dimmed");
+  assert.equal(await effective(".plot canvas"), 0.6, "the previous result's marks are dimmed once");
+  await page.mouse.move(2, 2);
   // At doubled default text size the rows grow with their text: nothing is clipped
   // vertically, and the layout still holds from one frame to the next.
   await page.evaluate(() => (document.documentElement.style.fontSize = "32px"));

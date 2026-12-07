@@ -104,15 +104,17 @@ for (const [name, theme] of [["dark", dark], ["light", light]] as const) {
     // composited over the plot background, not as written.
     for (const mark of marks.filter((m) => m !== "plot-highlight"))
       expect(contrast(composite(hexOnly(theme, mark), plot, MARK_ALPHA), plot), `${mark} drawn at ${MARK_ALPHA}`).toBeGreaterThanOrEqual(3);
-    // Deliberately fainter, to recede, and so not held to 3:1: the others while one point is
-    // hovered (DIMMED_ALPHA; the hovered point and the tooltip name it), and the previous result
-    // under a running fit (STALE_OPACITY on the whole plot, over the page). They keep a floor.
-    const page = hexOnly(theme, "panel");
+    // Deliberately fainter, to recede, and so not held to 3:1, but kept to a floor of 1.5:1:
+    //  - the other points while one is hovered (DIMMED_ALPHA; the hovered point and the tooltip name it);
+    //  - the previous result under a running fit: the canvas alone at STALE_OPACITY, over the plot's
+    //    panel. Hovering there does not dim the others as well (`dimOthers`), so the factors never stack.
+    // Text (titles, footers, tooltips) is outside both and is held to its own bounds above.
+    const panel = hexOnly(theme, "panel");
     for (const mark of marks.filter((m) => m !== "plot-highlight")) {
       const dimmed = composite(hexOnly(theme, mark), plot, DIMMED_ALPHA);
       expect(contrast(dimmed, plot), `${mark} while another point is hovered`).toBeGreaterThanOrEqual(1.5);
-      const stale = composite(composite(hexOnly(theme, mark), plot, MARK_ALPHA), page, STALE_OPACITY);
-      expect(contrast(stale, composite(plot, page, STALE_OPACITY)), `${mark} in the previous result`).toBeGreaterThanOrEqual(1.5);
+      const drawn = composite(hexOnly(theme, mark), plot, MARK_ALPHA);
+      expect(contrast(composite(drawn, panel, STALE_OPACITY), composite(plot, panel, STALE_OPACITY)), `${mark} in the previous result`).toBeGreaterThanOrEqual(1.5);
     }
     // The gradient's order reads as lightness too: strictly lighter (dark theme) or darker (light theme)... in step.
     const lightness = Array.from({ length: 5 }, (_, i) => luminance(hexOnly(theme, `grad-${i}`)));
@@ -128,5 +130,9 @@ test("the dark colors the plot falls back on (tests, no page) are the dark theme
 
 test("the previous result is dimmed by the opacity the test assumes", () => {
   const stale = css.slice(css.indexOf(".plots.stale"));
-  expect(stale.slice(0, stale.indexOf("}"))).toContain(`opacity: ${STALE_OPACITY}`);
+  const rule = stale.slice(0, stale.indexOf("}"));
+  expect(rule.split("{")[0]).toContain("canvas"); // the marks, not the whole plot with its text
+  expect(rule).toContain(`opacity: ${STALE_OPACITY}`);
+  // The plot is told not to dim the other points as well.
+  expect(readFileSync(new URL("App.svelte", root), "utf8")).toContain("dimOthers={!(stale || busy)}");
 });

@@ -11,6 +11,7 @@
     large = false,
     fill = false,
     pointLabels = [],
+    dimOthers = true,
     onhighlight,
   }: {
     coords: Float64Array;
@@ -23,6 +24,11 @@
     /** Fill the height of the container instead of a fixed height. */
     fill?: boolean;
     highlighted?: number | null;
+    /**
+     * Draw the other points faintly while one is hovered. Off while the plot already shows a
+     * previous result (the canvas is then dimmed as a whole), so that the two do not stack.
+     */
+    dimOthers?: boolean;
     onhighlight?: (index: number | null) => void;
   } = $props();
   let canvas = $state<HTMLCanvasElement>();
@@ -75,7 +81,7 @@
       const y = height / 2 - (coords[i * 2 + 1] / normalizer - midY) * scale;
       points.push({ x, y });
       ctx.fillStyle = colors ? colors[i] : groupColour(labels[i], palette);
-      ctx.globalAlpha = highlighted === null || highlighted === i ? MARK_ALPHA : DIMMED_ALPHA;
+      ctx.globalAlpha = highlighted === null || highlighted === i || !dimOthers ? MARK_ALPHA : DIMMED_ALPHA;
       ctx.beginPath();
       ctx.arc(
         x,
