@@ -127,7 +127,14 @@ test("the line about what to look for holds only for the preset's own view", () 
   // A setting that makes the result differ takes it away (HDBSCAN finds no group at 220).
   expect(matchesPreset(moons, viewOf("moons", { clustering: { ...clusteringOf(moons), minClusterSize: 220 } }))).toBe(false);
   expect(matchesPreset(moons, viewOf("moons", { coloring: "kmeans" }))).toBe(false);
-  expect(matchesPreset(moons, viewOf("moons", { a: { ...projectionOf(moons.a), options: { ...projectionOf(moons.a).options, metric: "cosine" } } }))).toBe(false);
+  // PCA has no distance setting, so a leftover one says nothing; UMAP's matters.
+  expect(matchesPreset(moons, viewOf("moons", { a: { ...projectionOf(moons.a), options: { ...projectionOf(moons.a).options, metric: "cosine" } } }))).toBe(true);
+  const blobs = PRESETS["blobs-10d"];
+  expect(matchesPreset(blobs, viewOf("blobs-10d", { a: { ...projectionOf(blobs.a), options: { ...projectionOf(blobs.a).options, metric: "cosine" } } }))).toBe(false);
+  // Settings of a method that is not in use do not count: UMAP's iterations changed,
+  // then back to PCA, is still the preset's view.
+  expect(matchesPreset(moons, viewOf("moons", { a: { ...projectionOf(moons.a), options: { ...projectionOf(moons.a).options, nEpochs: 20 } } }))).toBe(true);
+  expect(matchesPreset(moons, viewOf("moons", { clustering: { ...clusteringOf(moons), nClusters: 9, eps: 7 } }))).toBe(true);
   // So do the rows and columns the fit uses.
   for (const preparation of [
     { standardize: true, subsample: false, allFeatures: true },
