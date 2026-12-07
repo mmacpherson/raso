@@ -749,7 +749,39 @@ try {
     );
   }
   await page.setViewportSize({ width: 1440, height: 1100 });
+  // While the fit starts, reports and runs, nothing moves: the plot, the cards of the
+  // column, the run area and its parts, and the Run button's place, which Cancel takes.
+  const layout = () =>
+    page.evaluate(() => {
+      const box = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+      };
+      const q = (s) => document.querySelector(s);
+      const button = q(".run-bar button");
+      const [x, y, , height] = box(button) ?? [null, null, null, null];
+      return {
+        plots: box(q(".stage .plots")),
+        canvas: box(q(".stage canvas")),
+        titlebar: box(q(".titlebar")),
+        body: box(q(".controls-body")),
+        cards: [...document.querySelectorAll(".controls-body .control-card, .controls-body .group")].map(box),
+        runArea: box(q(".run-area")),
+        status: box(q(".status-line")),
+        slot: box(q(".progress-slot")),
+        button: [x, y, height],
+      };
+    });
+  const idle = await layout();
   await start.click();
+  const seen = new Set();
+  for (let i = 0; i < 24; i++) {
+    await page.waitForTimeout(250);
+    seen.add(await page.locator(".run-area").innerText());
+    assert.deepEqual(await layout(), idle, `the layout moved ${i * 250} ms into the fit`);
+  }
+  assert.ok(seen.size > 1, "the progress lines did change while the layout held");
   await page.waitForFunction(
     () =>
       /\d+ s elapsed · estimated total about .* left/.test(
