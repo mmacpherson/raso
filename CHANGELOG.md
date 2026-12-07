@@ -14,6 +14,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: it opens in single-method mode, and each built-in dataset opens with the method and coloring that show its structure, and a line saying what to look for: 10D Blobs with UMAP colored by the dataset's own groups; the swiss roll with PaCMAP; the two 2D datasets with PCA colored by HDBSCAN. "Compare two methods" adds a second plot (PCA, or UMAP for the 2D datasets). Opening a file starts again from PCA with one color (#50, #51).
 
+- Browser playground: the controls sit in a column beside the plot, which stays in place and fills the rest of the page; each method's settings are collapsed under a one-line summary of their values. A change runs by itself once typing has paused when the fit is fast (about two seconds or less, by the timing estimate or a row count per method); a slower one keeps the previous result, dimmed, with a Run button that gives the estimate. A value that cannot run, such as an empty field, is named and waits. Seeded methods have a button that draws again with a new seed (#52).
+
 ### Fixed
 
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).

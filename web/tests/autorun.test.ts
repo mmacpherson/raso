@@ -1,0 +1,53 @@
+import { expect, test } from "bun:test";
+import { AUTO_RUN_MS, FAST_ROWS, decide } from "../src/lib/autorun";
+import { defaultClustering, defaultProjection, type RunConfig } from "../src/lib/playground";
+import type { ProjectionMethod } from "../src/lib/projection";
+
+const config = (a: ProjectionMethod, over: Partial<RunConfig> = {}): RunConfig => ({
+  mode: "single",
+  a: { method: a, options: defaultProjection() },
+  b: { method: "pca", options: defaultProjection() },
+  coloring: "none",
+  clustering: defaultClustering(),
+  ...over,
+});
+const base = { estimateMs: null, estimating: false, advisory: false };
+
+test("a fit within the method's row limit runs by itself", () => {
+  expect(decide({ ...base, rows: 240, config: config("tsne") })).toEqual({ action: "run" });
+  expect(decide({ ...base, rows: 100000, config: config("pca") })).toEqual({ action: "run" });
+  expect(decide({ ...base, rows: FAST_ROWS.umap, config: config("umap") })).toEqual({ action: "run" });
+});
+
+test("beyond the limit the timing probe decides, and the Run button is the fallback", () => {
+  const slow = config("tsne");
+  const rows = FAST_ROWS.tsne + 1500;
+  expect(decide({ ...base, rows, config: slow, estimating: true })).toEqual({ action: "wait" });
+  expect(decide({ ...base, rows, config: slow, estimateMs: AUTO_RUN_MS - 1 })).toEqual({ action: "run" });
+  expect(decide({ ...base, rows, config: slow, estimateMs: AUTO_RUN_MS + 1 })).toEqual({ action: "ask" });
+  expect(decide({ ...base, rows, config: slow })).toEqual({ action: "ask" });
+});
+
+test("a method with no cost model and no row limit to spare asks", () => {
+  const rows = FAST_ROWS.kmeans + 1;
+  const kmeans = config("pca", { coloring: "kmeans" });
+  expect(decide({ ...base, rows, config: kmeans })).toEqual({ action: "ask" });
+  expect(decide({ ...base, rows: 1000, config: kmeans })).toEqual({ action: "run" });
+});
+
+test("every method in view counts, the second plot and the clustering included", () => {
+  const rows = FAST_ROWS.tsne + 1000;
+  expect(decide({ ...base, rows, config: config("pca") })).toEqual({ action: "run" });
+  const compare = config("pca", { mode: "compare", b: { method: "tsne", options: defaultProjection() } });
+  expect(decide({ ...base, rows, config: compare }).action).not.toBe("run");
+  // Hidden in single mode.
+  expect(decide({ ...base, rows, config: { ...compare, mode: "single" } })).toEqual({ action: "run" });
+  const clustered = config("pca", { coloring: "agglomerative" });
+  expect(decide({ ...base, rows: FAST_ROWS.agglomerative + 1, config: clustered }).action).not.toBe("run");
+  // The dataset's own colors need no fit.
+  expect(decide({ ...base, rows, config: config("pca", { coloring: "truth" }) })).toEqual({ action: "run" });
+});
+
+test("a size advisory always asks", () => {
+  expect(decide({ ...base, rows: 100, config: config("pca"), advisory: true })).toEqual({ action: "ask" });
+});

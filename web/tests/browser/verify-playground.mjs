@@ -64,10 +64,10 @@ page.on("request", (r) => {
   )
     external.push(r.url());
 });
+// A fast fit runs by itself after a change; a slow one waits for the Run button.
+const runButton = () =>
+  page.getByRole("button", { name: /^Run (comparison|projection)/ });
 async function finish() {
-  await page
-    .getByRole("button", { name: /^Run (comparison|projection)$/ })
-    .waitFor();
   await page.waitForFunction(
     () => document.querySelector("[role=status]")?.textContent === "Finished",
     {},
@@ -75,10 +75,17 @@ async function finish() {
   );
   assert.equal(await page.getByRole("alert").count(), 0);
 }
+// Settings sit in a collapsed section under each method; open it to type in them.
+async function openSettings(picker) {
+  const details = page
+    .locator(".control-card")
+    .filter({ has: page.getByLabel(picker, { exact: true }) })
+    .locator("details.settings");
+  if ((await details.count()) && !(await details.evaluate((e) => e.open)))
+    await details.locator("summary").click();
+}
 async function run() {
-  await page
-    .getByRole("button", { name: /^Run (comparison|projection)$/ })
-    .click();
+  if (await runButton().isVisible()) await runButton().click();
   await finish();
 }
 async function overflow() {
@@ -100,6 +107,23 @@ try {
     "truth",
   );
   assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
+  // Typing: an empty field waits quietly, a valid value runs by itself, and the
+  // reroll button draws again with a new seed.
+  await openSettings("Projection");
+  const iterations = page.getByLabel("Projection iterations");
+  await iterations.fill("");
+  await page.waitForFunction(() =>
+    /Iterations must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await iterations.fill("120");
+  await finish();
+  const seed = page.getByLabel("Projection seed", { exact: true });
+  const before = await seed.inputValue();
+  await page.getByRole("button", { name: /draw again with a new seed/i }).click();
+  await finish();
+  assert.notEqual(await seed.inputValue(), before);
+  assert.match(await page.locator(".titlebar small").innerText(), new RegExp(`seed ${await seed.inputValue()}`));
   await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
   await run();
   assert.equal(await page.locator("canvas").count(), 2);
@@ -225,6 +249,7 @@ try {
   await page.getByLabel("Projection B", { exact: true }).selectOption("svd");
   for (const m of ["hdbscan", "kmeans", "dbscan", "agglomerative", "gmm"]) {
     await page.getByLabel("Color by", { exact: true }).selectOption(m);
+    await openSettings("Color by");
     if (["kmeans", "agglomerative", "gmm"].includes(m))
       await page.getByLabel("Cluster count", { exact: true }).fill("2");
     if (m === "hdbscan")
@@ -368,7 +393,7 @@ try {
     });
   await page.getByRole("alert").waitFor();
   assert.match(await page.getByRole("alert").innerText(), /unique/);
-  await run();
+  assert.match(await page.locator(".result-summary").innerText(), /300 plotted rows/);
   await overflow();
   // The page offers exactly the settings that the unit tests exercise.
   const dataset = page.locator('select[aria-label="Dataset"]');
@@ -394,8 +419,10 @@ try {
   ])
     for (const [method, settings] of Object.entries(controls[group])) {
       await page.getByLabel(picker, { exact: true }).selectOption(method);
-      if (method === "kernel_pca")
+      if (method === "kernel_pca") {
+        await openSettings(picker);
         await page.getByLabel("Projection kernel").selectOption("poly");
+      }
       assert.deepEqual(
         (await offered(picker)).filter((text) => text !== title).sort(),
         Object.keys(settings).sort(),
@@ -407,9 +434,8 @@ try {
     .getByLabel("Color by", { exact: true })
     .selectOption("none");
   async function refused(message) {
-    await page
-      .getByRole("button", { name: "Run projection", exact: true })
-      .click();
+    // A fast fit starts by itself; a setting that cannot run is named, not run.
+    if (await runButton().isVisible()) await runButton().click();
     await page.getByRole("alert").waitFor();
     assert.match(await page.getByRole("alert").innerText(), message);
   }
@@ -417,8 +443,12 @@ try {
   await projection.selectOption("spectral");
   await refused(/Raise Neighbors/);
   await projection.selectOption("umap");
+  await openSettings("Projection");
   await page.getByLabel("Projection minimum spacing").fill("1.5");
-  await refused(/between 0 and 1/);
+  await page.waitForFunction(() =>
+    /between 0 and 1/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  assert.equal(await page.getByRole("alert").count(), 0);
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
@@ -440,7 +470,10 @@ try {
       mimeType: "text/csv",
       buffer: Buffer.from(slow),
     });
-  // A new table opens with the generic pair; choose t-SNE for it.
+  // A new table opens with the generic pair and its fast fit runs by itself;
+  // then choose t-SNE for it.
+  await finish();
+  assert.match(await page.locator(".result-summary").innerText(), /2,000 plotted rows/);
   await projection.selectOption("tsne");
   await page
     .locator(".estimate[data-ms]")
@@ -449,10 +482,7 @@ try {
     await page.locator(".estimate").innerText(),
     /Estimated fitting time on this machine: (about|over)/,
   );
-  const start = page.getByRole("button", {
-    name: "Run projection",
-    exact: true,
-  });
+  const start = page.getByRole("button", { name: /^Run projection \(/ });
   await start.click();
   await page.waitForFunction(
     () =>
@@ -483,15 +513,16 @@ try {
     fullPage: true,
   });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  assert.match(await page.getByRole("status").innerText(), /Cancelled/);
+  assert.match(await page.getByRole("status").innerText(), /Cancelled|Settings changed/);
   assert.equal(await page.locator(".timing").count(), 0);
   // The page stays usable after cancelling.
+  // PCA's result for these rows is still on the page, so nothing needs to run.
   await projection.selectOption("pca");
-  await run();
   assert.match(
     await page.locator(".result-summary").innerText(),
     /2,000 plotted rows/,
   );
+  assert.equal(await page.locator(".plots.stale").count(), 0);
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
@@ -509,6 +540,9 @@ try {
       screenshots: output,
     }),
   );
+} catch (e) {
+  await page.screenshot({ path: `${output}/failure.png`, fullPage: true }).catch(() => {});
+  throw e;
 } finally {
   await browser.close();
   server?.kill();

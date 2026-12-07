@@ -40,6 +40,8 @@
   import Scatter from "./lib/components/Scatter.svelte";
   import Legend from "./lib/components/Legend.svelte";
   import { presetFor, projectionOf, clusteringOf, PRESETS } from "./lib/presets";
+  import { AUTO_RUN_DELAY_MS, decide } from "./lib/autorun";
+  import { configProblem } from "./lib/validate";
   import {
     truthColours,
     truthLegend,
@@ -176,6 +178,40 @@
   const estimating = $derived(
     needsEstimate(rowsToFit, config) && estimate?.key !== key,
   );
+  // Whether a change can run by itself, and what is wrong if it cannot.
+  const problem = $derived(configProblem(config));
+  const decision = $derived(
+    decide({
+      rows: rowsToFit,
+      config,
+      estimateMs,
+      estimating,
+      advisory: Boolean(advisory),
+    }),
+  );
+  const needsButton = $derived(decision.action === "ask");
+  const wanted = $derived(projectionKey + "|" + groupingKey);
+  let requestedKey = "";
+  const title = $derived.by(() => {
+    if (!result) return "";
+    const name = (m: string) => METHODS.find((x) => x.id === m)?.label ?? m;
+    return result.b
+      ? `${name(result.a.method)} and ${name(result.b.method)} of ${table.name}`
+      : `${name(result.a.method)} of ${table.name}`;
+  });
+  const subtitle = $derived.by(() => {
+    if (!result) return "";
+    const own = result.config.a.options;
+    const parts = [
+      `${result.input.nSamples.toLocaleString()} points`,
+      `fitted in ${describeFitted(result.a.elapsedMs + (result.b?.elapsedMs ?? 0))}`,
+    ];
+    if (["umap", "tsne", "pacmap"].includes(result.a.method) && !result.b)
+      parts.push(`seed ${own.seed}`);
+    return parts.join(" · ");
+  });
+  const describeFitted = (ms: number) =>
+    ms < 1000 ? `${ms.toFixed(ms < 10 ? 1 : 0)} ms` : `${(ms / 1000).toFixed(1)} s`;
   // Time a sample of the selected rows shortly after the settings settle.
   $effect(() => {
     const wanted = key;
@@ -321,6 +357,7 @@
   }
   function run() {
     if (advisory && !acceptedLarge) return;
+    requestedKey = wanted;
     const runProjectionKey = projectionKey,
       runGroupingKey = groupingKey;
     highlighted = null;
@@ -348,6 +385,24 @@
   function changeLabel() {
     if (label !== null) selected = selected.filter((i) => i !== label);
   }
+  // An error belongs to the settings that caused it; changing them clears it.
+  $effect(() => {
+    wanted;
+    untrack(() => {
+      if (error && !busy) error = null;
+    });
+  });
+  // A change runs by itself once the typing has paused, if the settings are valid
+  // and the fit is fast; otherwise the Run button is shown.
+  $effect(() => {
+    const now = wanted;
+    const action = decision.action;
+    const waiting = result === null || stale;
+    if (problem || action !== "run" || !waiting || selected.length === 0) return;
+    if (untrack(() => requestedKey) === now) return;
+    const timer = setTimeout(() => untrack(run), AUTO_RUN_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
   onMount(() => {
     run();
     return () => job.cancel();
@@ -360,64 +415,60 @@
     content="Pure-Rust linear and nonlinear projections and clustering — running 100% in your browser."
   /></svelte:head
 >
-<div class="shell">
-  <header class="hero">
-    <div class="hero-top">
-      <div class="brand">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="26"
-          height="26"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          ><path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" /><circle
-            cx="16"
-            cy="7"
-            r="4"
-          /><path d="M11 14h7v6h-7" /></svg
-        >
-        <h1>raso</h1>
-        <span class="pill">high dimensions, low profile.</span>
-      </div>
-      <nav class="links">
-        <a
-          href="https://github.com/mmacpherson/raso"
-          target="_blank"
-          rel="noreferrer"><Code2 size={15} /> GitHub</a
-        >
-        <a
-          href="https://pypi.org/project/raso/"
-          target="_blank"
-          rel="noreferrer"><Package size={15} /> PyPI</a
-        >
-        <a
-          href="https://crates.io/crates/raso"
-          target="_blank"
-          rel="noreferrer"><Package size={15} /> crates.io</a
-        >
-      </nav>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="22"
+        height="22"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        ><path d="M11 3v18M3 14h18M11 5a8 8 0 0 0 0 16" /><circle
+          cx="16"
+          cy="7"
+          r="4"
+        /><path d="M11 14h7v6h-7" /></svg
+      >
+      <h1>raso</h1>
+      <span class="tagline">high dimensions, low profile.</span>
     </div>
-    <p class="subtitle">
-      Pure-Rust <strong>linear and nonlinear projections</strong> and
-      <strong>clustering</strong> — running 100% in your browser.
-    </p>
+    <nav class="links">
+      <a href="https://github.com/mmacpherson/raso" target="_blank" rel="noreferrer"
+        ><Code2 size={15} /> GitHub</a
+      >
+      <a href="https://pypi.org/project/raso/" target="_blank" rel="noreferrer"
+        ><Package size={15} /> PyPI</a
+      >
+      <a href="https://crates.io/crates/raso" target="_blank" rel="noreferrer"
+        ><Package size={15} /> crates.io</a
+      >
+    </nav>
   </header>
-  <section class="dataset-bar" aria-label="Dataset">
-    <div class="dataset-top">
-      <h2>Dataset</h2>
-      <span class="privacy">Files stay in your browser</span>
-    </div>
-    <fieldset disabled={busy}>
-      <div class="data-sources">
+  <div class="layout">
+    <aside class="controls" aria-label="Controls">
+      <div class="mode-switch" aria-label="View mode">
+        <button
+          class:active={mode === "single"}
+          aria-pressed={mode === "single"}
+          onclick={() => (mode = "single")}>Single method</button
+        ><button
+          class:active={mode === "compare"}
+          aria-pressed={mode === "compare"}
+          onclick={() => (mode = "compare")}>Compare two methods</button
+        >
+      </div>
+      <div class="group">
         <label class="dataset-select"
           >Dataset<select
             aria-label="Dataset"
             bind:value={source}
+            disabled={busy && runningSince === null}
             onchange={changeSource}
             >{#each DATASETS as ds}<option value={ds.id}>{ds.label}</option
               >{/each}{#if uploaded}<option value="uploaded"
@@ -425,6 +476,11 @@
               >{/if}</select
           ></label
         >
+        <div class="table-overview">
+          <strong>{table.name}</strong><span
+            >{table.rows.length.toLocaleString()} rows</span
+          ><span>{selected.length} selected features</span>
+        </div>
         <div
           class:dragging
           class="dropzone"
@@ -439,11 +495,10 @@
           }}
           ondrop={drop}
         >
-          <Upload size={20} />
+          <Upload size={18} />
           <div>
-            <label class="file-label" for="table-upload"
-              >Open CSV or Parquet</label
-            ><span> or drop a file here</span>
+            <label class="file-label" for="table-upload">Open CSV or Parquet</label
+            ><span> or drop a file</span>
           </div>
           <input
             id="table-upload"
@@ -456,274 +511,266 @@
             }}
           />
         </div>
-      </div>
-      <div class="table-overview">
-        <strong>{table.name}</strong><span
-          >{table.rows.length.toLocaleString()} rows</span
-        ><span>{selected.length} selected features</span>
-      </div>
-      <details class="data-options">
-        <summary>Columns & preparation <ChevronRight size={15} /></summary>
-        <div class="preparation">
-          <div>
-            <h3>Feature columns</h3>
-            <p class="hint">
-              Numeric columns are selected automatically. Uncheck IDs or
-              unwanted features.
-            </p>
-            <div class="columns">
-              {#each table.columns as column, i}<label class="check"
-                  ><input
-                    type="checkbox"
-                    aria-label={`Feature ${column}`}
-                    checked={selected.includes(i)}
-                    disabled={label === i}
-                    onchange={(e) => toggleColumn(i, e.currentTarget.checked)}
-                  /><span>{column}</span>{#if !table.numeric[i]}<small
-                      >text / mixed</small
-                    >{/if}</label
-                >{/each}
+        <details class="data-options">
+          <summary>Columns & preparation <ChevronRight size={15} /></summary>
+          <div class="preparation">
+            <div>
+              <h3>Feature columns</h3>
+              <p class="hint">
+                Numeric columns are selected automatically. Uncheck IDs or
+                unwanted features.
+              </p>
+              <div class="columns">
+                {#each table.columns as column, i}<label class="check"
+                    ><input
+                      type="checkbox"
+                      aria-label={`Feature ${column}`}
+                      checked={selected.includes(i)}
+                      disabled={label === i}
+                      onchange={(e) => toggleColumn(i, e.currentTarget.checked)}
+                    /><span>{column}</span>{#if !table.numeric[i]}<small
+                        >text / mixed</small
+                      >{/if}</label
+                  >{/each}
+              </div>
+            </div>
+            <div class="prep-controls">
+              <label
+                >Point label / ID<select
+                  aria-label="Point label / ID"
+                  bind:value={label}
+                  onchange={changeLabel}
+                  ><option value={null}>Row number</option
+                  >{#each table.columns as c, i}<option value={i}>{c}</option
+                    >{/each}</select
+                ></label
+              >
+              <label class="check"
+                ><input type="checkbox" bind:checked={standardize} />Standardize
+                features (z-score)</label
+              >
+              <p class="hint">
+                Give columns with different units comparable weight. Constant
+                columns become zero. Uses the rows included in this run.
+              </p>
+              <label class="check"
+                ><input type="checkbox" bind:checked={subsample} />Seeded random
+                subsample</label
+              >
+              {#if subsample}<div class="inline-fields">
+                  <label
+                    >Sample rows<input
+                      aria-label="Sample rows"
+                      type="number"
+                      min="2"
+                      max="100000"
+                      step="1"
+                      bind:value={sampleSize}
+                    /></label
+                  ><label
+                    >Sample seed<input
+                      aria-label="Sample seed"
+                      type="number"
+                      min="0"
+                      max="4294967295"
+                      step="1"
+                      bind:value={sampleSeed}
+                    /></label
+                  >
+                </div>{/if}
+              <p class="hint">
+                Rows missing a selected feature or containing a non-finite value
+                are dropped before sampling. The result reports the count.
+              </p>
             </div>
           </div>
-          <div class="prep-controls">
-            <label
-              >Point label / ID<select
-                aria-label="Point label / ID"
-                bind:value={label}
-                onchange={changeLabel}
-                ><option value={null}>Row number</option
-                >{#each table.columns as c, i}<option value={i}>{c}</option
-                  >{/each}</select
-              ></label
-            >
+          <p class="limits">
+            Files stay in your browser. Up to 64 MiB per file, 100,000 rows, 256
+            columns and 5 million cells. Parquet must be a flat table, with at
+            most 256 MiB of decoded data. Limits apply before sampling.
+          </p>
+        </details>
+      </div>
+      <ProjectionControls
+        heading={mode === "single" ? "Projection" : "Projection A"}
+        bind:method={a.method}
+        bind:options={a.options}
+      />
+      {#if mode === "compare"}<ProjectionControls
+          heading="Projection B"
+          bind:method={b.method}
+          bind:options={b.options}
+        />{/if}
+      <ClusterControls
+        bind:method={coloring}
+        bind:options={clustering}
+        truth={dataset ? truthOptionLabel(dataset) : null}
+      />
+      <div class="run-area">
+        {#if advisory}<aside class="advisory">
+            <strong>Check the size before running</strong>
+            <p>{advisory}</p>
             <label class="check"
-              ><input type="checkbox" bind:checked={standardize} />Standardize
-              features (z-score)</label
+              ><input
+                type="checkbox"
+                bind:checked={acceptedLarge}
+                disabled={busy}
+              />Run with these rows and methods</label
             >
-            <p class="hint">
-              Give columns with different units comparable weight. Constant
-              columns become zero. Uses the rows included in this run.
-            </p>
-            <label class="check"
-              ><input type="checkbox" bind:checked={subsample} />Seeded random
-              subsample</label
-            >
-            {#if subsample}<div class="inline-fields">
-                <label
-                  >Sample rows<input
-                    aria-label="Sample rows"
-                    type="number"
-                    min="2"
-                    max="100000"
-                    step="1"
-                    bind:value={sampleSize}
-                  /></label
-                ><label
-                  >Sample seed<input
-                    aria-label="Sample seed"
-                    type="number"
-                    min="0"
-                    max="4294967295"
-                    step="1"
-                    bind:value={sampleSeed}
-                  /></label
-                >
-              </div>{/if}
-            <p class="hint">
-              Rows missing a selected feature or containing a non-finite value
-              are dropped before sampling. The result reports the count.
-            </p>
-          </div>
-        </div>
-      </details>
-    </fieldset>
-    <p class="limits">
-      Up to 64 MiB per file, 100,000 rows, 256 columns and 5 million cells.
-      Parquet must be a flat table, with at most 256 MiB of decoded data. Limits
-      apply before sampling.
-    </p>
-  </section>
-  <section class="workspace" aria-label="Projection playground">
-    <div class="workspace-top">
-      <h2>Methods</h2>
-      <div class="mode-switch" aria-label="View mode">
-        <button
-          class:active={mode === "single"}
-          aria-pressed={mode === "single"}
-          disabled={busy}
-          onclick={() => (mode = "single")}>Single method</button
-        ><button
-          class:active={mode === "compare"}
-          aria-pressed={mode === "compare"}
-          disabled={busy}
-          onclick={() => (mode = "compare")}>Compare two methods</button
-        >
-      </div>
-    </div>
-    <fieldset disabled={busy}>
-      <div class="control-grid" class:compare={mode === "compare"}>
-        <ProjectionControls
-          heading={mode === "single" ? "Projection" : "Projection A"}
-          bind:method={a.method}
-          bind:options={a.options}
-        />
-        {#if mode === "compare"}<ProjectionControls
-            heading="Projection B"
-            bind:method={b.method}
-            bind:options={b.options}
-          />{/if}
-        <ClusterControls
-          bind:method={coloring}
-          bind:options={clustering}
-          truth={dataset ? truthOptionLabel(dataset) : null}
-        />
-      </div>
-    </fieldset>
-    {#if advisory}<aside class="advisory">
-        <strong>Check the size before running</strong>
-        <p>{advisory}</p>
-        <label class="check"
-          ><input
-            type="checkbox"
-            bind:checked={acceptedLarge}
-            disabled={busy}
-          />Run with these rows and methods</label
-        >
-      </aside>{/if}
-    {#if unestimated(rowsToFit, config)}<p class="estimate">
-        No time estimate for {coloring === "gmm"
-          ? "the Gaussian mixture"
-          : "k-means"}: it depends on how soon the fit converges. Any estimate
-        below covers the other steps.
-      </p>{/if}
-    {#if estimating}<p class="estimate">
-        Timing a sample of rows to estimate the fitting time…
-      </p>{:else if estimateShown}<p
-        class="estimate"
-        data-ms={Math.round(estimateMs!)}
-      >
-        Estimated fitting time on this machine: {describeDuration(estimateMs!)}.
-      </p>{/if}
-    <div class="run-bar">
-      <button
-        class="primary"
-        onclick={run}
-        disabled={busy ||
-          !selected.length ||
-          Boolean(advisory && !acceptedLarge)}
-        ><Play size={16} />{mode === "compare"
-          ? "Run comparison"
-          : "Run projection"}</button
-      >{#if busy}<button class="cancel" onclick={() => stop()}
-          ><Square size={14} />Cancel</button
-        >{/if}
-      <p role="status">
-        {busy
-          ? status
-          : stale
-            ? "Settings changed. Run to update the view."
-            : status}
-      </p>
-    </div>
-    {#if runningSince !== null && now - runningSince >= 1000}<div class="timing">
-        <span>{describeProgress(now - runningSince, estimateMs)}</span>
-        {#if estimateShown && now - runningSince < estimateMs!}<progress
-            aria-label="Estimated progress, from elapsed time only"
-            max={estimateMs}
-            value={now - runningSince}
-          ></progress><small>Bar shows elapsed time against the estimate.</small
-          >{/if}
-        {#if fitView}<span class="fit-progress" data-phase={fitView.phase}
-            >{describeFit(fitView, describeDuration)}</span
-          >{#if fitView.fraction !== null}<progress
-              aria-label="Progress of the current step of the fit"
-              max="1"
-              value={fitView.fraction}
-            ></progress>{:else}<progress
-              aria-label="Progress of the current step of the fit (unknown length)"
-            ></progress>{/if}{/if}
-      </div>{/if}
-    {#if error}<p role="alert" class="error">{error}</p>{/if}
-    {#if result}
-      <div class="result-summary">
-        <span
-          ><strong>{result.input.nSamples.toLocaleString()}</strong> plotted rows</span
-        ><span
-          >{result.input.nFeatures} features{result.input.standardized
-            ? " · standardized"
-            : ""}</span
-        ><span
-          >{result.input.dropped.toLocaleString()} incomplete rows dropped</span
-        >{#if result.input.nSamples < result.input.complete}<span
-            >Sampled from {result.input.complete.toLocaleString()} complete rows</span
-          >{/if}<span
-          >{clusters(result.config.coloring)
-            ? `${CLUSTER_METHODS.find((m) => m.id === result!.config.coloring)?.label} · ${result.clusterMs.toFixed(1)} ms`
-            : "No clustering"}</span
-        >{#if coloring === "truth" && dataset}<span
-            >Colored by: {truthOptionLabel(dataset).toLowerCase()}</span
-          >{/if}
-      </div>
-      {#if result.converged === false}<p class="warning">
-          The Gaussian mixture reached its iteration limit. Increase it to give
-          the fit more time to converge.
-        </p>{/if}
-      <div class="plots" class:single={!result.b} class:stale={stale || busy}>
-        {#each [result.a, ...(result.b ? [result.b] : [])] as projection, i}<article
-            class="plot"
+          </aside>{/if}
+        {#if unestimated(rowsToFit, config)}<p class="estimate">
+            No time estimate for {coloring === "gmm"
+              ? "the Gaussian mixture"
+              : "k-means"}: it depends on how soon the fit converges. Any
+            estimate below covers the other steps.
+          </p>{/if}
+        {#if estimating}<p class="estimate">
+            Timing a sample of rows to estimate the fitting time…
+          </p>{:else if estimateShown}<p
+            class="estimate"
+            data-ms={Math.round(estimateMs!)}
           >
-            <header>
-              <div>
-                <span class="plot-letter"
-                  >{result.b ? (i === 0 ? "A" : "B") : "01"}</span
-                >
-                <h3>
-                  {METHODS.find((m) => m.id === projection.method)?.label}
-                </h3>
-              </div>
-              <span class="time">{projection.elapsedMs.toFixed(1)} ms</span>
-            </header>
-            <Scatter
-              coords={projection.coords}
-              labels={shown!.labels}
-              colors={shown!.colors}
-              pointLabels={result.input.labels}
-              title={`${result.b ? (i === 0 ? "A" : "B") : "Single"} projection`}
-              large={!result.b}
-              {highlighted}
-              onhighlight={(index) => (highlighted = index)}
-            />
-            <footer>
-              {projection.dimensions === 1
-                ? "One output dimension; vertical positions are zero."
-                : "Each view has its own scale; axis proportions are preserved."}
-            </footer>
-          </article>{/each}
+            Estimated fitting time on this machine: {describeDuration(estimateMs!)}.
+          </p>{/if}
+        <div class="run-bar">
+          {#if needsButton}<button
+              class="primary"
+              onclick={run}
+              disabled={busy ||
+                !selected.length ||
+                Boolean(problem) ||
+                Boolean(advisory && !acceptedLarge)}
+              ><Play size={16} />{mode === "compare"
+                ? "Run comparison"
+                : "Run projection"}{#if estimateShown}
+                <small>({describeDuration(estimateMs!)})</small>{/if}</button
+            >{/if}{#if busy}<button class="cancel" onclick={() => stop()}
+              ><Square size={14} />Cancel</button
+            >{/if}
+          <p role="status">
+            {busy
+              ? status
+              : problem
+                ? problem
+                : stale
+                  ? needsButton
+                    ? "Settings changed. Run to update the view."
+                    : "Updating…"
+                  : status}
+          </p>
+        </div>
+        {#if runningSince !== null && now - runningSince >= 1000}<div class="timing">
+            <span>{describeProgress(now - runningSince, estimateMs)}</span>
+            {#if estimateShown && now - runningSince < estimateMs!}<progress
+                aria-label="Estimated progress, from elapsed time only"
+                max={estimateMs}
+                value={now - runningSince}
+              ></progress><small>Bar shows elapsed time against the estimate.</small
+              >{/if}
+            {#if fitView}<span class="fit-progress" data-phase={fitView.phase}
+                >{describeFit(fitView, describeDuration)}</span
+              >{#if fitView.fraction !== null}<progress
+                  aria-label="Progress of the current step of the fit"
+                  max="1"
+                  value={fitView.fraction}
+                ></progress>{:else}<progress
+                  aria-label="Progress of the current step of the fit (unknown length)"
+                ></progress>{/if}{/if}
+          </div>{/if}
+        {#if error}<p role="alert" class="error">{error}</p>{/if}
       </div>
-      {#if shown?.legend}<Legend legend={shown.legend} />{/if}
-      {#if expectation}<p class="expect" data-testid="expect">
-          <strong>What you should see:</strong> {expectation}
-        </p>{/if}
-      <div class="point-info" aria-live="polite">
-        {#if highlighted !== null}<strong
-            >{result.input.labels[highlighted]}</strong
-          ><span>Source row {result.input.sourceRows[highlighted] + 1}</span
+    </aside>
+    <main class="stage" aria-label="Projection playground">
+      {#if result}
+        <div class="titlebar">
+          <h2>{title}</h2>
+          <small>{subtitle}</small>
+        </div>
+        {#if result.converged === false}<p class="warning">
+            The Gaussian mixture reached its iteration limit. Increase it to give
+            the fit more time to converge.
+          </p>{/if}
+        <div class="plots" class:single={!result.b} class:stale={stale || busy}>
+          {#each [result.a, ...(result.b ? [result.b] : [])] as projection, i}<article
+              class="plot"
+            >
+              <header>
+                <div>
+                  <span class="plot-letter"
+                    >{result.b ? (i === 0 ? "A" : "B") : "01"}</span
+                  >
+                  <h3>
+                    {METHODS.find((m) => m.id === projection.method)?.label}
+                  </h3>
+                </div>
+                <span class="time">{projection.elapsedMs.toFixed(1)} ms</span>
+              </header>
+              <Scatter
+                coords={projection.coords}
+                labels={shown!.labels}
+                colors={shown!.colors}
+                pointLabels={result.input.labels}
+                title={`${result.b ? (i === 0 ? "A" : "B") : "Single"} projection`}
+                large={!result.b}
+                fill
+                {highlighted}
+                onhighlight={(index) => (highlighted = index)}
+              />
+              <footer>
+                {projection.dimensions === 1
+                  ? "One output dimension; vertical positions are zero."
+                  : "Each view has its own scale; axis proportions are preserved."}
+              </footer>
+            </article>{/each}
+        </div>
+        {#if shown?.legend}<Legend legend={shown.legend} />{/if}
+        {#if expectation}<p class="expect" data-testid="expect">
+            <strong>What you should see:</strong> {expectation}
+          </p>{/if}
+        <div class="result-summary">
+          <span
+            ><strong>{result.input.nSamples.toLocaleString()}</strong> plotted rows</span
+          ><span
+            >{result.input.nFeatures} features{result.input.standardized
+              ? " · standardized"
+              : ""}</span
+          ><span
+            >{result.input.dropped.toLocaleString()} incomplete rows dropped</span
+          >{#if result.input.nSamples < result.input.complete}<span
+              >Sampled from {result.input.complete.toLocaleString()} complete rows</span
+            >{/if}<span
+            >{clusters(result.config.coloring)
+              ? `${CLUSTER_METHODS.find((m) => m.id === result!.config.coloring)?.label} · ${result.clusterMs.toFixed(1)} ms`
+              : "No clustering"}</span
           >{#if coloring === "truth" && dataset}<span
-              >{truthName(dataset, result.input.sourceRows[highlighted])}</span
-            >{:else if clusters(coloring)}<span
-              >{result.labels[highlighted] === -1
-                ? "Noise"
-                : `Cluster ${result.labels[highlighted] + 1}`}</span
-            >{/if}{:else}Hover a point to see its label{result.b
-            ? " and find it in both views"
-            : ""}.{/if}
-      </div>
-    {:else}<div class="empty">
-        <ChartScatter size={32} />
-        <h3>Ready to project</h3>
-        <p>Choose your features and methods, then run.</p>
-      </div>{/if}
-  </section>
+              >Colored by: {truthOptionLabel(dataset).toLowerCase()}</span
+            >{/if}
+        </div>
+        <div class="point-info" aria-live="polite">
+          {#if highlighted !== null}<strong
+              >{result.input.labels[highlighted]}</strong
+            ><span>Source row {result.input.sourceRows[highlighted] + 1}</span
+            >{#if coloring === "truth" && dataset}<span
+                >{truthName(dataset, result.input.sourceRows[highlighted])}</span
+              >{:else if clusters(coloring)}<span
+                >{result.labels[highlighted] === -1
+                  ? "Noise"
+                  : `Cluster ${result.labels[highlighted] + 1}`}</span
+              >{/if}{:else}Hover a point to see its label{result.b
+              ? " and find it in both views"
+              : ""}.{/if}
+        </div>
+      {:else}<div class="empty">
+          <ChartScatter size={32} />
+          <h3>{busy ? "Fitting…" : "Ready to project"}</h3>
+          <p>
+            {busy
+              ? "The first view appears here."
+              : "Choose your features and methods; a fast fit runs by itself."}
+          </p>
+        </div>{/if}
+    </main>
+  </div>
   <section class="guide">
     <h2>Choose a method that fits the question</h2>
     <div>

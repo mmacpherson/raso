@@ -8,6 +8,7 @@
     title,
     highlighted = null,
     large = false,
+    fill = false,
     pointLabels = [],
     onhighlight,
   }: {
@@ -18,6 +19,8 @@
     title: string;
     pointLabels?: string[];
     large?: boolean;
+    /** Fill the height of the container instead of a fixed height. */
+    fill?: boolean;
     highlighted?: number | null;
     onhighlight?: (index: number | null) => void;
   } = $props();
@@ -112,12 +115,13 @@
   }
 </script>
 
-<div class="scatter">
+<div class="scatter" class:fill>
   {#if highlighted !== null}<div class="tooltip" aria-hidden="true">
       {pointLabels[highlighted] ?? `Point ${highlighted + 1}`}
     </div>{/if}
   <canvas
     class:large
+    class:fill
     bind:this={canvas}
     aria-label={title}
     onmousemove={hover}
@@ -153,6 +157,18 @@
   }
   canvas.large {
     height: 560px;
+  }
+  .scatter.fill {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 200px;
+  }
+  canvas.fill {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
   }
   @media (max-width: 640px) {
     canvas.large {

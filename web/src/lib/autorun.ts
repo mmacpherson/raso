@@ -1,0 +1,81 @@
+/**
+ * Whether a change runs by itself, or waits for the Run button.
+ *
+ * A fit that takes about two seconds or less runs at once (after a short pause
+ * in typing, see App.svelte). A slower one keeps the previous result, dimmed,
+ * beside a Run button that says how long it will take, because a fit started by
+ * every edit would waste the visitor's time and battery.
+ *
+ * How long a fit takes comes from the timing probe (estimate.ts) where the
+ * method has a cost model and the table is big enough to probe. Below that, and
+ * for methods whose time cannot be predicted from a sample (k-means, mixtures),
+ * the rule is a row count per method, measured in this module's WebAssembly
+ * build (see FAST_ROWS).
+ */
+import type { ClusterMethod } from "./clustering";
+import { needsEstimate } from "./estimate";
+import { clusters, type RunConfig } from "./playground";
+import type { ProjectionMethod } from "./projection";
+
+/** A fit expected to take this long or less runs by itself. */
+export const AUTO_RUN_MS = 2000;
+
+/** How long to wait after the last change before an automatic run starts. */
+export const AUTO_RUN_DELAY_MS = 450;
+
+/**
+ * The most rows a method fits in about AUTO_RUN_MS with the demo's defaults,
+ * measured in the WebAssembly module on one desktop machine (see the pull
+ * request that added this file for the table). `Infinity`: linear in rows and
+ * at most a few milliseconds up to 5,000 rows with 3 to 20 columns.
+ */
+export const FAST_ROWS: Record<ProjectionMethod | ClusterMethod, number> = {
+  pca: Infinity,
+  svd: Infinity,
+  ppca: Infinity,
+  mds: 700,
+  umap: 1800,
+  tsne: 450,
+  kernel_pca: 450,
+  spectral: 450,
+  isomap: 450,
+  pacmap: 1500,
+  kmeans: 50000,
+  gmm: 20000,
+  hdbscan: 7000,
+  dbscan: 5000,
+  agglomerative: 5000,
+};
+
+export type Decision =
+  /** Run now. */
+  | { action: "run" }
+  /** The time is being estimated; decide when it is known. */
+  | { action: "wait" }
+  /** Show the Run button. */
+  | { action: "ask" };
+
+export function decide(args: {
+  rows: number;
+  config: RunConfig;
+  /** The probe's estimate for these exact settings, if it has finished. */
+  estimateMs: number | null;
+  /** Whether a probe is still running or about to. */
+  estimating: boolean;
+  /** Whether the size advisory needs an explicit go-ahead. */
+  advisory: boolean;
+}): Decision {
+  const { rows, config, estimateMs, estimating, advisory } = args;
+  if (advisory) return { action: "ask" };
+  const methods: (ProjectionMethod | ClusterMethod)[] = [
+    config.a.method,
+    ...(config.mode === "compare" ? [config.b.method] : []),
+    ...(clusters(config.coloring) ? [config.coloring] : []),
+  ];
+  if (methods.every((m) => rows <= FAST_ROWS[m])) return { action: "run" };
+  if (needsEstimate(rows, config)) {
+    if (estimateMs !== null) return { action: estimateMs <= AUTO_RUN_MS ? "run" : "ask" };
+    return { action: estimating ? "wait" : "ask" };
+  }
+  return { action: "ask" };
+}

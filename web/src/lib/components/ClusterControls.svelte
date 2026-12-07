@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CLUSTER_METHODS, type ClusterOptions } from "../clustering";
+  import { clusteringSummary } from "../summary";
   import type { Coloring } from "../playground";
   let {
     method = $bindable(),
@@ -11,10 +12,12 @@
     /** What the dataset's own truth is called ("The dataset's own groups"), or null if it has none. */
     truth?: string | null;
   } = $props();
+  const summary = $derived(
+    method !== "none" && method !== "truth" ? clusteringSummary(method, options) : "",
+  );
 </script>
 
 <section class="control-card">
-  <h3>Color points</h3>
   <label
     >Color by<select aria-label="Color by" bind:value={method}
       >{#if truth}<option value="truth">{truth}</option
@@ -33,6 +36,8 @@
         ? "All points use one color."
         : "Gray points are noise."}{/if}
   </p>
+  {#if method !== "none" && method !== "truth"}<details class="settings">
+    <summary>Settings<small>{summary}</small></summary>
   {#if ["kmeans", "agglomerative", "gmm"].includes(method)}<label
       >Number of clusters<input
         aria-label="Cluster count"
@@ -170,4 +175,5 @@
       /></label
     >
   {/if}
+  </details>{/if}
 </section>

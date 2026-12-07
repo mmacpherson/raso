@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { projectionSummary } from "../summary";
   import {
     METHODS,
     tsneExaggerationIterations,
@@ -14,6 +15,10 @@
     method: ProjectionMethod;
     options: ProjectionOptions;
   } = $props();
+  const hasSettings = $derived(!["pca", "svd", "mds", "ppca"].includes(method));
+  const summary = $derived(projectionSummary(method, options));
+  // A fresh seed draws the layout again.
+  const reroll = () => (options.seed = Math.floor(Math.random() * 2 ** 32));
 </script>
 
 <section class="control-card">
@@ -35,6 +40,8 @@
       Probabilistic PCA: principal directions plus a noise level, fitted in
       closed form. No additional settings.
     </p>{/if}
+  {#if hasSettings}<details class="settings">
+    <summary>Settings<small>{summary}</small></summary>
   {#if method === "umap"}
     <label
       >Neighbors<input
@@ -148,13 +155,22 @@
       >{/if}
   {/if}
   {#if ["umap", "tsne", "pacmap"].includes(method)}<label
-      >Random seed<input
-        aria-label={`${heading} seed`}
-        type="number"
-        min="0"
-        max="4294967295"
-        step="1"
-        bind:value={options.seed}
-      /></label
+      >Random seed<span class="seed"
+        ><input
+          aria-label={`${heading} seed`}
+          type="number"
+          min="0"
+          max="4294967295"
+          step="1"
+          bind:value={options.seed}
+        /><button
+          type="button"
+          class="reroll"
+          aria-label={`${heading}: draw again with a new seed`}
+          title="Draw again with a new seed"
+          onclick={reroll}>↻</button
+        ></span
+      ></label
     >{/if}
+  </details>{/if}
 </section>
