@@ -78,6 +78,17 @@ WebAssembly build on one desktop machine, with the demo's defaults:
 | t-SNE, Kernel PCA, spectral embedding, Isomap | 450 |
 | k-Means | 50,000 |
 | Gaussian mixture | 20,000 |
+
+A noisy timing must not start a slow fit by itself, so the probe's estimate is
+believed for an automatic run only when it is at least a fifth of what the row
+count implies (about 2 s times (rows over the limit) to the cost model's power).
+Below that, and whenever the two timings of an iterative method (t-SNE, UMAP,
+PaCMAP) do not show more iterations taking longer, even after measuring again,
+the page asks and shows the Run button, without a time if there is no estimate.
+A machine much faster than the one the table was measured on keeps its automatic
+runs wherever the row count and the estimate agree, and loses them only where a
+method is far past its limit (for t-SNE, above about 1,000 rows) and its
+estimate says under 2 s.
 | HDBSCAN | 7,000 |
 | DBSCAN, agglomerative | 5,000 |
 

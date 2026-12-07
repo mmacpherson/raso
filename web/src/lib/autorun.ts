@@ -13,7 +13,7 @@
  * build (see FAST_ROWS).
  */
 import type { ClusterMethod } from "./clustering";
-import { needsEstimate } from "./estimate";
+import { CLUSTER_COSTS, needsEstimate, PROJECTION_COSTS } from "./estimate";
 import { clusters, type RunConfig } from "./playground";
 import type { ProjectionMethod } from "./projection";
 
@@ -47,6 +47,34 @@ export const FAST_ROWS: Record<ProjectionMethod | ClusterMethod, number> = {
   agglomerative: 5000,
 };
 
+/**
+ * An estimate this much below what the row-count rule implies is not believed. A
+ * method past its row limit (FAST_ROWS, about AUTO_RUN_MS there) takes about
+ * AUTO_RUN_MS * (rows / limit) ^ power, by the cost model's power; a timing probe
+ * that says far less measured noise, and a noisy measurement must not be what
+ * starts a slow fit by itself. The visitor is asked, with whatever estimate there is.
+ */
+export const PLAUSIBLE_FRACTION = 1 / 5;
+
+/** The least a believable estimate is, for these rows and methods; 0 within every row limit. */
+export function plausibleMs(
+  rows: number,
+  methods: (ProjectionMethod | ClusterMethod)[],
+): number {
+  let expected = 0;
+  for (const m of methods) {
+    if (rows <= FAST_ROWS[m]) continue;
+    const model =
+      m in PROJECTION_COSTS
+        ? PROJECTION_COSTS[m as ProjectionMethod]
+        : CLUSTER_COSTS[m as ClusterMethod];
+    if (model === null) continue;
+    const power = Math.max(model.setupPower, model.iterations?.power ?? 0);
+    expected = Math.max(expected, AUTO_RUN_MS * (rows / FAST_ROWS[m]) ** power);
+  }
+  return expected * PLAUSIBLE_FRACTION;
+}
+
 export type Decision =
   /** Run now. */
   | { action: "run" }
@@ -74,7 +102,11 @@ export function decide(args: {
   ];
   if (methods.every((m) => rows <= FAST_ROWS[m])) return { action: "run" };
   if (needsEstimate(rows, config)) {
-    if (estimateMs !== null) return { action: estimateMs <= AUTO_RUN_MS ? "run" : "ask" };
+    if (estimateMs !== null)
+      return {
+        action:
+          estimateMs <= AUTO_RUN_MS && estimateMs >= plausibleMs(rows, methods) ? "run" : "ask",
+      };
     return { action: estimating ? "wait" : "ask" };
   }
   return { action: "ask" };
