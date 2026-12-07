@@ -749,7 +749,56 @@ try {
     );
   }
   await page.setViewportSize({ width: 1440, height: 1100 });
+  // While the fit starts, reports and runs, nothing moves: the plot, the cards of the
+  // column, the run area and its parts, and the Run button's place, which Cancel takes.
+  const layout = () =>
+    page.evaluate(() => {
+      const box = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+      };
+      const q = (s) => document.querySelector(s);
+      const button = q(".run-bar button");
+      const [x, y, , height] = box(button) ?? [null, null, null, null];
+      return {
+        plots: box(q(".stage .plots")),
+        canvas: box(q(".stage canvas")),
+        titlebar: box(q(".titlebar")),
+        body: box(q(".controls-body")),
+        cards: [...document.querySelectorAll(".controls-body .control-card, .controls-body .group")].map(box),
+        runArea: box(q(".run-area")),
+        status: box(q(".status-line")),
+        slot: box(q(".progress-slot")),
+        button: [x, y, height],
+      };
+    });
+  const idle = await layout();
   await start.click();
+  const seen = new Set();
+  for (let i = 0; i < 24; i++) {
+    await page.waitForTimeout(250);
+    seen.add(await page.locator(".run-area").innerText());
+    assert.deepEqual(await layout(), idle, `the layout moved ${i * 250} ms into the fit`);
+  }
+  assert.ok(seen.size > 1, "the progress lines did change while the layout held");
+  // At doubled default text size the rows grow with their text: nothing is clipped
+  // vertically, and the layout still holds from one frame to the next.
+  await page.evaluate(() => (document.documentElement.style.fontSize = "32px"));
+  const clipped = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll(".status-line, .progress-slot .line, .run-bar button")]
+        .filter((el) => el.scrollHeight > el.clientHeight + 1)
+        .map((el) => `${el.className || el.tagName}: ${el.scrollHeight} > ${el.clientHeight}`),
+    );
+  assert.deepEqual(await clipped(), [], "nothing is clipped at doubled text size");
+  const doubled = await layout();
+  for (let i = 0; i < 8; i++) {
+    await page.waitForTimeout(250);
+    assert.deepEqual(await clipped(), [], `clipped at doubled text size, ${i * 250} ms later`);
+    assert.deepEqual(await layout(), doubled, `the layout moved at doubled text size, ${i * 250} ms later`);
+  }
+  await page.evaluate(() => (document.documentElement.style.fontSize = ""));
   await page.waitForFunction(
     () =>
       /\d+ s elapsed · estimated total about .* left/.test(
@@ -789,6 +838,22 @@ try {
     /2,000 plotted rows/,
   );
   assert.equal(await page.locator(".plots.stale").count(), 0);
+  // While k-means colors 10,001 rows its time is not estimated, and the running line says what
+  // the estimate covers.
+  const many = "x,y,z\n" + Array.from({ length: 10001 }, (_, i) => `${Math.sin(i)},${Math.cos(i * 1.3)},${(i % 7) / 7}`).join("\n");
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({ name: "many.csv", mimeType: "text/csv", buffer: Buffer.from(many) });
+  await finish();
+  await page.getByLabel("Color by", { exact: true }).selectOption("kmeans");
+  await page.getByLabel("Projection", { exact: true }).selectOption("tsne");
+  await page.getByLabel("Run with these rows and methods", { exact: true }).check();
+  const big = page.getByRole("button", { name: /^Run projection/ });
+  await big.waitFor({ state: "visible", timeout: 120000 });
+  await big.click();
+  await page.waitForFunction(() => /without k-means/.test(document.querySelector(".run-area")?.textContent ?? ""), {}, { timeout: 120000 });
+  assert.doesNotMatch(await page.locator(".progress-slot .line").first().innerText(), /estimated total|left/);
+  await cancelButton().click();
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
