@@ -387,8 +387,9 @@ impl UmapModel {
     /// training rows' embedded positions and is refined for 100 epochs against
     /// the fixed training embedding. The weights and the refinement differ from
     /// umap-learn's `transform`: the nearest training row gets weight 1 (rho is
-    /// its distance), and every neighbour is used in every epoch with its
-    /// gradient scaled by its weight. See `docs/methods.md` (neighbour counts)
+    /// its distance), and every epoch uses every neighbour of weight at least
+    /// 1e-10, its gradient scaled by its weight, plus the fit's
+    /// `negative_sample_rate` negative samples per row. See `docs/methods.md` (neighbour counts)
     /// for the comparison and measured consequences.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
         let state = self;

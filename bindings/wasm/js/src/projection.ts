@@ -679,7 +679,8 @@ export class UmapModel extends Model {
    * starts at the weighted mean of its nearest training rows' embedded positions
    * and is refined for 100 epochs against the fixed training embedding. The
    * weights (the nearest training row gets weight 1) and the refinement (every
-   * neighbour every epoch, gradient scaled by weight) differ from umap-learn's;
+   * neighbour of weight at least 1e-10 in every epoch, gradient scaled by
+   * weight, plus `negativeSampleRate` negatives per row) differ from umap-learn's;
    * the repository's docs/methods.md compares them.
    */
   transform(x: MatrixInput): Matrix {

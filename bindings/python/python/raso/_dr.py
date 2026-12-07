@@ -1034,8 +1034,9 @@ class UMAP(_Transformer):
         training rows' embedded positions and is refined for 100 epochs against
         the fixed training embedding. The weights and the refinement differ
         from umap-learn's ``transform``: the nearest training row gets weight 1,
-        and every neighbour is used in every epoch with its gradient scaled by
-        its weight. ``docs/methods.md`` (neighbour counts) compares the two.
+        and every epoch uses every neighbour of weight at least 1e-10, its
+        gradient scaled by its weight, plus ``negative_sample_rate`` negative
+        samples per row. ``docs/methods.md`` (neighbour counts) compares the two.
         """
         self._fitted()
         return self._model.transform(self._input(X))
