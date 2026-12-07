@@ -16,17 +16,19 @@
 <section class="control-card">
   <h3>Color points</h3>
   <label
-    >Clustering method<select aria-label="Clustering method" bind:value={method}
+    >Color by<select aria-label="Color by" bind:value={method}
       >{#if truth}<option value="truth">{truth}</option
         >{/if}<option value="none">None — one color</option
-      >{#each CLUSTER_METHODS as m}<option value={m.id}>{m.label}</option
-        >{/each}</select
+      ><optgroup label="A clustering fitted to the data"
+        >{#each CLUSTER_METHODS as m}<option value={m.id}>{m.label}</option
+          >{/each}</optgroup
+      ></select
     ></label
   >
   <p class="hint">
-    {#if method === "truth"}These colors come from the dataset itself, not from the
-      data: they show where its points belong, so you can judge a projection or a
-      clustering against them.{:else}Groups are fitted to the selected original
+    {#if method === "truth"}These colors are the answer the dataset was generated
+      with. No method computed them; use them to judge a projection or a
+      clustering.{:else}Groups are fitted to the selected original
       features, before projection. {method === "none"
         ? "All points use one color."
         : "Gray points are noise."}{/if}
