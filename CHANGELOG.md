@@ -24,6 +24,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: a file you open gets guidance. The page lists the columns it uses and those it leaves out with the reason, how many rows are left out and why, columns that hold one value, and a warning that names a column whose spread dwarfs the others, with a button to standardize. Standardizing (z-score) is on by default for your own files. Choosing DBSCAN suggests a radius computed from the data, and a one-line reminder says that a gap or island in a plot is a hint, not proof of a group (#55).
 
+- Browser playground: the run controls keep one size while a fit starts, reports progress, is cancelled or finishes: the Run button and Cancel take the same place, the status is one line, and the progress lines and bars come and go inside a slot of fixed size with numbers that do not change width, so nothing in the column or the plot moves (#56).
+
+- Browser playground: the timing probes behind the estimates now run fits that report progress, as a real run does (in a test with Bun a plain Isomap fit on 1,000 points took 25 s and the same fit with progress reporting 51 s, so estimates from plain fits were too low); the dense methods' cost exponents were rechecked in Chromium. Running the probe first also makes the real fit faster in Chromium (Isomap on 1,000 points 101.9 s to 47.5 s, kernel PCA 141.9 s to 68.4 s, with identical results), because the browser optimizes the progress-reporting path before the fit: a browser warm-up effect, not a change to the library (#57). A run that passes its estimate says it is taking longer than estimated, with a bar that keeps moving.
+
 ### Fixed
 
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).

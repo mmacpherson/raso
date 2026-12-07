@@ -267,6 +267,26 @@
     }),
   );
   const parsing = $derived(busy && job_?.kind === "parse");
+  // The first line of the progress slot: the elapsed time and estimate while a fit
+  // runs, otherwise what is known about the time of the next one. One line, always.
+  const slotEstimate = $derived(
+    runningSince === null && !estimating && estimateShown && !needsButton && !unestimated(rowsToFit, config),
+  );
+  const slotLine = $derived.by(() => {
+    if (runningSince !== null)
+      return now - runningSince >= 1000
+        ? describeProgress(
+            now - runningSince,
+            estimateMs,
+            unestimated(rowsToFit, config) ? (coloring === "gmm" ? "the Gaussian mixture" : "k-means") : null,
+          )
+        : "";
+    if (unestimated(rowsToFit, config))
+      return `No time estimate for ${coloring === "gmm" ? "the Gaussian mixture" : "k-means"}: it depends on how soon the fit converges.`;
+    if (estimating) return "Timing a sample of rows to estimate the fitting time…";
+    if (estimateShown && !needsButton) return `Estimated fitting time on this machine: ${describeDuration(estimateMs!)}.`;
+    return "";
+  });
   // A fit is running that still computes what is wanted (a recoloring since it
   // started does not change that): do not start another.
   const compatibleRunning = $derived(
@@ -889,26 +909,11 @@
               />Run with these rows and methods</label
             >
           </aside>{/if}
-        {#if unestimated(rowsToFit, config)}<p class="estimate">
-            No time estimate for {coloring === "gmm"
-              ? "the Gaussian mixture"
-              : "k-means"}: it depends on how soon the fit converges. Any
-            estimate below covers the other steps.
-          </p>{/if}
-        {#if estimating}<p class="estimate">
-            Timing a sample of rows to estimate the fitting time…
-          </p>{:else if estimateShown && !needsButton}<p
-            class="estimate"
-            data-ms={Math.round(estimateMs!)}
-          >
-            Estimated fitting time on this machine: {describeDuration(estimateMs!)}.
-          </p>{/if}
         <div class="run-bar">
-          {#if needsButton}<button
+          {#if needsButton && !busy}<button
               class="primary"
               onclick={run}
-              disabled={busy ||
-                !selected.length ||
+              disabled={!selected.length ||
                 Boolean(problem) ||
                 Boolean(advisory && !acceptedLarge)}
               ><Play size={16} />{mode === "compare"
@@ -918,26 +923,41 @@
             >{/if}{#if busy}<button class="cancel" onclick={cancelRun}
               ><Square size={14} />Cancel</button
             >{/if}
-          <p role="status">{statusLine}</p>
         </div>
-        {#if runningSince !== null && now - runningSince >= 1000}<div class="timing">
-            <span>{describeProgress(now - runningSince, estimateMs)}</span>
+        <p role="status" class="status-line" title={statusLine}>{statusLine}</p>
+        <!-- A slot of fixed size, so that nothing below or above it moves while a fit
+             starts, reports and ends: the lines and bars come and go inside it. -->
+        <div class="progress-slot" class:timing={runningSince !== null}>
+          <p class="line" title={slotLine}>
+            {#if slotEstimate}<span class="estimate" data-ms={Math.round(estimateMs!)}
+                >{slotLine}</span
+              >{:else}{slotLine}{/if}
+          </p>
+          {#if runningSince !== null}
             {#if estimateShown && now - runningSince < estimateMs!}<progress
+                class="bar"
+                title="Elapsed time against the estimate"
                 aria-label="Estimated progress, from elapsed time only"
                 max={estimateMs}
                 value={now - runningSince}
-              ></progress><small>Bar shows elapsed time against the estimate.</small
-              >{/if}
-            {#if fitView}<span class="fit-progress" data-phase={fitView.phase}
-                >{describeFit(fitView, describeDuration)}</span
+              ></progress>{:else if estimateShown}<progress
+                class="bar over"
+                title="The estimate has passed; the fit is still running"
+                aria-label="The fit is taking longer than estimated"
+              ></progress>{:else}<span class="bar-gap"></span>{/if}
+            {#if fitView}<p class="line fit-progress" data-phase={fitView.phase} title={describeFit(fitView, describeDuration)}
+                >{describeFit(fitView, describeDuration)}</p
               >{#if fitView.fraction !== null}<progress
+                  class="bar"
                   aria-label="Progress of the current step of the fit"
                   max="1"
                   value={fitView.fraction}
                 ></progress>{:else}<progress
+                  class="bar"
                   aria-label="Progress of the current step of the fit (unknown length)"
                 ></progress>{/if}{/if}
-          </div>{/if}
+          {/if}
+        </div>
         {#if error}<p role="alert" class="error">{error}</p>{/if}
       </div>
     </aside>

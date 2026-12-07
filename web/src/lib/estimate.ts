@@ -17,7 +17,12 @@ import type { DemoBackend } from "./backend";
  * Fit time as `setup * (n / m)^setupPower + T * perIteration * (n / m)^power`
  * for `n` rows when measured on `m = probeRows`. Methods without an
  * `iterations` entry have only the first term. The powers were fitted to
- * timings of the demo's WebAssembly module on 250 to 4,000 rows.
+ * timings of the demo's WebAssembly module on 250 to 4,000 rows; those of the
+ * dense methods (Isomap, spectral embedding, kernel PCA) were checked against
+ * Chromium on 300 to 1,000 rows, where fits with progress reporting, as real
+ * runs are, ran at about n^3.1. The probes must report progress too (see
+ * playground.worker.ts): a plain fit is faster (in Bun, Isomap on 1,000
+ * points took 25 s plain and 51 s with progress), so an estimate from it is low.
  */
 export interface CostModel {
   probeRows: number;
@@ -40,8 +45,8 @@ export const PROJECTION_COSTS: Record<ProjectionMethod, CostModel | null> = {
   // Dense n-by-n eigenproblems. Above n^3 where the matrix outgrows the cache.
   mds: { probeRows: 400, setupPower: 2.4 },
   kernel_pca: { probeRows: 300, setupPower: 3.4 },
-  spectral: { probeRows: 300, setupPower: 3.4 },
-  isomap: { probeRows: 300, setupPower: 3.4 },
+  spectral: { probeRows: 300, setupPower: 3.3 },
+  isomap: { probeRows: 300, setupPower: 3.2 },
   // Exact t-SNE: affinities and every iteration visit all pairs of rows.
   tsne: {
     probeRows: 400,
@@ -230,16 +235,29 @@ export function describeDuration(ms: number): string {
   return "over an hour";
 }
 
-/** The line shown while a fit runs. */
+/**
+ * The line shown while a fit runs. `excluded` names a step whose time the estimate
+ * leaves out (k-means or a Gaussian mixture on many rows, see `unestimated`): the
+ * line then says what the number covers and gives no time left, which the part
+ * of the fit that is not estimated would make false.
+ */
 export function describeProgress(
   elapsedMs: number,
   estimateMs: number | null,
+  excluded: string | null = null,
 ): string {
   const elapsed = `${Math.floor(elapsedMs / 1000)} s elapsed`;
-  if (estimateMs === null || estimateMs < WORTH_SHOWING_MS) return elapsed;
-  const total = `estimated total ${describeDuration(estimateMs)}`;
+  if (estimateMs === null || estimateMs < WORTH_SHOWING_MS) {
+    return excluded ? `${elapsed} · the time of ${excluded} is not estimated` : elapsed;
+  }
   const left = estimateMs - elapsedMs;
+  if (excluded) {
+    return left > 0
+      ? `${elapsed} · estimated ${describeDuration(estimateMs)} without ${excluded}, which is not estimated`
+      : `${elapsed} · taking longer than the ${describeDuration(estimateMs).replace("about ", "")} estimated without ${excluded}`;
+  }
+  const total = `estimated total ${describeDuration(estimateMs)}`;
   return left > 0
     ? `${elapsed} · ${total}, ${describeDuration(left)} left`
-    : `${elapsed} · longer than the ${describeDuration(estimateMs).replace("about ", "")} estimated`;
+    : `${elapsed} · taking longer than the ${describeDuration(estimateMs).replace("about ", "")} estimated`;
 }
