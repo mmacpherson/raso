@@ -10,6 +10,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: points can be colored by the built-in dataset's own truth, as named groups or, for the swiss roll, a gradient along the roll, with a legend. Changing the coloring between this, none and a finished clustering does not refit the projection (#49).
 
+- Browser playground: a light and a dark theme. The page follows the system preference, a toggle in the header (system, light, dark; keyboard-operable, labelled) remembers an explicit choice, and the theme is set before the first paint so there is no flash. Every color, including the plot's background, points, category palette, gradient, noise grey and dimmed previous result, comes from CSS variables; text and marks are contrast-checked in both themes by a test (#58).
+
 ### Changed
 
 - Documentation only; no output changes. UMAP's `n_neighbors` counts other points, while umap-learn counts the point as its own first neighbour, so umap-learn's value is raso's plus one for the same number of other points (its 15 is raso's 14). That converts the count; the graphs are not identical (the membership weights differ, more at small values, and duplicate points and ties can change more). The Rust, Python and JavaScript documentation now says so, and [docs/methods.md](docs/methods.md#neighbour-counts-and-the-reference-libraries) gives the correspondence for every method with a neighbour count (spectral embedding, Isomap, PaCMAP, t-SNE's perplexity, HDBSCAN and DBSCAN). A new reference test checks UMAP's graph against umap-learn 0.6.0's `fuzzy_simplicial_set` at the shifted value, pins the known exceptions, and checks that equal values give different edges.
