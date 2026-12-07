@@ -18,6 +18,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 - Browser playground: on a phone the controls are a sheet over the plot. Closed, it shows the method, the data and the settings in one line, with Run or Cancel beside it when needed; open, it holds all the controls (#53).
 
+- Browser playground: the swiss roll has 1,000 points instead of 240, enough for PaCMAP and UMAP to unroll it in about a second; Isomap, spectral embedding, kernel PCA and t-SNE take 8 to 37 s on it, so they show a Run button with the estimate (#54).
+
 ### Fixed
 
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).

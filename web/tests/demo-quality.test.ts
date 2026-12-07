@@ -1,6 +1,10 @@
 // Every projection, at the demo's own settings, on the demo's own datasets.
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { DATASETS } from "../src/lib/datasets";
+import { DATASETS as SHOWN, makeSwissRoll } from "../src/lib/datasets";
+
+// The floors below were measured on the 240-point roll; the demo shows 1,000 points
+// (Isomap, spectral embedding and kernel PCA take half a minute on those).
+const DATASETS = SHOWN.map((d) => (d.id === "swiss-roll" ? makeSwissRoll(240) : d));
 import { defaultProjection } from "../src/lib/playground";
 import {
   METHODS,

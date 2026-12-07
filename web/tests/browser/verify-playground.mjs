@@ -470,6 +470,15 @@ try {
     /between 0 and 1/.test(document.querySelector("[role=status]")?.textContent ?? ""),
   );
   assert.equal(await page.getByRole("alert").count(), 0);
+  // The roll opens with PaCMAP on its 1,000 points; t-SNE there takes seconds, so it asks.
+  await dataset.selectOption("swiss-roll");
+  await finish();
+  assert.match(await page.locator(".titlebar h2").innerText(), /^PaCMAP of 3D Swiss Roll/);
+  assert.match(await page.locator(".titlebar small").innerText(), /^1,000 points/);
+  await projection.selectOption("tsne");
+  await page
+    .getByRole("button", { name: /^Run projection \(/ })
+    .waitFor({ state: "visible", timeout: 60000 });
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");

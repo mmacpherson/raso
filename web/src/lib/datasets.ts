@@ -77,9 +77,13 @@ function makeHighDimBlobs(): Dataset {
   };
 }
 
-function makeSwissRoll(): Dataset {
+/**
+ * A swiss roll of `nSamples` points. The demo shows 1,000: at 240 the roll is too
+ * sparse for any method to show it clearly (raso-demo-diagnosis.md); the tests
+ * use 240 where a method takes minutes on 1,000.
+ */
+export function makeSwissRoll(nSamples = 1000): Dataset {
   const rng = mulberry32(7);
-  const nSamples = 240;
   const nFeatures = 3;
   const data = new Float64Array(nSamples * nFeatures);
   const truth: number[] = [];
@@ -96,8 +100,7 @@ function makeSwissRoll(): Dataset {
   return {
     id: "swiss-roll",
     label: "3D Swiss Roll",
-    summary:
-      "240 points on a rolled two-dimensional surface in three-dimensional space.",
+    summary: `${nSamples.toLocaleString("en-US")} points on a rolled two-dimensional surface in three-dimensional space.`,
     nSamples,
     nFeatures,
     data,

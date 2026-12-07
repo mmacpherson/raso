@@ -51,3 +51,16 @@ test("every method in view counts, the second plot and the clustering included",
 test("a size advisory always asks", () => {
   expect(decide({ ...base, rows: 100, config: config("pca"), advisory: true })).toEqual({ action: "ask" });
 });
+
+test("on the 1,000-point roll, the fast methods run and the dense ones ask", () => {
+  const rows = 1000;
+  for (const m of ["pca", "umap", "pacmap"] as const)
+    expect(decide({ ...base, rows, config: config(m) })).toEqual({ action: "run" });
+  // Isomap, spectral, kernel PCA and t-SNE take 8 to 37 s here: they wait for the probe, then ask.
+  for (const m of ["tsne", "isomap", "spectral", "kernel_pca"] as const) {
+    expect(decide({ ...base, rows, config: config(m), estimating: true })).toEqual({ action: "wait" });
+    expect(decide({ ...base, rows, config: config(m), estimateMs: 8000 })).toEqual({ action: "ask" });
+  }
+  // Classical MDS is 0.6 s: over its row limit, so the probe decides, and runs.
+  expect(decide({ ...base, rows, config: config("mds"), estimateMs: 700 })).toEqual({ action: "run" });
+});

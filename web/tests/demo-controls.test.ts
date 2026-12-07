@@ -3,7 +3,7 @@
 // checks that list against the page.
 import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { cluster, type ClusterMethod, type ClusterOptions } from "../src/lib/clustering";
-import { DATASETS } from "../src/lib/datasets";
+import { DATASETS, makeSwissRoll } from "../src/lib/datasets";
 import { defaultClustering, defaultProjection } from "../src/lib/playground";
 import { project, type ProjectionMethod, type ProjectionOptions } from "../src/lib/projection";
 import controls from "./support/controls.json";
@@ -18,7 +18,11 @@ let wasm: Awaited<ReturnType<typeof loadWasm>>;
 beforeAll(async () => {
   wasm = await loadWasm();
 });
-const dataset = (id: string) => DATASETS.find((d) => d.id === id)!;
+// The roll is 1,000 points in the demo; these tests run each method twice, and
+// Isomap, spectral embedding and kernel PCA take half a minute on 1,000 points.
+const smallRoll = makeSwissRoll(240);
+const dataset = (id: string) =>
+  id === "swiss-roll" ? smallRoll : DATASETS.find((d) => d.id === id)!;
 
 type Change<O> = { data: string; set: Partial<O>; base?: Partial<O> };
 const roll = "swiss-roll";

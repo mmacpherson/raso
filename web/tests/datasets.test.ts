@@ -1,6 +1,6 @@
 // The built-in datasets' truth: one value per row, and aligned with the rows it describes.
 import { expect, test } from "bun:test";
-import { DATASETS } from "../src/lib/datasets";
+import { DATASETS, makeSwissRoll } from "../src/lib/datasets";
 
 const get = (id: string) => DATASETS.find((d) => d.id === id)!;
 const row = (d: (typeof DATASETS)[number], i: number) =>
@@ -65,4 +65,11 @@ test("swiss roll: the position grows with the distance from the roll's axis", ()
     const t = 1.5 * Math.PI * (1 + 2 * position);
     expect(Math.abs(Math.hypot(x, z) - t)).toBeLessThan(2);
   });
+});
+
+test("the roll has 1,000 points in the demo and any other count on request", () => {
+  expect(get("swiss-roll").nSamples).toBe(1000);
+  expect(get("swiss-roll").summary).toContain("1,000 points");
+  expect(makeSwissRoll(240).nSamples).toBe(240);
+  expect(makeSwissRoll(240).truth).toHaveLength(240);
 });
