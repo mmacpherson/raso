@@ -63,6 +63,11 @@ for (const [name, theme] of [["dark", dark], ["light", light]] as const) {
     expect(contrast(hexOnly(theme, "on-accent"), hexOnly(theme, "accent")), "on-accent on accent").toBeGreaterThanOrEqual(4.5);
     expect(contrast(hexOnly(theme, "warn"), hexOnly(theme, "bg")), "warn on bg").toBeGreaterThanOrEqual(4.5);
     expect(contrast(hexOnly(theme, "warn-text"), hexOnly(theme, "warn-bg")), "warning text").toBeGreaterThanOrEqual(4.5);
+    // The line and bar shown once a fit passes its estimate sit on the controls' panel.
+    for (const ground of ["panel", "panel-2", "bg"]) {
+      expect(contrast(hexOnly(theme, "warn-text"), hexOnly(theme, ground)), `warn text on ${ground}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(hexOnly(theme, "warn"), hexOnly(theme, ground)), `warn bar on ${ground}`).toBeGreaterThanOrEqual(3);
+    }
     expect(contrast(hexOnly(theme, "error-text"), hexOnly(theme, "error-bg")), "error text").toBeGreaterThanOrEqual(4.5);
     expect(contrast(hexOnly(theme, "plot-tooltip-text"), hexOnly(theme, "plot-tooltip-bg")), "tooltip").toBeGreaterThanOrEqual(4.5);
   });
