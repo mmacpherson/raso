@@ -67,7 +67,7 @@ test("on the 1,000-point roll, the fast methods run and the dense ones ask", () 
 
 import { mayAutoRun, needsRunButton, supersedes } from "../src/lib/autorun";
 
-const idle = { problem: null, action: "run" as const, waiting: true, parsing: false, hasFeatures: true, attemptKey: null, wanted: "k1" };
+const idle = { problem: null, action: "run" as const, waiting: true, parsing: false, hasFeatures: true, attemptKey: null, wanted: "k1", compatibleRunning: false };
 
 test("an automatic run never starts while a file is read, for invalid settings, or twice for the same settings", () => {
   expect(mayAutoRun(idle)).toBe(true);
@@ -78,6 +78,8 @@ test("an automatic run never starts while a file is read, for invalid settings, 
   expect(mayAutoRun({ ...idle, hasFeatures: false })).toBe(false);
   expect(mayAutoRun({ ...idle, attemptKey: "k1" })).toBe(false);
   expect(mayAutoRun({ ...idle, attemptKey: "k0" })).toBe(true);
+  // A fit already running for what is wanted (the coloring changed since it started) is not repeated.
+  expect(mayAutoRun({ ...idle, compatibleRunning: true })).toBe(false);
 });
 
 test("a cancelled or failed attempt gets the Run button; a finished or superseded one does not", () => {
