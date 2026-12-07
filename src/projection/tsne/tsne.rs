@@ -114,6 +114,8 @@ impl Tsne {
 
     /// Target perplexity of each point's conditional distribution (default
     /// 30.0). Must be finite, positive and less than the number of samples.
+    /// The distribution is over all other points, as in scikit-learn's exact
+    /// method, so the same value means the same as there.
     #[must_use]
     pub fn perplexity(mut self, p: f64) -> Self {
         self.perplexity = p;

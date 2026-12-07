@@ -95,8 +95,17 @@ impl Umap {
         }
     }
 
-    /// Number of nearest neighbours in the fuzzy graph (default 15). Must be
-    /// less than the number of samples: [`fit`](Self::fit) returns
+    /// Number of nearest neighbours of each point in the fuzzy graph,
+    /// **excluding the point itself** (default 15). umap-learn counts the
+    /// point as its own first neighbour, so its `n_neighbors` is raso's plus
+    /// one for the same neighbours (umap-learn's 15 is raso's 14). The graphs
+    /// then have the same edges, but their membership weights differ, more at
+    /// small values: raso's bandwidth search aims for log2(k), umap-learn's for
+    /// log2(k + 1). One neighbour more or fewer matters mainly on small or
+    /// sparse data near a connectivity threshold, where it can add or remove
+    /// the edges that join separate parts of the data.
+    ///
+    /// Must be less than the number of samples: [`fit`](Self::fit) returns
     /// [`UmapError::TooManyNeighbors`] otherwise, where umap-learn warns and
     /// truncates it to `n_samples - 1`.
     #[must_use]

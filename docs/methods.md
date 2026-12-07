@@ -9,6 +9,7 @@ of cost and memory.
 - [PCA, probabilistic PCA and classical MDS](#pca-probabilistic-pca-and-classical-mds)
 - [Truncated SVD, Kernel PCA, spectral embedding, Isomap and PaCMAP](#truncated-svd-kernel-pca-spectral-embedding-isomap-and-pacmap)
 - [t-SNE, UMAP and HDBSCAN](#t-sne-umap-and-hdbscan)
+- [Neighbour counts and the reference libraries](#neighbour-counts-and-the-reference-libraries)
 - [Clustering in original feature space](#clustering-in-original-feature-space)
 - [Roadmap](#roadmap)
 
@@ -134,6 +135,34 @@ let pairwise = Pacmap::new().n_neighbors(10).random_state(42).fit_transform(x.vi
 Reference provenance and numerical fixtures live in [this directory](.) (`tests-pca.md`, `tests-ppca.md`, `tests-mds.md`, `tests-svd-kernel.md`, `tests-manifold.md`, `tests-pacmap.md`).
 
 Seeds and platforms: see [Reproducibility](../README.md#reproducibility).
+
+## Neighbour counts and the reference libraries
+
+Every raso neighbour count except DBSCAN's `min_samples` counts **other points**: the point itself is not one of its
+own neighbours. Some reference libraries count it, so the same number can mean one neighbour fewer there. To port a
+setting:
+
+| Method and setting | Reference | Reference value for the same neighbours |
+|---|---|---|
+| UMAP `n_neighbors` | umap-learn | raso's plus one (umap-learn's 15 is raso's 14); see below |
+| `SpectralEmbedding` `n_neighbors` | scikit-learn `SpectralEmbedding` | raso's plus one |
+| `Isomap` `n_neighbors` | scikit-learn `Isomap` | the same |
+| PaCMAP `n_neighbors` | pacmap | the same: pacmap also leaves the point out of its neighbour pairs |
+| t-SNE `perplexity` | scikit-learn `TSNE`, openTSNE | the same: not a neighbour count. raso's exact affinities use all other points, as scikit-learn's exact method does |
+| HDBSCAN `min_samples` | hdbscan; scikit-learn `HDBSCAN` | the same as hdbscan; raso's plus one in scikit-learn |
+| DBSCAN `min_samples` | scikit-learn `DBSCAN` | the same: both count the point itself |
+
+**UMAP.** umap-learn counts each point as its own first neighbour, so its `n_neighbors` is raso's plus one for the same
+neighbours, and the fuzzy graphs then have the same edges. Their membership weights still differ: raso's bandwidth
+search aims for log2(k) over its k neighbours, and umap-learn's for log2(k + 1) over the same points. Against
+umap-learn 0.6.0 the largest weight difference was 0.022 at raso's 14 on a 240-point swiss roll (the playground's
+generator), and 0.28 at raso's 4 on the same data; with umap-learn's target substituted, the weights agree to 6e-6
+(`src/projection/umap/graph.rs`, fixture `tests/fixtures/umap/fuzzy_graph.json`). One neighbour more or fewer matters
+mainly on small or sparse data near a connectivity threshold, where it can add or remove the edges that join separate
+parts of the data. On that roll, raso's 14 and umap-learn's 15 gave layouts whose global order was statistically
+indistinguishable over 200 seeds, while raso's 15 kept the roll's order in fewer runs than umap-learn's 15. `transform` does not
+shift: in both libraries it places each new row by its `n_neighbors` nearest training rows, so a raso model fitted
+with 14 uses 14 where umap-learn's fitted with 15 uses 15.
 
 ## Clustering in original feature space
 
