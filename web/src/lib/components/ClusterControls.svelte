@@ -4,23 +4,32 @@
   let {
     method = $bindable(),
     options = $bindable(),
-  }: { method: Coloring; options: ClusterOptions } = $props();
+    truth = null,
+  }: {
+    method: Coloring;
+    options: ClusterOptions;
+    /** What the dataset's own truth is called ("The dataset's own groups"), or null if it has none. */
+    truth?: string | null;
+  } = $props();
 </script>
 
 <section class="control-card">
-  <h3>Color by cluster</h3>
+  <h3>Color points</h3>
   <label
     >Clustering method<select aria-label="Clustering method" bind:value={method}
-      ><option value="none">None — one color</option
+      >{#if truth}<option value="truth">{truth}</option
+        >{/if}<option value="none">None — one color</option
       >{#each CLUSTER_METHODS as m}<option value={m.id}>{m.label}</option
         >{/each}</select
     ></label
   >
   <p class="hint">
-    Groups are fitted to the selected original features, before projection. {method ===
-    "none"
-      ? "All points use one color."
-      : "Gray points are noise."}
+    {#if method === "truth"}These colors come from the dataset itself, not from the
+      data: they show where its points belong, so you can judge a projection or a
+      clustering against them.{:else}Groups are fitted to the selected original
+      features, before projection. {method === "none"
+        ? "All points use one color."
+        : "Gray points are noise."}{/if}
   </p>
   {#if ["kmeans", "agglomerative", "gmm"].includes(method)}<label
       >Number of clusters<input

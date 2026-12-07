@@ -110,8 +110,19 @@ try {
       .getByLabel("Clustering method", { exact: true })
       .locator("option")
       .count(),
-    6,
+    7,
   );
+  // The dataset's own truth recolors the points without a new fit, and shows its legend.
+  const coloring = page.getByLabel("Clustering method", { exact: true });
+  await coloring.selectOption("truth");
+  await page.getByLabel("Color legend", { exact: true }).waitFor();
+  assert.equal(await page.locator("[role=status]").innerText(), "Finished");
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /Colored by: the dataset's own groups/,
+  );
+  await coloring.selectOption("none");
+  assert.equal(await page.getByLabel("Color legend", { exact: true }).count(), 0);
   await page
     .getByRole("button", { name: "Single method", exact: true })
     .click();
@@ -136,6 +147,14 @@ try {
     document
       .querySelector("[role=status]")
       ?.textContent?.startsWith("Loaded sample.csv"),
+  );
+  // An uploaded table has no truth to color by.
+  assert.equal(
+    await page
+      .getByLabel("Clustering method", { exact: true })
+      .locator("option")
+      .count(),
+    6,
   );
   await page.locator(".data-options summary").click();
   assert.equal(

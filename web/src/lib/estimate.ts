@@ -4,7 +4,7 @@
 // timing probes, not from the running fit, whose own progress is shown beside
 // it (fitprogress.ts).
 import { cluster, type ClusterMethod } from "./clustering";
-import type { RunConfig } from "./playground";
+import { clusters, type RunConfig } from "./playground";
 import {
   project,
   type ProjectionInput,
@@ -110,9 +110,9 @@ function steps(config: RunConfig): Step[] {
   const projections =
     config.mode === "compare" ? [config.a, config.b] : [config.a];
   return [
-    ...(config.coloring === "none"
-      ? []
-      : [{ kind: "clustering" as const, method: config.coloring }]),
+    ...(clusters(config.coloring)
+      ? [{ kind: "clustering" as const, method: config.coloring }]
+      : []),
     ...projections.map((p) => ({ kind: "projection" as const, ...p })),
   ];
 }

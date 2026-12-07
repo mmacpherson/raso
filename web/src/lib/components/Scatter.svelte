@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { groupColour } from "../colouring";
   let {
     coords,
     labels,
+    colors = undefined,
     title,
     highlighted = null,
     large = false,
@@ -11,6 +13,8 @@
   }: {
     coords: Float64Array;
     labels: number[];
+    /** One colour per point; replaces the colours made from `labels`. */
+    colors?: string[];
     title: string;
     pointLabels?: string[];
     large?: boolean;
@@ -21,18 +25,6 @@
   let width = $state(400);
   let height = $state(340);
   let points: { x: number; y: number }[] = [];
-  const palette = [
-    "#58a6ff",
-    "#f78166",
-    "#3fb950",
-    "#d2a8ff",
-    "#ffa657",
-    "#39c5cf",
-    "#ff7b72",
-    "#79c0ff",
-    "#e3b341",
-    "#a5d6ff",
-  ];
 
   $effect(() => {
     if (!canvas) return;
@@ -75,8 +67,7 @@
       const x = width / 2 + (coords[i * 2] / normalizer - midX) * scale;
       const y = height / 2 - (coords[i * 2 + 1] / normalizer - midY) * scale;
       points.push({ x, y });
-      ctx.fillStyle =
-        labels[i] >= 0 ? palette[labels[i] % palette.length] : "#697583";
+      ctx.fillStyle = colors ? colors[i] : groupColour(labels[i]);
       ctx.globalAlpha = highlighted === null || highlighted === i ? 0.9 : 0.4;
       ctx.beginPath();
       ctx.arc(

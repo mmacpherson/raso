@@ -27,6 +27,7 @@
     defaultProjection,
     defaultClustering,
     sizeAdvisory,
+    clusters,
     type Mode,
     type ProjectionConfig,
     type Coloring,
@@ -37,6 +38,13 @@
   import ProjectionControls from "./lib/components/ProjectionControls.svelte";
   import ClusterControls from "./lib/components/ClusterControls.svelte";
   import Scatter from "./lib/components/Scatter.svelte";
+  import Legend from "./lib/components/Legend.svelte";
+  import {
+    truthColours,
+    truthLegend,
+    truthName,
+    truthOptionLabel,
+  } from "./lib/colouring";
   function builtIn(d: Dataset): Table {
     return makeTable(
       d.label,
@@ -93,7 +101,8 @@
   // The fit in progress, from the worker's throttled events.
   let tracker = new FitTracker(),
     fitView = $state<FitView | null>(null);
-  let resultKey = $state("");
+  let resultProjectionKey = $state(""),
+    resultGroupingKey = $state("");
   const config = $derived<RunConfig>({ mode, a, b, coloring, clustering });
   const selection = $derived<Selection>({
     features: selected,
@@ -105,6 +114,20 @@
   const key = $derived(
     JSON.stringify({ source, revision, selection, config }),
   );
+  // The built-in dataset on show, if any: its truth can colour the points.
+  const dataset = $derived(
+    source === "uploaded"
+      ? null
+      : (DATASETS.find((d) => d.id === source) ?? null),
+  );
+  // A result stays valid for any plain colouring (none, or the dataset's truth);
+  // only a clustering needs its own fit.
+  const projectionKey = $derived(
+    JSON.stringify({ source, revision, selection, mode, a, b }),
+  );
+  const groupingKey = $derived(
+    clusters(coloring) ? JSON.stringify({ coloring, clustering }) : "",
+  );
   const advisory = $derived(
     sizeAdvisory(
       Math.min(table.rows.length, subsample ? sampleSize : table.rows.length),
@@ -112,7 +135,28 @@
       config,
     ),
   );
-  const stale = $derived(result !== null && resultKey !== key);
+  const stale = $derived(
+    result !== null &&
+      (resultProjectionKey !== projectionKey ||
+        (clusters(coloring) && resultGroupingKey !== groupingKey)),
+  );
+  // What the points show: one color, the dataset's truth, or the fitted clusters.
+  const shown = $derived.by(() => {
+    if (!result) return null;
+    if (coloring === "truth" && dataset)
+      return {
+        labels: Array<number>(result.input.nSamples).fill(0),
+        colors: truthColours(dataset, result.input.sourceRows),
+        legend: truthLegend(dataset),
+      };
+    if (!clusters(coloring))
+      return {
+        labels: Array<number>(result.input.nSamples).fill(0),
+        colors: undefined,
+        legend: null,
+      };
+    return { labels: result.labels, colors: undefined, legend: null };
+  });
   const rowsToFit = $derived(
     Math.min(table.rows.length, subsample ? sampleSize : table.rows.length),
   );
@@ -180,6 +224,8 @@
     if (label === -1) label = null;
     standardize = false;
     subsample = false;
+    // An uploaded table has no truth to color by.
+    if (coloring === "truth" && source === "uploaded") coloring = "none";
     result = null;
     error = null;
     highlighted = null;
@@ -255,7 +301,8 @@
   }
   function run() {
     if (advisory && !acceptedLarge) return;
-    const runKey = key;
+    const runProjectionKey = projectionKey,
+      runGroupingKey = groupingKey;
     highlighted = null;
     start(
       {
@@ -267,7 +314,8 @@
       (message) => {
         if (message.kind !== "result") return;
         result = message.result;
-        resultKey = runKey;
+        resultProjectionKey = runProjectionKey;
+        resultGroupingKey = runGroupingKey;
         status = "Finished";
       },
     );
@@ -504,7 +552,11 @@
             bind:method={b.method}
             bind:options={b.options}
           />{/if}
-        <ClusterControls bind:method={coloring} bind:options={clustering} />
+        <ClusterControls
+          bind:method={coloring}
+          bind:options={clustering}
+          truth={dataset ? truthOptionLabel(dataset) : null}
+        />
       </div>
     </fieldset>
     {#if advisory}<aside class="advisory">
@@ -585,10 +637,12 @@
         >{#if result.input.nSamples < result.input.complete}<span
             >Sampled from {result.input.complete.toLocaleString()} complete rows</span
           >{/if}<span
-          >{result.config.coloring === "none"
-            ? "No clustering"
-            : `${CLUSTER_METHODS.find((m) => m.id === result!.config.coloring)?.label} · ${result.clusterMs.toFixed(1)} ms`}</span
-        >
+          >{clusters(result.config.coloring)
+            ? `${CLUSTER_METHODS.find((m) => m.id === result!.config.coloring)?.label} · ${result.clusterMs.toFixed(1)} ms`
+            : "No clustering"}</span
+        >{#if coloring === "truth" && dataset}<span
+            >Colored by: {truthOptionLabel(dataset).toLowerCase()}</span
+          >{/if}
       </div>
       {#if result.converged === false}<p class="warning">
           The Gaussian mixture reached its iteration limit. Increase it to give
@@ -611,7 +665,8 @@
             </header>
             <Scatter
               coords={projection.coords}
-              labels={result.labels}
+              labels={shown!.labels}
+              colors={shown!.colors}
               pointLabels={result.input.labels}
               title={`${result.b ? (i === 0 ? "A" : "B") : "Single"} projection`}
               large={!result.b}
@@ -625,11 +680,14 @@
             </footer>
           </article>{/each}
       </div>
+      {#if shown?.legend}<Legend legend={shown.legend} />{/if}
       <div class="point-info" aria-live="polite">
         {#if highlighted !== null}<strong
             >{result.input.labels[highlighted]}</strong
           ><span>Source row {result.input.sourceRows[highlighted] + 1}</span
-          >{#if result.config.coloring !== "none"}<span
+          >{#if coloring === "truth" && dataset}<span
+              >{truthName(dataset, result.input.sourceRows[highlighted])}</span
+            >{:else if clusters(coloring)}<span
               >{result.labels[highlighted] === -1
                 ? "Noise"
                 : `Cluster ${result.labels[highlighted] + 1}`}</span
