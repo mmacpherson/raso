@@ -422,6 +422,16 @@ try {
   await page.getByLabel("Minimum cluster size", { exact: true }).fill("220");
   await run();
   assert.equal(await page.getByTestId("expect").count(), 0);
+  // Settings of a method that is not in use do not count: UMAP's iterations changed,
+  // then back to PCA, is the preset's view again.
+  await page.getByLabel("Minimum cluster size", { exact: true }).fill("5");
+  await page.getByLabel("Projection", { exact: true }).selectOption("umap");
+  await page.getByLabel("Projection iterations", { exact: true }).fill("20");
+  await run();
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  await page.getByLabel("Projection", { exact: true }).selectOption("pca");
+  await run();
+  assert.match(await page.getByTestId("expect").innerText(), /Two interleaved arcs/);
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");

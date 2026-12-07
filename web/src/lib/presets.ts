@@ -13,6 +13,7 @@ import {
 } from "./playground";
 import type { ProjectionMethod, ProjectionOptions } from "./projection";
 import type { Mode } from "./playground";
+import { effectiveClustering, effectiveProjection } from "./effective";
 
 export interface Preset {
   /** Projection A. */
@@ -102,9 +103,17 @@ export function matchesPreset(preset: Preset, view: View): boolean {
   if (view.coloring !== preset.coloring) return false;
   const p = view.preparation;
   if (p.standardize || p.subsample || !p.allFeatures) return false;
+  // Only the settings in use count: a dormant method's options say nothing about the view.
   const projection = (shown: ProjectionConfig, wanted: Preset["a"]) =>
-    shown.method === wanted.method && same(shown.options, projectionOf(wanted).options);
+    shown.method === wanted.method &&
+    same(effectiveProjection(shown).options, effectiveProjection(projectionOf(wanted)).options);
   if (!projection(view.a, preset.a)) return false;
   if (view.mode === "compare" && !projection(view.b, preset.b)) return false;
-  return !clusters(preset.coloring) || same(view.clustering, clusteringOf(preset));
+  return (
+    !clusters(preset.coloring) ||
+    same(
+      effectiveClustering(view.coloring, view.clustering),
+      effectiveClustering(preset.coloring, clusteringOf(preset)),
+    )
+  );
 }
