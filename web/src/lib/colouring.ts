@@ -2,6 +2,17 @@
 import type { Dataset } from "./datasets";
 
 /** The colours the plot draws with, read from the page's theme (the `--cat-*`, `--noise` and `--grad-*` variables). */
+/**
+ * The opacity of a plotted point: the plot's own rule, and the one the contrast
+ * tests composite colours with. While a point is hovered the others are drawn at
+ * `DIMMED_ALPHA`, and the previous result under a running fit at the plot's CSS
+ * opacity (`.plots.stale`): those are deliberately fainter, to recede, and are
+ * not held to the 3:1 bound; tests give them a floor so they stay visible.
+ */
+export const MARK_ALPHA = 0.9;
+export const DIMMED_ALPHA = 0.4;
+export const STALE_OPACITY = 0.6;
+
 export interface Colours {
   categories: string[];
   noise: string;

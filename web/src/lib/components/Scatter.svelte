@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { groupColour, readColours } from "../colouring";
+  import { DIMMED_ALPHA, groupColour, MARK_ALPHA, readColours } from "../colouring";
   import { theme } from "../theme.svelte";
   let {
     coords,
@@ -75,7 +75,7 @@
       const y = height / 2 - (coords[i * 2 + 1] / normalizer - midY) * scale;
       points.push({ x, y });
       ctx.fillStyle = colors ? colors[i] : groupColour(labels[i], palette);
-      ctx.globalAlpha = highlighted === null || highlighted === i ? 0.9 : 0.4;
+      ctx.globalAlpha = highlighted === null || highlighted === i ? MARK_ALPHA : DIMMED_ALPHA;
       ctx.beginPath();
       ctx.arc(
         x,
