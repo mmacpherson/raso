@@ -13,7 +13,7 @@
     /** What the dataset's own truth is called ("The dataset's own groups"), or null if it has none. */
     truth?: string | null;
     /** A DBSCAN radius worked out from the data, if there is one. */
-    suggestedEps?: number | null;
+    suggestedEps?: { radius: number; rows: number } | null;
   } = $props();
   const summary = $derived(
     method !== "none" && method !== "truth" ? clusteringSummary(method, options) : "",
@@ -40,15 +40,18 @@
         : "Gray points are noise."}{/if}
   </p>
   {#if method === "dbscan" && suggestedEps !== null}<p class="hint">
-      Suggested radius for these data:
+      Suggested radius for these data and {options.metric} distance:
       <button
         type="button"
         class="linklike"
         title="Use this radius"
-        onclick={() => (options.eps = suggestedEps)}>{suggestedEps}</button
-      >, so that almost every point has {options.minSamples} points within reach (the
-      95th percentile of each point's distance to its {options.minSamples}th
-      nearest point). A starting point, not an answer.
+        onclick={() => (options.eps = suggestedEps.radius)}>{suggestedEps.radius}</button
+      >. At it, 95% of {suggestedEps.rows.toLocaleString("en-US")} sampled points have at least
+      {options.minSamples} points within reach, themselves included. A starting point, not an answer.
+    </p>{/if}
+  {#if method === "dbscan" && suggestedEps === null}<p class="hint">
+      No radius is suggested: it needs a minimum samples of 2 or more, no more than the number of rows,
+      and points that do not all coincide.
     </p>{/if}
   {#if method !== "none" && method !== "truth"}<details class="settings">
     <summary>Settings<small>{summary}</small></summary>

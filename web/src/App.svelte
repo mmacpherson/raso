@@ -51,8 +51,9 @@
   import { projectionSummary } from "./lib/summary";
   import {
     columnReport,
+    columnSpreads,
     constantColumns,
-    dominatingColumn,
+    dominatingColumns,
     incompleteRows,
     round2,
     suggestRadius,
@@ -269,16 +270,32 @@
   const own = $derived(source === "uploaded");
   const columnNotes = $derived(own ? columnReport(table, selected, label) : null);
   const incomplete = $derived(own ? incompleteRows(table, selected) : null);
-  const constants = $derived(own ? constantColumns(table, selected) : []);
-  const dominating = $derived(
-    own && !standardize ? dominatingColumn(table, selected) : null,
+  // The rows a fit uses (complete rows, after any sampling), before standardizing:
+  // what is said about spread and constant columns is about these, not about each
+  // column's own numbers.
+  const usedRows = $derived.by(() => {
+    if (!own || !selected.length) return null;
+    try {
+      return prepare(table, { ...selection, standardize: false });
+    } catch {
+      return null;
+    }
+  });
+  const spreads = $derived(
+    usedRows
+      ? columnSpreads(usedRows.data, usedRows.nSamples, usedRows.nFeatures, usedRows.featureNames)
+      : [],
   );
+  const constants = $derived(constantColumns(spreads));
+  const dominating = $derived(!standardize ? dominatingColumns(spreads) : null);
+  // DBSCAN's radius, for the rows and the standardization the fit will use and
+  // the distance it is set to.
   const suggestedEps = $derived.by(() => {
     if (coloring !== "dbscan" || !selected.length) return null;
     try {
-      const rows = Math.min(table.rows.length, subsample ? sampleSize : 2000);
-      const p = prepare(table, { ...selection, sample: rows < table.rows.length ? rows : null });
-      return suggestRadius(p.data, p.nSamples, p.nFeatures, clustering.minSamples);
+      const p = prepare(table, selection);
+      const metric = clustering.metric as "euclidean" | "manhattan" | "cosine";
+      return suggestRadius(p.data, p.nSamples, p.nFeatures, clustering.minSamples, metric);
     } catch {
       return null;
     }
@@ -709,17 +726,22 @@
               </p>{/if}
             {#if constants.length}<p>
                 <em>{constants.join(", ")}</em> {constants.length === 1 ? "has" : "have"} the same value in
-                every row and tells the methods nothing; uncheck {constants.length === 1 ? "it" : "them"}.
+                every row used and tells the methods nothing; uncheck {constants.length === 1 ? "it" : "them"}.
+              </p>{/if}
+            {#if selected.length && !usedRows}<p class="warning-line">
+                No row has a number in every selected column, so nothing can be fitted. Uncheck the columns that
+                are mostly empty.
               </p>{/if}
             {#if dominating}<p class="warning-line">
-                <strong>{dominating.name}</strong> varies about {round2(dominating.times).toLocaleString("en-US")}
-                times more than the other columns, so distances are mostly about it.
+                <strong>{dominating.names.slice(0, 3).join(", ")}</strong>
+                {dominating.names.length === 1 ? "varies" : "vary"} about {round2(dominating.times).toLocaleString("en-US")}
+                times more than a typical column, so distances are mostly about {dominating.names.length === 1 ? "it" : "them"}.
                 <button type="button" class="linklike" onclick={() => (standardize = true)}
                   >Standardize</button
                 >
                 to give every column the same weight.
               </p>{:else if standardize}<p>
-                Standardized: each column is rescaled to the same spread, so each counts equally.
+                Standardized: each column that varies is rescaled to the same spread, so each counts equally.{constants.length ? " A column with one value becomes 0." : ""}
               </p>{/if}
           </div>{/if}
         <details class="data-options">

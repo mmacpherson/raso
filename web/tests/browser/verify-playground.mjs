@@ -278,7 +278,7 @@ try {
   assert.match(await notes.innerText(), /Using 3 of 4 columns: x, y, z\./);
   assert.match(await notes.innerText(), /Left out: id \(used to name the points\)/);
   assert.match(await notes.innerText(), /2 of 8 rows are left out/);
-  assert.match(await notes.innerText(), /Standardized: each column is rescaled/);
+  assert.match(await notes.innerText(), /Standardized: each column that varies is rescaled/);
   await page.locator(".data-options summary").click();
   assert.equal(
     await page.getByLabel("Point label / ID", { exact: true }).inputValue(),
@@ -310,10 +310,15 @@ try {
   await page.getByLabel("Color by", { exact: true }).selectOption("dbscan");
   const hint = page.getByRole("button", { name: /^\d/ }).first();
   const suggestion = await hint.innerText();
-  assert.match(await page.locator(".control-card .hint").filter({ hasText: "Suggested radius" }).innerText(), /95th percentile/);
+  const suggestionHint = page.locator(".control-card .hint").filter({ hasText: "Suggested radius" });
+  assert.match(await suggestionHint.innerText(), /euclidean distance: [\d.]+\. At it, 95% of \d+ sampled points/);
   await hint.click();
   await openSettings("Color by");
   assert.equal(await page.getByLabel("DBSCAN radius", { exact: true }).inputValue(), suggestion);
+  // The suggestion follows the distance chosen for DBSCAN.
+  await page.getByLabel("Cluster distance", { exact: true }).selectOption("manhattan");
+  assert.match(await suggestionHint.innerText(), /manhattan distance/);
+  await page.getByLabel("Cluster distance", { exact: true }).selectOption("euclidean");
   await page.getByLabel("Color by", { exact: true }).selectOption("none");
   await finish();
   // Find a visible colored point using canvas pixels, then inspect its real label.

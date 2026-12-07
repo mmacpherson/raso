@@ -4,7 +4,7 @@
  * column would dominate every distance, and a radius for DBSCAN taken from the
  * data. Plain functions of the table and the selection, so they can be tested.
  */
-import { numericValue, type Table } from "./table";
+import { numericValue, sampleIndices, type Table } from "./table";
 
 export interface ColumnReport {
   used: string[];
@@ -49,88 +49,128 @@ export function incompleteRows(table: Table, selected: number[]) {
   return { dropped, total: table.rows.length, columns };
 }
 
-/** The standard deviation of each selected column, over its numeric values. */
-function spreads(table: Table, selected: number[]): { name: string; sd: number }[] {
-  return selected.map((j) => {
-    let n = 0,
-      mean = 0,
+/** One feature's name and its standard deviation over the rows the fit uses. */
+export interface Spread {
+  name: string;
+  sd: number;
+}
+
+/**
+ * The spread of each feature of the prepared rows, the rows a fit actually
+ * uses: complete rows, after any sampling, not standardized. (Spread computed
+ * column by column over each column's own numbers would describe rows the fit
+ * drops.)
+ */
+export function columnSpreads(
+  data: Float64Array,
+  n: number,
+  d: number,
+  names: string[],
+): Spread[] {
+  const out: Spread[] = [];
+  for (let j = 0; j < d; j++) {
+    let mean = 0,
       m2 = 0;
-    for (const row of table.rows) {
-      const v = numericValue(row[j]);
-      if (v === null) continue;
-      n++;
+    for (let i = 0; i < n; i++) {
+      const v = data[i * d + j];
       const delta = v - mean;
-      mean += delta / n;
+      mean += delta / (i + 1);
       m2 += delta * (v - mean);
     }
-    return { name: table.columns[j], sd: n > 1 ? Math.sqrt(m2 / (n - 1)) : 0 };
-  });
+    out.push({ name: names[j], sd: n > 1 ? Math.sqrt(m2 / (n - 1)) : 0 });
+  }
+  return out;
 }
 
 /**
- * The column that dominates distances, if one does: its spread is at least
- * `factor` times the median spread of the other columns that vary at all.
+ * The columns that dominate distances: those whose spread is at least `factor`
+ * times the spread of the typical column (the lower median of the columns that
+ * vary at all), largest first. Several columns can dominate together.
  */
-export function dominatingColumn(
-  table: Table,
-  selected: number[],
+export function dominatingColumns(
+  spreads: Spread[],
   factor = 10,
-): { name: string; times: number } | null {
-  const all = spreads(table, selected).filter((s) => s.sd > 0);
-  if (all.length < 2) return null;
-  const top = all.reduce((a, b) => (b.sd > a.sd ? b : a));
-  const others = all.filter((s) => s !== top).map((s) => s.sd).sort((a, b) => a - b);
-  const times = top.sd / others[Math.floor(others.length / 2)];
-  return times >= factor ? { name: top.name, times } : null;
+): { names: string[]; times: number } | null {
+  const varying = spreads.filter((s) => s.sd > 0).sort((a, b) => b.sd - a.sd);
+  if (varying.length < 2) return null;
+  const ascending = varying.map((v) => v.sd).reverse();
+  const typical = ascending[Math.floor((ascending.length - 1) / 2)];
+  const top = varying.filter((s) => s.sd >= factor * typical);
+  return top.length ? { names: top.map((s) => s.name), times: top[0].sd / typical } : null;
 }
 
-/** Columns that hold one value in every row; they carry no information. */
-export function constantColumns(table: Table, selected: number[]): string[] {
-  return spreads(table, selected)
-    .filter((s) => s.sd === 0)
-    .map((s) => s.name);
+/** Columns that hold one value in every row used; they carry no information. */
+export function constantColumns(spreads: Spread[]): string[] {
+  return spreads.filter((s) => s.sd === 0).map((s) => s.name);
 }
 
-/** A number rounded to two significant digits, for showing a suggested setting. */
+/** A number rounded up to two significant digits, so a rounded setting still meets what it was chosen for. */
+export const ceil2 = (x: number) => {
+  const step = 10 ** (Math.floor(Math.log10(x)) - 1);
+  return Number((Math.ceil(x / step - 1e-9) * step).toPrecision(2));
+};
+/** A number rounded to two significant digits, for showing. */
 export const round2 = (x: number) => Number(x.toPrecision(2));
 
+export type RadiusMetric = "euclidean" | "manhattan" | "cosine";
+
+function distance(metric: RadiusMetric, data: Float64Array, d: number, a: number, b: number): number {
+  let s = 0;
+  if (metric === "cosine") {
+    let dot = 0,
+      na = 0,
+      nb = 0;
+    for (let j = 0; j < d; j++) {
+      const x = data[a * d + j],
+        y = data[b * d + j];
+      dot += x * y;
+      na += x * x;
+      nb += y * y;
+    }
+    // The library's convention: a zero vector is at distance 1 from any other, 0 from a zero vector.
+    if (na === 0 || nb === 0) return na === 0 && nb === 0 ? 0 : 1;
+    return 1 - dot / Math.sqrt(na * nb);
+  }
+  for (let j = 0; j < d; j++) {
+    const diff = data[a * d + j] - data[b * d + j];
+    s += metric === "manhattan" ? Math.abs(diff) : diff * diff;
+  }
+  return metric === "manhattan" ? s : Math.sqrt(s);
+}
+
 /**
- * A starting radius for DBSCAN from the data: the 95th percentile of each
- * point's distance to its `minSamples`-th nearest point (itself counted, as
- * DBSCAN counts it), so that almost every point has enough points in reach.
- * Measured against the demo's datasets, it lands inside the radius range that
- * recovers their groups (blobs 3.5 in 3 to 6, moons 0.16 in 0.15 to 0.3,
- * varying density 2.1 in 1 to 2). Uses at most `maxRows` rows, spread evenly.
+ * A starting radius for DBSCAN, from the prepared rows (the rows the fit uses,
+ * standardized as it will be) and the distance the fit uses. DBSCAN counts a
+ * point itself among its `minSamples`, so a point has enough neighbors when it
+ * is within `radius` of its (`minSamples` - 1)-th nearest other point. The
+ * radius is the smallest two-significant-digit value for which 95% of the
+ * sampled points do (at most `maxRows` rows, drawn with a fixed seed). `null`
+ * when no radius means anything: one sample (`minSamples` of 1 makes every point
+ * core at any radius), more points required than the sample has, or points that
+ * coincide.
  */
 export function suggestRadius(
   data: Float64Array,
   n: number,
   d: number,
   minSamples: number,
+  metric: RadiusMetric = "euclidean",
   maxRows = 2000,
-): number | null {
-  if (!Number.isInteger(minSamples) || minSamples < 1) return null;
+): { radius: number; rows: number } | null {
+  if (!Number.isInteger(minSamples) || minSamples < 2) return null;
   const m = Math.min(n, maxRows);
-  const k = Math.max(1, Math.min(minSamples, m) - 1);
-  if (m < 3) return null;
-  const rows = Array.from({ length: m }, (_, i) => Math.floor((i * n) / m));
-  const dist = new Float64Array(m);
+  if (minSamples > m) return null;
+  const rows = m < n ? sampleIndices(n, m, 42) : Array.from({ length: n }, (_, i) => i);
+  const k = minSamples - 1;
+  const reach = new Float64Array(m);
   const buffer = new Float64Array(m - 1);
   for (let a = 0; a < m; a++) {
     let c = 0;
-    for (let b = 0; b < m; b++) {
-      if (a === b) continue;
-      let s = 0;
-      for (let j = 0; j < d; j++) {
-        const diff = data[rows[a] * d + j] - data[rows[b] * d + j];
-        s += diff * diff;
-      }
-      buffer[c++] = s;
-    }
+    for (let b = 0; b < m; b++) if (a !== b) buffer[c++] = distance(metric, data, d, rows[a], rows[b]);
     buffer.sort();
-    dist[a] = Math.sqrt(buffer[k - 1]);
+    reach[a] = buffer[k - 1];
   }
-  dist.sort();
-  const value = dist[Math.min(m - 1, Math.floor(0.95 * m))];
-  return value > 0 ? round2(value) : null;
+  reach.sort();
+  const value = reach[Math.min(m - 1, Math.ceil(0.95 * m) - 1)];
+  return value > 0 ? { radius: ceil2(value), rows: m } : null;
 }
