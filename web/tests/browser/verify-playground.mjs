@@ -142,7 +142,9 @@ async function expectToAsk(what) {
       {},
       { timeout: 180000 },
     );
-    await page.getByRole("button", { name: /^Run (projection|comparison)/ }).waitFor({ state: "visible", timeout: 10000 });
+    const button = page.getByRole("button", { name: /^Run (projection|comparison)/ });
+    await button.waitFor({ state: "visible", timeout: 10000 });
+    return button;
   } catch (e) {
     throw new Error(`${what}: the page did not ask to run: ${JSON.stringify(await diagnose())}\n${e.message}`);
   }
@@ -813,8 +815,7 @@ try {
   await projection.selectOption("tsne");
   // A slow fit keeps the previous result, says so, and shows the Run button with
   // its estimate where it can be seen, even with the settings open and a short window.
-  const start = page.getByRole("button", { name: /^Run projection \(/ });
-  await start.waitFor({ state: "visible", timeout: 60000 });
+  const start = await expectToAsk("t-SNE on 2,000 rows");
   assert.match(await start.innerText(), /\((about|over) /);
   assert.equal(await page.locator(".estimate[data-ms]").count(), 0);
   assert.match(await page.locator(".titlebar .previous").innerText(), /previous result/);
@@ -958,8 +959,7 @@ try {
     .setInputFiles({ name: "roll600.csv", mimeType: "text/csv", buffer: Buffer.from(rollCsv(600)) });
   await finish();
   await page.getByLabel("Projection", { exact: true }).selectOption("kernel_pca");
-  const kpca = page.getByRole("button", { name: /^Run projection \(/ });
-  await kpca.waitFor({ state: "visible", timeout: 120000 });
+  const kpca = await expectToAsk("kernel PCA on 600 rows");
   // Estimates of 90 s or more are shown in minutes.
   const shown = (await kpca.innerText()).match(/about (\d+) (s|min)/);
   const promised = Number(shown[1]) * (shown[2] === "min" ? 60 : 1);
@@ -977,8 +977,7 @@ try {
   await page.getByLabel("Color by", { exact: true }).selectOption("kmeans");
   await page.getByLabel("Projection", { exact: true }).selectOption("tsne");
   await page.getByLabel("Run with these rows and methods", { exact: true }).check();
-  const big = page.getByRole("button", { name: /^Run projection/ });
-  await big.waitFor({ state: "visible", timeout: 120000 });
+  const big = await expectToAsk("t-SNE on 10,001 rows with k-means");
   await big.click();
   await page.waitForFunction(() => /without k-means/.test(document.querySelector(".run-area")?.textContent ?? ""), {}, { timeout: 120000 });
   assert.doesNotMatch(await page.locator(".progress-slot .line").first().innerText(), /estimated total|left/);
