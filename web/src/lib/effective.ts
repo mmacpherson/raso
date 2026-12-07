@@ -14,6 +14,7 @@ import {
   type ProjectionConfig,
 } from "./playground";
 import type { ProjectionMethod, ProjectionOptions } from "./projection";
+import type { Selection } from "./table";
 
 /** The projection options each method reads from its controls (kernel PCA's depend on the kernel). */
 export function activeProjectionKeys(method: ProjectionMethod, o: ProjectionOptions): (keyof ProjectionOptions)[] {
@@ -38,7 +39,7 @@ export function activeProjectionKeys(method: ProjectionMethod, o: ProjectionOpti
   }
 }
 
-const CLUSTER_KEYS: Record<ClusterMethod, (keyof ClusterOptions)[]> = {
+export const CLUSTER_KEYS: Record<ClusterMethod, (keyof ClusterOptions)[]> = {
   kmeans: ["nClusters", "nInit", "maxIter", "tol", "seed"],
   gmm: ["nClusters", "covarianceType", "regCovar", "maxIter", "tol", "nInit", "seed"],
   agglomerative: ["nClusters", "linkage", "metric"],
@@ -58,4 +59,26 @@ export function effectiveClustering(coloring: Coloring, o: ClusterOptions): Clus
   if (coloring !== "none" && coloring !== "truth")
     for (const key of CLUSTER_KEYS[coloring]) options[key] = o[key];
   return options as unknown as ClusterOptions;
+}
+
+/**
+ * The row selection a run uses. The sample size and seed matter only while
+ * sampling is on; with it off, the seed is a fixed default, so an emptied Sample
+ * seed field cannot fail a fit that does not sample.
+ */
+export function effectiveSelection(s: {
+  features: number[];
+  label: number | null;
+  standardize: boolean;
+  subsample: boolean;
+  sampleSize: number;
+  sampleSeed: number;
+}): Selection {
+  return {
+    features: s.features,
+    label: s.label,
+    standardize: s.standardize,
+    sample: s.subsample ? s.sampleSize : null,
+    seed: s.subsample ? s.sampleSeed : 42,
+  };
 }

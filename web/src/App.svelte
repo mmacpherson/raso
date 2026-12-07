@@ -40,6 +40,7 @@
   import Scatter from "./lib/components/Scatter.svelte";
   import Legend from "./lib/components/Legend.svelte";
   import { presetFor, projectionOf, clusteringOf, matchesPreset, PRESETS } from "./lib/presets";
+  import { effectiveClustering, effectiveProjection, effectiveSelection } from "./lib/effective";
   import {
     AUTO_RUN_DELAY_MS,
     decide,
@@ -108,14 +109,19 @@
     fitView = $state<FitView | null>(null);
   let resultProjectionKey = $state(""),
     resultGroupingKey = $state("");
-  const config = $derived<RunConfig>({ mode, a, b, coloring, clustering });
-  const selection = $derived<Selection>({
-    features: selected,
-    label,
-    standardize,
-    sample: subsample ? sampleSize : null,
-    seed: sampleSeed,
+  // What a run uses is the settings in view: a value the visitor cannot see (an
+  // option of a method not chosen, the sample seed while sampling is off) is
+  // neither validated nor sent, so it can neither fail a fit nor mark a result stale.
+  const config = $derived<RunConfig>({
+    mode,
+    a: effectiveProjection(a),
+    b: effectiveProjection(b),
+    coloring,
+    clustering: effectiveClustering(coloring, clustering),
   });
+  const selection = $derived<Selection>(
+    effectiveSelection({ features: selected, label, standardize, subsample, sampleSize, sampleSeed }),
+  );
   const key = $derived(
     JSON.stringify({ source, revision, selection, config }),
   );
@@ -128,10 +134,10 @@
   // A result stays valid for any plain colouring (none, or the dataset's truth);
   // only a clustering needs its own fit.
   const projectionKey = $derived(
-    JSON.stringify({ source, revision, selection, mode, a, b }),
+    JSON.stringify({ source, revision, selection, mode, a: config.a, b: mode === "compare" ? config.b : null }),
   );
   const groupingKey = $derived(
-    clusters(coloring) ? JSON.stringify({ coloring, clustering }) : "",
+    clusters(coloring) ? JSON.stringify({ coloring, clustering: config.clustering }) : "",
   );
   const wanted = $derived(projectionKey + "|" + groupingKey);
   const advisory = $derived(
@@ -244,6 +250,13 @@
     }),
   );
   const parsing = $derived(busy && job_?.kind === "parse");
+  // A fit is running that still computes what is wanted (a recoloring since it
+  // started does not change that): do not start another.
+  const compatibleRunning = $derived(
+    busy &&
+      job_?.kind === "run" &&
+      !supersedes(job_, { projection: projectionKey, grouping: groupingKey, clustered: clusters(coloring) }),
+  );
   // One line for the state of the page, in the order of what matters.
   const statusLine = $derived.by(() => {
     if (busy) return status;
@@ -329,7 +342,8 @@
   }
   // Cancel, asked for by the visitor: the run for these settings can be retried.
   function cancelRun() {
-    if (attempt?.ended === "running") attempt = { key: attempt.key, ended: "cancelled" };
+    // The visitor cancels what is wanted now, which a compatible fit was serving.
+    if (attempt?.ended === "running") attempt = { key: wanted, ended: "cancelled" };
     stop();
   }
   function setTable(next: Table) {
@@ -491,6 +505,7 @@
       hasFeatures: selected.length > 0,
       attemptKey: attempt?.key ?? null,
       wanted,
+      compatibleRunning,
     });
     if (!ok) return;
     const timer = setTimeout(() => untrack(run), AUTO_RUN_DELAY_MS);

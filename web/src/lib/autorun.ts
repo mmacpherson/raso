@@ -98,9 +98,12 @@ export function mayAutoRun(s: {
   hasFeatures: boolean;
   attemptKey: string | null;
   wanted: string;
+  /** A fit is running that still computes what is wanted. */
+  compatibleRunning: boolean;
 }): boolean {
   return (
     !s.problem &&
+    !s.compatibleRunning &&
     s.action === "run" &&
     s.waiting &&
     !s.parsing &&
