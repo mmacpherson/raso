@@ -107,13 +107,13 @@ try {
   );
   assert.equal(
     await page
-      .getByLabel("Clustering method", { exact: true })
+      .getByLabel("Color by", { exact: true })
       .locator("option")
       .count(),
     7,
   );
   // The dataset's own truth recolors the points without a new fit, and shows its legend.
-  const coloring = page.getByLabel("Clustering method", { exact: true });
+  const coloring = page.getByLabel("Color by", { exact: true });
   await coloring.selectOption("truth");
   await page.getByLabel("Color legend", { exact: true }).waitFor();
   assert.equal(await page.locator("[role=status]").innerText(), "Finished");
@@ -151,7 +151,7 @@ try {
   // An uploaded table has no truth to color by.
   assert.equal(
     await page
-      .getByLabel("Clustering method", { exact: true })
+      .getByLabel("Color by", { exact: true })
       .locator("option")
       .count(),
     6,
@@ -212,7 +212,7 @@ try {
     .click();
   await page.getByLabel("Projection B", { exact: true }).selectOption("svd");
   for (const m of ["hdbscan", "kmeans", "dbscan", "agglomerative", "gmm"]) {
-    await page.getByLabel("Clustering method", { exact: true }).selectOption(m);
+    await page.getByLabel("Color by", { exact: true }).selectOption(m);
     if (["kmeans", "agglomerative", "gmm"].includes(m))
       await page.getByLabel("Cluster count", { exact: true }).fill("2");
     if (m === "hdbscan")
@@ -221,7 +221,7 @@ try {
     assert.equal(await page.locator("canvas").count(), 2);
   }
   await page
-    .getByLabel("Clustering method", { exact: true })
+    .getByLabel("Color by", { exact: true })
     .selectOption("none");
   // Actual drag-and-drop uses a real File and the same local parser.
   const transfer = await page.evaluateHandle(
@@ -378,7 +378,7 @@ try {
       );
   for (const [group, picker, title] of [
     ["projection", "Projection", "Method"],
-    ["clustering", "Clustering method", "Clustering method"],
+    ["clustering", "Color by", "Color by"],
   ])
     for (const [method, settings] of Object.entries(controls[group])) {
       await page.getByLabel(picker, { exact: true }).selectOption(method);
@@ -392,7 +392,7 @@ try {
     }
   // Refusals reach the user as messages.
   await page
-    .getByLabel("Clustering method", { exact: true })
+    .getByLabel("Color by", { exact: true })
     .selectOption("none");
   async function refused(message) {
     await page
