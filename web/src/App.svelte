@@ -56,6 +56,7 @@
     constantColumns,
     dominatingColumns,
     incompleteRows,
+    prepareForGuidance,
     round2,
     suggestRadius,
   } from "./lib/guidance";
@@ -286,14 +287,10 @@
   // The rows a fit uses (complete rows, after any sampling), before standardizing:
   // what is said about spread and constant columns is about these, not about each
   // column's own numbers.
-  const usedRows = $derived.by(() => {
-    if (!own || !selected.length) return null;
-    try {
-      return prepare(table, { ...selection, standardize: false });
-    } catch {
-      return null;
-    }
-  });
+  const preparation = $derived(
+    own ? prepareForGuidance(table, { ...selection, standardize: false }) : null,
+  );
+  const usedRows = $derived(preparation?.kind === "ok" ? preparation.rows : null);
   const spreads = $derived(
     usedRows
       ? columnSpreads(usedRows.data, usedRows.nSamples, usedRows.nFeatures, usedRows.featureNames)
@@ -743,9 +740,16 @@
                 <em>{constants.join(", ")}</em> {constants.length === 1 ? "has" : "have"} the same value in
                 every row used and tells the methods nothing; uncheck {constants.length === 1 ? "it" : "them"}.
               </p>{/if}
-            {#if selected.length && !usedRows}<p class="warning-line">
-                No row has a number in every selected column, so nothing can be fitted. Uncheck the columns that
-                are mostly empty.
+            {#if preparation?.kind === "no-features"}<p class="warning-line">
+                No column is selected, so nothing can be fitted.
+              </p>{:else if preparation?.kind === "no-complete-rows"}<p class="warning-line">
+                No row has a number in every selected column, so nothing can be fitted{preparation.columns.length
+                  ? `; the columns with the most gaps are ${preparation.columns.join(", ")}`
+                  : ""}. Uncheck the columns that are mostly empty.
+              </p>{:else if preparation?.kind === "one-complete-row"}<p class="warning-line">
+                Only one row has a number in every selected column, and at least two are needed to fit anything.
+              </p>{:else if preparation?.kind === "invalid"}<p class="warning-line">
+                The rows cannot be prepared with these settings: {preparation.message}
               </p>{/if}
             {#if dominating}<p class="warning-line">
                 <strong>{dominating.names.slice(0, 3).join(", ")}</strong>

@@ -51,7 +51,7 @@
     </p>{/if}
   {#if method === "dbscan" && suggestedEps === null}<p class="hint">
       No radius is suggested: it needs a minimum samples of 2 or more, no more than the number of rows,
-      and points that do not all coincide.
+      points that do not all coincide, and distances small and large enough to compute.
     </p>{/if}
   {#if method !== "none" && method !== "truth"}<details class="settings">
     <summary>Settings<small>{summary}</small></summary>

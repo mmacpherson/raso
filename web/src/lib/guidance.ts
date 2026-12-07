@@ -4,7 +4,7 @@
  * column would dominate every distance, and a radius for DBSCAN taken from the
  * data. Plain functions of the table and the selection, so they can be tested.
  */
-import { numericValue, sampleIndices, type Table } from "./table";
+import { numericValue, prepare, sampleIndices, type Prepared, type Selection, type Table } from "./table";
 
 export interface ColumnReport {
   used: string[];
@@ -104,38 +104,61 @@ export function constantColumns(spreads: Spread[]): string[] {
   return spreads.filter((s) => s.sd === 0).map((s) => s.name);
 }
 
-/** A number rounded up to two significant digits, so a rounded setting still meets what it was chosen for. */
-export const ceil2 = (x: number) => {
-  const step = 10 ** (Math.floor(Math.log10(x)) - 1);
-  return Number((Math.ceil(x / step - 1e-9) * step).toPrecision(2));
-};
+/**
+ * The smallest number with two significant digits that is not below `x`, so a
+ * rounded setting still meets what it was chosen for. Never rounds down, however
+ * close `x` is to a two-digit value.
+ */
+export function ceil2(x: number): number {
+  let r = Number(x.toPrecision(2));
+  for (let i = 0; i < 4 && r < x; i++) {
+    const step = 10 ** (Math.floor(Math.log10(r)) - 1);
+    r = Number((r + step).toPrecision(2));
+  }
+  return r;
+}
 /** A number rounded to two significant digits, for showing. */
 export const round2 = (x: number) => Number(x.toPrecision(2));
 
 export type RadiusMetric = "euclidean" | "manhattan" | "cosine";
 
+/**
+ * A distance between two rows, accumulated so that large and small coordinates do
+ * not overflow or underflow (squares of 1e200 are infinite; 1e-170 squared is 0)
+ * and agree with the library's to within rounding. `Infinity` when the distance
+ * itself is not representable.
+ */
 function distance(metric: RadiusMetric, data: Float64Array, d: number, a: number, b: number): number {
-  let s = 0;
   if (metric === "cosine") {
+    let ma = 0,
+      mb = 0;
+    for (let j = 0; j < d; j++) {
+      ma = Math.max(ma, Math.abs(data[a * d + j]));
+      mb = Math.max(mb, Math.abs(data[b * d + j]));
+    }
+    // The library's convention: a zero vector is at distance 1 from any other, 0 from a zero vector.
+    if (ma === 0 || mb === 0) return ma === 0 && mb === 0 ? 0 : 1;
     let dot = 0,
       na = 0,
       nb = 0;
     for (let j = 0; j < d; j++) {
-      const x = data[a * d + j],
-        y = data[b * d + j];
+      const x = data[a * d + j] / ma,
+        y = data[b * d + j] / mb;
       dot += x * y;
       na += x * x;
       nb += y * y;
     }
-    // The library's convention: a zero vector is at distance 1 from any other, 0 from a zero vector.
-    if (na === 0 || nb === 0) return na === 0 && nb === 0 ? 0 : 1;
     return 1 - dot / Math.sqrt(na * nb);
   }
+  let m = 0;
+  for (let j = 0; j < d; j++) m = Math.max(m, Math.abs(data[a * d + j] - data[b * d + j]));
+  if (m === 0 || !Number.isFinite(m)) return m;
+  let s = 0;
   for (let j = 0; j < d; j++) {
-    const diff = data[a * d + j] - data[b * d + j];
-    s += metric === "manhattan" ? Math.abs(diff) : diff * diff;
+    const r = Math.abs(data[a * d + j] - data[b * d + j]) / m;
+    s += metric === "manhattan" ? r : r * r;
   }
-  return metric === "manhattan" ? s : Math.sqrt(s);
+  return metric === "manhattan" ? m * s : m * Math.sqrt(s);
 }
 
 /**
@@ -143,11 +166,12 @@ function distance(metric: RadiusMetric, data: Float64Array, d: number, a: number
  * standardized as it will be) and the distance the fit uses. DBSCAN counts a
  * point itself among its `minSamples`, so a point has enough neighbors when it
  * is within `radius` of its (`minSamples` - 1)-th nearest other point. The
- * radius is the smallest two-significant-digit value for which 95% of the
- * sampled points do (at most `maxRows` rows, drawn with a fixed seed). `null`
- * when no radius means anything: one sample (`minSamples` of 1 makes every point
- * core at any radius), more points required than the sample has, or points that
- * coincide.
+ * radius is a two-significant-digit value, never below the distance at which 95%
+ * of the sampled points (at most `maxRows`, drawn with a fixed seed) have enough
+ * neighbors. `null`, with the reason left to the caller, when no radius means
+ * anything or none can be computed: `minSamples` of 1 (every point is core at any
+ * radius), more points required than the sample has, coincident points, or
+ * distances too large to represent.
  */
 export function suggestRadius(
   data: Float64Array,
@@ -172,5 +196,29 @@ export function suggestRadius(
   }
   reach.sort();
   const value = reach[Math.min(m - 1, Math.ceil(0.95 * m) - 1)];
-  return value > 0 ? { radius: ceil2(value), rows: m } : null;
+  // A margin of a few units in the last place covers the difference between this
+  // arithmetic and the library's, so the radius is never below the true distance.
+  const radius = ceil2(value * (1 + 1e-12));
+  return value > 0 && Number.isFinite(radius) && radius > 0 ? { radius, rows: m } : null;
+}
+
+/** Why the rows a fit would use cannot be prepared, or the rows. */
+export type PreparationState =
+  | { kind: "ok"; rows: Prepared }
+  | { kind: "no-features" }
+  | { kind: "no-complete-rows"; columns: string[] }
+  | { kind: "one-complete-row" }
+  | { kind: "invalid"; message: string };
+
+export function prepareForGuidance(table: Table, selection: Selection): PreparationState {
+  if (!selection.features.length) return { kind: "no-features" };
+  const gaps = incompleteRows(table, selection.features);
+  const complete = gaps.total - gaps.dropped;
+  if (complete === 0) return { kind: "no-complete-rows", columns: gaps.columns.map((c) => c.name) };
+  if (complete === 1) return { kind: "one-complete-row" };
+  try {
+    return { kind: "ok", rows: prepare(table, selection) };
+  } catch (e) {
+    return { kind: "invalid", message: e instanceof Error ? e.message : String(e) };
+  }
 }

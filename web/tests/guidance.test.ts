@@ -7,6 +7,7 @@ import {
   constantColumns,
   dominatingColumns,
   incompleteRows,
+  prepareForGuidance,
   suggestRadius,
   type RadiusMetric,
 } from "../src/lib/guidance";
@@ -170,4 +171,79 @@ test("the radius is rounded up to two significant digits and the sample is fixed
   const a = suggestRadius(data, n, 2, 5)!;
   expect(a.rows).toBe(2000);
   expect(suggestRadius(data, n, 2, 5)).toEqual(a);
+});
+
+// The suggestion must meet its own stated property exactly: at the radius shown,
+// at least 95% of the points have enough neighbors, as the library counts them.
+function coreShare(data: Float64Array, n: number, d: number, radius: number, minSamples: number, metric: RadiusMetric) {
+  const r = wasm.dbscan_fit(data, n, d, radius, minSamples, metric);
+  return r.coreSampleIndices.length / n;
+}
+
+test("the rounding never goes down, however near a two-digit value", () => {
+  for (const x of [1.00000000001, 1.0000000000000002, 2.0000000001, 9.95000000001, 9.999999999999, 0.0999999999999, 1e200 * 1.0000001, 1e-170 * 1.0000001, 123456789]) {
+    const r = ceil2(x);
+    expect(r, String(x)).toBeGreaterThanOrEqual(x);
+    expect(Number(r.toPrecision(2)), String(x)).toBe(r);
+  }
+  expect(ceil2(1)).toBe(1);
+  expect(ceil2(1.00000000001)).toBe(1.1);
+  expect(ceil2(9.96)).toBe(10);
+});
+
+test("the review's counterexamples: a value just above a rounding boundary, and extreme magnitudes", () => {
+  const cases: [number[], string][] = [
+    [[0, 1.00000000001], "just above 1"],
+    [[0, 1e200], "1e200"],
+    [[0, 1e-170], "1e-170"],
+    [[0, 1.0000000000000002], "one ulp above 1"],
+  ];
+  for (const [xs, name] of cases) {
+    const got = suggestRadius(new Float64Array(xs), xs.length, 1, 2);
+    expect(got, name).not.toBeNull();
+    expect(Number.isFinite(got!.radius), name).toBe(true);
+    expect(coreShare(new Float64Array(xs), xs.length, 1, got!.radius, 2, "euclidean"), name).toBe(1);
+  }
+  // A distance too large to represent gives no suggestion, not NaN.
+  expect(suggestRadius(new Float64Array([-1e308, 1e308]), 2, 1, 2)).toBeNull();
+  expect(suggestRadius(new Float64Array([0, 0, 1e308, 1e308]), 2, 2, 2, "manhattan")).toBeNull();
+});
+
+test("property: adversarial points near rounding boundaries and at extreme scales", () => {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  const scales = [1, 1e-170, 1e-30, 1e-9, 1e9, 1e100, 1e200];
+  const near = [1, 1 + 1e-11, 1 + 1e-15, 2, 2 + 1e-9, 9.95, 9.95 + 1e-12, 0.1, 0.1 + 1e-17, 3, 3.0000000001];
+  let checked = 0;
+  for (let c = 0; c < 400; c++) {
+    const d = 1 + Math.floor(rnd() * 3);
+    const n = 3 + Math.floor(rnd() * 10);
+    const scale = scales[Math.floor(rnd() * scales.length)];
+    const data = new Float64Array(n * d);
+    for (let i = 0; i < n * d; i++)
+      data[i] = (rnd() < 0.5 ? near[Math.floor(rnd() * near.length)] * Math.floor(rnd() * 4) : rnd() * 10) * scale;
+    const minSamples = 2 + Math.floor(rnd() * Math.min(3, n - 1));
+    for (const metric of ["euclidean", "manhattan"] as const) {
+      const got = suggestRadius(data, n, d, minSamples, metric);
+      if (got === null) continue;
+      expect(Number.isFinite(got.radius) && got.radius > 0).toBe(true);
+      const share = coreShare(data, n, d, got.radius, minSamples, metric);
+      expect(share, `case ${c} ${metric} scale ${scale} min ${minSamples}`).toBeGreaterThanOrEqual(Math.ceil(0.95 * n) / n);
+      checked++;
+    }
+  }
+  expect(checked).toBeGreaterThan(300);
+});
+
+test("each way the rows can fail to prepare has its own state", () => {
+  const sel = (features: number[], over: Partial<Selection> = {}): Selection => ({ features, label: null, standardize: false, sample: null, seed: 42, ...over });
+  expect(prepareForGuidance(makeTable("t", ["x", "y"], [[1, 2], [3, 4]]), sel([])).kind).toBe("no-features");
+  const none = prepareForGuidance(makeTable("t", ["x", "y"], [[1, ""], [2, ""]]), sel([0, 1]));
+  expect(none).toEqual({ kind: "no-complete-rows", columns: ["y"] });
+  // One fully numeric row is not "no complete rows".
+  expect(prepareForGuidance(makeTable("t", ["x", "y"], [[1, 2]]), sel([0, 1])).kind).toBe("one-complete-row");
+  expect(prepareForGuidance(makeTable("t", ["x", "y"], [[1, 2], [3, 4], [5, ""]]), sel([0, 1])).kind).toBe("ok");
+  const bad = prepareForGuidance(makeTable("t", ["x", "y"], [[1, 2], [3, 4], [5, 6]]), sel([0, 1], { sample: 1 }));
+  expect(bad.kind).toBe("invalid");
+  expect(bad.kind === "invalid" && bad.message).toMatch(/Sample size/);
 });

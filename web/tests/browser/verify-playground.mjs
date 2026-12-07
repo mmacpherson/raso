@@ -690,6 +690,12 @@ try {
   // A long fit shows an estimate before it starts, elapsed and estimated time
   // while it runs, and can be cancelled. 2,000 rows of t-SNE take about a
   // minute; the run is cancelled after a few seconds.
+  // A fully numeric file of one row is told what is true of it, not that its columns are empty.
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({ name: "one.csv", mimeType: "text/csv", buffer: Buffer.from("x,y\n1,2") });
+  await page.getByText("Only one row has a number in every selected column").waitFor();
+  assert.doesNotMatch(await page.getByLabel("About this table", { exact: true }).innerText(), /No row has a number/);
   const slow =
     "x,y,z\n" +
     Array.from(
