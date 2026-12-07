@@ -19,8 +19,10 @@ export interface Preset {
   b: { method: ProjectionMethod; options?: Partial<ProjectionOptions> };
   coloring: Coloring;
   clustering?: Partial<ClusterOptions>;
-  /** What the view should show when it is set up this way. */
+  /** What a single plot should show when it is set up this way. */
   expect: string;
+  /** What to add in comparison mode, about the second plot. */
+  alsoCompare?: string;
 }
 
 export const PRESETS: Record<string, Preset> = {
@@ -29,21 +31,24 @@ export const PRESETS: Record<string, Preset> = {
     b: { method: "pca" },
     coloring: "truth",
     expect:
-      "Five separate islands, one for each group. The groups are far apart in ten dimensions, so UMAP keeps them apart; PCA shows them too, but some touch.",
+      "Five separate islands, one for each group. The groups are far apart in ten dimensions, so UMAP keeps them apart.",
+    alsoCompare: "PCA shows the groups too, but some touch.",
   },
   "swiss-roll": {
     a: { method: "pacmap" },
     b: { method: "pca" },
     coloring: "truth",
     expect:
-      "UMAP and PaCMAP unroll the roll into a band whose color changes from dark to light along its length, in order. PCA only looks at the roll end-on, as a spiral. Gaps in the band are sampling: there are only 240 points.",
+      "PaCMAP unrolls the roll into a band whose color changes from dark to light along its length, in order. Gaps in the band are sampling: there are only 240 points.",
+    alsoCompare: "PCA only looks at the roll end-on, as a spiral.",
   },
   moons: {
     a: { method: "pca" },
     b: { method: "umap" },
     coloring: "hdbscan",
     expect:
-      "Two interleaved arcs, each in its own color: HDBSCAN follows the shape where k-means cannot. These points already have two coordinates, so PCA just shows the data itself; UMAP is worth comparing only to see it break the arcs into pieces.",
+      "Two interleaved arcs, each in its own color: HDBSCAN follows the shape where k-means cannot. These points already have two coordinates, so PCA just shows the data itself.",
+    alsoCompare: "UMAP, beside it, breaks the arcs into pieces: a projection gains nothing on data that is already flat.",
   },
   "varying-density": {
     a: { method: "pca" },
@@ -52,6 +57,7 @@ export const PRESETS: Record<string, Preset> = {
     clustering: { minSamples: 10 },
     expect:
       "Three groups, one tight and two wider, each in its own color, and the scattered points between them in gray as noise. These points already have two coordinates, so PCA shows the data itself.",
+    alsoCompare: "UMAP, beside it, spreads the same groups differently.",
   },
 };
 

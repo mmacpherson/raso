@@ -71,7 +71,7 @@
     subsample = $state(false),
     sampleSize = $state(1000),
     sampleSeed = $state(42);
-  let mode = $state<Mode>("compare");
+  let mode = $state<Mode>("single");
   const opening = presetFor(DATASETS[0].id);
   let a = $state<ProjectionConfig>(projectionOf(opening.a)),
     b = $state<ProjectionConfig>(projectionOf(opening.b));
@@ -139,7 +139,10 @@
       a.method === preset.a.method &&
       (mode === "single" || b.method === preset.b.method) &&
       coloring === preset.coloring;
-    return same ? preset.expect : null;
+    return same
+      ? preset.expect +
+          (mode === "compare" && preset.alsoCompare ? ` ${preset.alsoCompare}` : "")
+      : null;
   });
   const stale = $derived(
     result !== null &&

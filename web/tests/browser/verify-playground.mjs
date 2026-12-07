@@ -92,15 +92,19 @@ async function overflow() {
 try {
   await page.goto(base);
   await finish();
-  assert.equal(await page.locator("canvas").count(), 2);
-  // The first view: UMAP beside PCA, colored by the blobs' own groups, with what to look for.
-  assert.equal(await page.getByLabel("Projection A", { exact: true }).inputValue(), "umap");
-  assert.equal(await page.getByLabel("Projection B", { exact: true }).inputValue(), "pca");
+  // The first view: one plot, UMAP colored by the blobs' own groups, with what to look for.
+  assert.equal(await page.locator("canvas").count(), 1);
+  assert.equal(await page.getByLabel("Projection", { exact: true }).inputValue(), "umap");
   assert.equal(
     await page.getByLabel("Clustering method", { exact: true }).inputValue(),
     "truth",
   );
   assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
+  await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
+  await run();
+  assert.equal(await page.locator("canvas").count(), 2);
+  assert.equal(await page.getByLabel("Projection B", { exact: true }).inputValue(), "pca");
+  assert.match(await page.getByTestId("expect").innerText(), /PCA shows the groups too/);
   await overflow();
   await page.screenshot({
     path: `${output}/desktop-compare.png`,
