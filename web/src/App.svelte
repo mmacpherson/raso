@@ -268,7 +268,13 @@
   );
   const slotLine = $derived.by(() => {
     if (runningSince !== null)
-      return now - runningSince >= 1000 ? describeProgress(now - runningSince, estimateMs) : "";
+      return now - runningSince >= 1000
+        ? describeProgress(
+            now - runningSince,
+            estimateMs,
+            unestimated(rowsToFit, config) ? (coloring === "gmm" ? "the Gaussian mixture" : "k-means") : null,
+          )
+        : "";
     if (unestimated(rowsToFit, config))
       return `No time estimate for ${coloring === "gmm" ? "the Gaussian mixture" : "k-means"}: it depends on how soon the fit converges.`;
     if (estimating) return "Timing a sample of rows to estimate the fitting time…";
