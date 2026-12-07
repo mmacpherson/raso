@@ -1,7 +1,9 @@
 /**
  * Whether the current settings can be run. A run starts by itself after a change,
- * so a value that is half typed ("2" on the way to "250", an empty field) must
- * wait quietly instead of failing. This is the check made before anything runs;
+ * so an empty or invalid field must wait and be named instead of running with a
+ * default nobody chose. A number that is valid as typed ("2" on the way to
+ * "250") cannot be told from a finished one and runs after the pause. Every
+ * number a run reads is checked here, before a run or a timing probe starts;
  * the fit functions still refuse what it lets through, with their own messages.
  */
 import { clusters, type RunConfig } from "./playground";
@@ -51,12 +53,30 @@ function projectionProblem(p: ProjectionConfig): string | null {
   }
 }
 
+const atLeast0 = (v: unknown, name: string) =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? null : `${name} must be 0 or more.`;
+
 function groupingProblem(config: RunConfig): string | null {
   const c = config.clustering;
   switch (config.coloring) {
     case "kmeans":
-    case "agglomerative":
+      return (
+        whole(c.nClusters, "Number of clusters") ??
+        whole(c.nInit, "Restarts") ??
+        whole(c.maxIter, "Iteration limit") ??
+        atLeast0(c.tol, "Convergence tolerance") ??
+        seed(c.seed)
+      );
     case "gmm":
+      return (
+        whole(c.nClusters, "Number of clusters") ??
+        whole(c.nInit, "Restarts") ??
+        whole(c.maxIter, "Iteration limit") ??
+        atLeast0(c.tol, "Convergence tolerance") ??
+        atLeast0(c.regCovar, "Regularization") ??
+        seed(c.seed)
+      );
+    case "agglomerative":
       return whole(c.nClusters, "Number of clusters");
     case "dbscan":
       return positive(c.eps, "Neighborhood radius") ?? whole(c.minSamples, "Minimum samples");
@@ -73,9 +93,19 @@ function groupingProblem(config: RunConfig): string | null {
   }
 }
 
+/** The row sampling a run reads. */
+export interface Preparation {
+  subsample: boolean;
+  sampleSize: unknown;
+  sampleSeed: unknown;
+}
+
 /** The first thing wrong with the settings that will be used, or null. */
-export function configProblem(config: RunConfig): string | null {
+export function configProblem(config: RunConfig, preparation?: Preparation): string | null {
   return (
+    (preparation?.subsample
+      ? whole(preparation.sampleSize, "Sample rows", 2) ?? seed(preparation.sampleSeed)
+      : null) ??
     projectionProblem(config.a) ??
     (config.mode === "compare" ? projectionProblem(config.b) : null) ??
     (clusters(config.coloring) ? groupingProblem(config) : null)
