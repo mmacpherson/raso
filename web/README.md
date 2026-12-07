@@ -51,10 +51,37 @@ PCA, SVD, PPCA (when there are also many rows) and full/tied GMM covariance.
 
 Parsing, preparation and fitting run in a dedicated Web Worker. **Cancel**
 terminates that worker and any synchronous numerical work, and a fresh worker
-handles the next run. Controls are disabled during work; completed plots retain
-their own settings and are marked stale after edits. An error never silently
+handles the next run. A change to the dataset, a method or a setting runs by
+itself once typing has paused when the fit is fast (below), and starts again if
+another change comes while it runs; completed plots stay on the page, dimmed,
+until the new result replaces them. Recoloring (the dataset's own groups, none,
+or a clustering already fitted) never refits. A value that cannot run, such as
+an empty field, is named under the controls and waits. An error never silently
 substitutes another method or truncates rows. Browser memory exhaustion may
 still require using a smaller file/sample.
+
+## Which changes run by themselves
+
+A fit expected to take about two seconds or less runs at once (after a 450 ms
+pause); a slower one keeps the previous result and shows a **Run** button that
+says how long it will take. Where a method has a cost model and the table is big
+enough to probe, the timing probe below decides. Otherwise a row count per
+method decides (`FAST_ROWS` in `src/lib/autorun.ts`), measured in this module's
+WebAssembly build on one desktop machine, with the demo's defaults:
+
+| Method | Rows fitted in about 2 s |
+| --- | --- |
+| PCA, SVD, PPCA | any (a few milliseconds up to 5,000 rows) |
+| UMAP | 1,800 |
+| PaCMAP | 1,500 |
+| Classical MDS | 700 |
+| t-SNE, Kernel PCA, spectral embedding, Isomap | 450 |
+| k-Means | 50,000 |
+| Gaussian mixture | 20,000 |
+| HDBSCAN | 7,000 |
+| DBSCAN, agglomerative | 5,000 |
+
+The size advisory always asks first.
 
 ## Estimated time
 

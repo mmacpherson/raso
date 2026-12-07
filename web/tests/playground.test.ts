@@ -59,6 +59,12 @@ for (const mode of ["single", "compare"] as const)
       expect(input.data).toEqual(original);
       expect(r.input.sourceRows).toEqual(input.sourceRows);
     });
+test("coloring by the dataset's truth fits no clustering", () => {
+  const r = runPlayground(input, { ...config, coloring: "truth" }, wasm);
+  expect(r.labels).toEqual([0, 0, 0, 0, 0, 0]);
+  expect(r.clusterMs).toBe(0);
+  expect(sizeAdvisory(50000, 20, { ...config, coloring: "truth" })).toBeNull();
+});
 test("large linear runs are allowed; dense methods get an advisory, not a hard cap", () => {
   expect(sizeAdvisory(50000, 20, config)).toBeNull();
   expect(sizeAdvisory(50000, 20, { ...config, coloring: "kmeans" })).toBeNull();

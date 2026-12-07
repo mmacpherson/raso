@@ -1,19 +1,26 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { groupColour } from "../colouring";
   let {
     coords,
     labels,
+    colors = undefined,
     title,
     highlighted = null,
     large = false,
+    fill = false,
     pointLabels = [],
     onhighlight,
   }: {
     coords: Float64Array;
     labels: number[];
+    /** One colour per point; replaces the colours made from `labels`. */
+    colors?: string[];
     title: string;
     pointLabels?: string[];
     large?: boolean;
+    /** Fill the height of the container instead of a fixed height. */
+    fill?: boolean;
     highlighted?: number | null;
     onhighlight?: (index: number | null) => void;
   } = $props();
@@ -21,18 +28,6 @@
   let width = $state(400);
   let height = $state(340);
   let points: { x: number; y: number }[] = [];
-  const palette = [
-    "#58a6ff",
-    "#f78166",
-    "#3fb950",
-    "#d2a8ff",
-    "#ffa657",
-    "#39c5cf",
-    "#ff7b72",
-    "#79c0ff",
-    "#e3b341",
-    "#a5d6ff",
-  ];
 
   $effect(() => {
     if (!canvas) return;
@@ -75,8 +70,7 @@
       const x = width / 2 + (coords[i * 2] / normalizer - midX) * scale;
       const y = height / 2 - (coords[i * 2 + 1] / normalizer - midY) * scale;
       points.push({ x, y });
-      ctx.fillStyle =
-        labels[i] >= 0 ? palette[labels[i] % palette.length] : "#697583";
+      ctx.fillStyle = colors ? colors[i] : groupColour(labels[i]);
       ctx.globalAlpha = highlighted === null || highlighted === i ? 0.9 : 0.4;
       ctx.beginPath();
       ctx.arc(
@@ -121,12 +115,13 @@
   }
 </script>
 
-<div class="scatter">
+<div class="scatter" class:fill>
   {#if highlighted !== null}<div class="tooltip" aria-hidden="true">
       {pointLabels[highlighted] ?? `Point ${highlighted + 1}`}
     </div>{/if}
   <canvas
-    class:large
+    class:large={large && !fill}
+    class:fill
     bind:this={canvas}
     aria-label={title}
     onmousemove={hover}
@@ -162,6 +157,18 @@
   }
   canvas.large {
     height: 560px;
+  }
+  .scatter.fill {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 200px;
+  }
+  canvas.fill {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
   }
   @media (max-width: 640px) {
     canvas.large {

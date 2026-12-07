@@ -6,6 +6,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the projec
 
 ## [Unreleased]
 
+### Added
+
+- Browser playground: points can be colored by the built-in dataset's own truth, as named groups or, for the swiss roll, a gradient along the roll, with a legend. Changing the coloring between this, none and a finished clustering does not refit the projection (#49).
+
+### Changed
+
+- Browser playground: it opens in single-method mode, and each built-in dataset opens with the method and coloring that show its structure, and a line saying what to look for: 10D Blobs with UMAP colored by the dataset's own groups; the swiss roll with PaCMAP; the two 2D datasets with PCA colored by HDBSCAN. "Compare two methods" adds a second plot (PCA, or UMAP for the 2D datasets). Opening a file starts again from PCA with one color (#50, #51).
+
+- Browser playground: the controls sit in a column beside the plot, which stays in place and fills the rest of the page; each method's settings are collapsed under a one-line summary of their values. A change runs by itself once typing has paused when the fit is fast (about two seconds or less, by the timing estimate or a row count per method); a slower one keeps the previous result, dimmed, with a Run button that gives the estimate. A value that cannot run, such as an empty field, is named and waits. Seeded methods have a button that draws again with a new seed (#52).
+
+- Browser playground: on a phone the controls are a sheet over the plot. Closed, it shows the method, the data and the settings in one line, with Run or Cancel beside it when needed; open, it holds all the controls (#53).
+
+- Browser playground: the swiss roll has 1,000 points instead of 240, enough for PaCMAP and UMAP to unroll it in about a second; Isomap, spectral embedding, kernel PCA and t-SNE take 8 to 37 s on it, so they show a Run button with the estimate (#54).
+
+- Browser playground: a file you open gets guidance. The page lists the columns it uses and those it leaves out with the reason, how many rows are left out and why, columns that hold one value, and a warning that names a column whose spread dwarfs the others, with a button to standardize. Standardizing (z-score) is on by default for your own files. Choosing DBSCAN suggests a radius computed from the data, and a one-line reminder says that a gap or island in a plot is a hint, not proof of a group (#55).
+
 ### Fixed
 
 - Browser playground: the built-in datasets carry their truth (groups, or a position along the roll) with names, and Two Moons' truth now matches its rows; before, it alternated while the rows were two blocks. Nothing displayed it yet (#48).

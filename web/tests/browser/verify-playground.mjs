@@ -64,10 +64,10 @@ page.on("request", (r) => {
   )
     external.push(r.url());
 });
+// A fast fit runs by itself after a change; a slow one waits for the Run button.
+const runButton = () =>
+  page.getByRole("button", { name: /^Run (comparison|projection)/ });
 async function finish() {
-  await page
-    .getByRole("button", { name: /^Run (comparison|projection)$/ })
-    .waitFor();
   await page.waitForFunction(
     () => document.querySelector("[role=status]")?.textContent === "Finished",
     {},
@@ -75,10 +75,17 @@ async function finish() {
   );
   assert.equal(await page.getByRole("alert").count(), 0);
 }
+// Settings sit in a collapsed section under each method; open it to type in them.
+async function openSettings(picker) {
+  const details = page
+    .locator(".control-card")
+    .filter({ has: page.getByLabel(picker, { exact: true }) })
+    .locator("details.settings");
+  if ((await details.count()) && !(await details.evaluate((e) => e.open)))
+    await details.locator("summary").click();
+}
 async function run() {
-  await page
-    .getByRole("button", { name: /^Run (comparison|projection)$/ })
-    .click();
+  if (await runButton().isVisible()) await runButton().click();
   await finish();
 }
 async function overflow() {
@@ -89,10 +96,162 @@ async function overflow() {
     false,
   );
 }
+// Count the workers the page starts, and optionally delay the reading of a file,
+// to check scheduling that depends on timing without replacing any computation.
+await page.addInitScript(() => {
+  window.__workers = 0;
+  window.__delayParse = 0;
+  const Original = window.Worker;
+  window.Worker = class extends Original {
+    constructor(...args) {
+      super(...args);
+      window.__workers++;
+    }
+    postMessage(message, ...rest) {
+      if (message && message.kind === "parse" && window.__delayParse) {
+        const delay = window.__delayParse;
+        setTimeout(() => super.postMessage(message, ...rest), delay);
+        return;
+      }
+      return super.postMessage(message, ...rest);
+    }
+  };
+});
+const workers = () => page.evaluate(() => window.__workers);
+const cancelButton = () => page.getByRole("button", { name: "Cancel", exact: true });
 try {
   await page.goto(base);
   await finish();
+  // The first view: one plot, UMAP colored by the blobs' own groups, with what to look for.
+  assert.equal(await page.locator("canvas").count(), 1);
+  assert.equal(await page.getByLabel("Projection", { exact: true }).inputValue(), "umap");
+  assert.equal(
+    await page.getByLabel("Color by", { exact: true }).inputValue(),
+    "truth",
+  );
+  assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
+  // Typing: an empty field waits quietly, a valid value runs by itself, and the
+  // reroll button draws again with a new seed.
+  await openSettings("Projection");
+  const iterations = page.getByLabel("Projection iterations");
+  await iterations.fill("");
+  await page.waitForFunction(() =>
+    /Iterations must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await iterations.fill("120");
+  await finish();
+  const seed = page.getByLabel("Projection seed", { exact: true });
+  const before = await seed.inputValue();
+  await page.getByRole("button", { name: /draw again with a new seed/i }).click();
+  await finish();
+  assert.notEqual(await seed.inputValue(), before);
+  assert.match(await page.locator(".titlebar small").innerText(), new RegExp(`seed ${await seed.inputValue()}`));
+  // A clustering that finds no group, or one, says so in words under the plot.
+  const colorBy = page.getByLabel("Color by", { exact: true });
+  await colorBy.selectOption("dbscan");
+  await finish();
+  assert.match(await page.getByTestId("grouping-note").innerText(), /DBSCAN found no groups: every point is noise/);
+  // An emptied field is named and nothing runs with a default in its place.
+  await colorBy.selectOption("kmeans");
+  await finish();
+  await openSettings("Color by");
+  await page.getByLabel("Iteration limit", { exact: true }).fill("");
+  await page.waitForFunction(() =>
+    /Iteration limit must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  const startedBefore = await workers();
+  await page.waitForTimeout(1200);
+  assert.equal(await workers(), startedBefore);
+  assert.equal(await cancelButton().count(), 0);
+  await page.getByLabel("Iteration limit", { exact: true }).fill("300");
+  await finish();
+  await colorBy.selectOption("truth");
+  assert.equal(await page.getByTestId("grouping-note").count(), 0);
+  // Changing a setting stops a fit that no longer applies, even when nothing new starts.
+  await iterations.fill("200000");
+  await cancelButton().waitFor();
+  await iterations.fill("");
+  await cancelButton().waitFor({ state: "detached" });
+  await page.waitForFunction(() =>
+    /Iterations must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  // Going back to the settings on the page stops the fit too, and nothing runs again.
+  await iterations.fill("200000");
+  await cancelButton().waitFor();
+  await iterations.fill("120");
+  await cancelButton().waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector("[role=status]")?.textContent === "Finished");
+  // Recoloring never restarts or repeats a fit that is running: switching from a
+  // clustering to a plain coloring leaves the same fit going.
+  await page.getByLabel("Color by", { exact: true }).selectOption("hdbscan");
+  await finish();
+  await iterations.fill("200000");
+  await cancelButton().waitFor();
+  const startedBeforeRecolor = await workers();
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await page.waitForTimeout(1200);
+  assert.equal(await workers(), startedBeforeRecolor);
+  await cancelButton().waitFor();
+  await cancelButton().click();
+  await page.waitForTimeout(800);
+  assert.equal(await workers(), startedBeforeRecolor);
+  assert.equal(await cancelButton().count(), 0);
+  await iterations.fill("120");
+  await finish();
+  await page.getByLabel("Color by", { exact: true }).selectOption("truth");
+  // Cancel leaves a state that can be retried: the Run button comes back.
+  await iterations.fill("200001");
+  await cancelButton().waitFor();
+  await cancelButton().click();
+  await cancelButton().waitFor({ state: "detached" });
+  assert.match(await page.getByRole("status").innerText(), /Cancelled\. Run to try again/);
+  await runButton().click();
+  await cancelButton().waitFor();
+  await cancelButton().click();
+  await iterations.fill("120");
+  await finish();
+  // A value that is no longer in use cannot fail a fit: an emptied seed of a method
+  // that was then replaced by one without a seed, and an emptied sample seed with
+  // sampling turned off.
+  const seedField = page.getByLabel("Projection seed", { exact: true });
+  await seedField.fill("");
+  await page.waitForFunction(() =>
+    /Seed must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  await page.getByLabel("Projection", { exact: true }).selectOption("pca");
+  await finish();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.getByLabel("Projection", { exact: true }).selectOption("umap");
+  await openSettings("Projection");
+  await seedField.fill("42");
+  await finish();
+  await page.locator(".data-options summary").click();
+  await page.getByLabel("Seeded random subsample", { exact: true }).check();
+  await page.getByLabel("Sample seed", { exact: true }).fill("");
+  await page.getByLabel("Seeded random subsample", { exact: true }).uncheck();
+  await finish();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  // Turning sampling back on brings the emptied seed back into use, and it is named.
+  await page.getByLabel("Seeded random subsample", { exact: true }).check();
+  await page.waitForFunction(() =>
+    /Seed must be a whole number/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  await page.getByLabel("Sample seed", { exact: true }).fill("42");
+  await finish();
+  await page.getByLabel("Seeded random subsample", { exact: true }).uncheck();
+  await finish();
+  await page.locator(".data-options summary").click();
+  // The caption holds only for the preset's own settings: it was gone at 120 iterations.
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  await iterations.fill("250");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Five separate islands/);
+  await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
+  await run();
   assert.equal(await page.locator("canvas").count(), 2);
+  assert.equal(await page.getByLabel("Projection B", { exact: true }).inputValue(), "pca");
+  assert.match(await page.getByTestId("expect").innerText(), /PCA shows the groups too/);
   await overflow();
   await page.screenshot({
     path: `${output}/desktop-compare.png`,
@@ -107,11 +266,22 @@ try {
   );
   assert.equal(
     await page
-      .getByLabel("Clustering method", { exact: true })
+      .getByLabel("Color by", { exact: true })
       .locator("option")
       .count(),
-    6,
+    7,
   );
+  // The dataset's own truth recolors the points without a new fit, and shows its legend.
+  const coloring = page.getByLabel("Color by", { exact: true });
+  await coloring.selectOption("truth");
+  await page.getByLabel("Color legend", { exact: true }).waitFor();
+  assert.equal(await page.locator("[role=status]").innerText(), "Finished");
+  assert.match(
+    await page.locator(".result-summary").innerText(),
+    /Colored by: the dataset's own groups/,
+  );
+  await coloring.selectOption("none");
+  assert.equal(await page.getByLabel("Color legend", { exact: true }).count(), 0);
   await page
     .getByRole("button", { name: "Single method", exact: true })
     .click();
@@ -125,6 +295,9 @@ try {
     10,
   );
   assert.ok((await page.locator("canvas").boundingBox()).height >= 500);
+  // A change waiting for its pause must not end the reading of a file that follows it.
+  await page.evaluate(() => (window.__delayParse = 1500));
+  await page.getByRole("button", { name: "Compare two methods", exact: true }).click();
   await page
     .getByLabel("Upload CSV or Parquet", { exact: true })
     .setInputFiles({
@@ -137,10 +310,32 @@ try {
       .querySelector("[role=status]")
       ?.textContent?.startsWith("Loaded sample.csv"),
   );
+  await page.evaluate(() => (window.__delayParse = 0));
+  assert.match(await page.locator(".table-overview").innerText(), /sample\.csv/);
+  await page.getByRole("button", { name: "Single method", exact: true }).click();
+  // An uploaded table has no truth to color by.
+  assert.equal(
+    await page
+      .getByLabel("Color by", { exact: true })
+      .locator("option")
+      .count(),
+    6,
+  );
+  // What an opened file gets: the columns used and left out, rows left out, and
+  // standardization on by default.
+  const notes = page.getByLabel("About this table", { exact: true });
+  assert.match(await notes.innerText(), /Using 3 of 4 columns: x, y, z\./);
+  assert.match(await notes.innerText(), /Left out: id \(used to name the points\)/);
+  assert.match(await notes.innerText(), /2 of 8 rows are left out/);
+  assert.match(await notes.innerText(), /Standardized: each column that varies is rescaled/);
   await page.locator(".data-options summary").click();
   assert.equal(
     await page.getByLabel("Point label / ID", { exact: true }).inputValue(),
     "0",
+  );
+  assert.equal(
+    await page.getByLabel("Standardize features (z-score)", { exact: true }).isChecked(),
+    true,
   );
   await page
     .getByLabel("Standardize features (z-score)", { exact: true })
@@ -159,6 +354,22 @@ try {
     await page.locator(".result-summary").innerText(),
     /2 features · standardized/,
   );
+  assert.match(await page.locator(".reminder").innerText(), /not proof of a group/);
+  // DBSCAN's radius is suggested from the data, and the suggestion can be used.
+  await page.getByLabel("Color by", { exact: true }).selectOption("dbscan");
+  const hint = page.getByRole("button", { name: /^\d/ }).first();
+  const suggestion = await hint.innerText();
+  const suggestionHint = page.locator(".control-card .hint").filter({ hasText: "Suggested radius" });
+  assert.match(await suggestionHint.innerText(), /euclidean distance: [\d.]+\. At it, 95% of \d+ sampled points/);
+  await hint.click();
+  await openSettings("Color by");
+  assert.equal(await page.getByLabel("DBSCAN radius", { exact: true }).inputValue(), suggestion);
+  // The suggestion follows the distance chosen for DBSCAN.
+  await page.getByLabel("Cluster distance", { exact: true }).selectOption("manhattan");
+  assert.match(await suggestionHint.innerText(), /manhattan distance/);
+  await page.getByLabel("Cluster distance", { exact: true }).selectOption("euclidean");
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await finish();
   // Find a visible colored point using canvas pixels, then inspect its real label.
   const point = await page.locator("canvas").evaluate((c) => {
     const d = c.getContext("2d").getImageData(0, 0, c.width, c.height);
@@ -187,13 +398,53 @@ try {
     path: `${output}/mobile-single-csv.png`,
     fullPage: true,
   });
+  // On a phone the controls are a sheet over the plot: closed, it shows the method
+  // and its settings in one line and the plot is in view; open, it holds the controls.
+  const dataset390 = page.locator('select[aria-label="Dataset"]');
+  assert.equal(await dataset390.isVisible(), false);
+  assert.match(await page.locator(".sheet-toggle").innerText(), /sample\.csv/);
+  assert.equal(await page.locator("canvas").isVisible(), true);
+  await page.getByRole("button", { name: "Open the controls" }).click();
+  assert.equal(await dataset390.isVisible(), true);
+  await page.screenshot({ path: `${output}/mobile-sheet-open.png` });
+  // The sheet scrolls inside itself: wheeling over it brings the last control into
+  // view above the pinned run area, where it can be operated; the page stays put.
+  const body = await page.locator(".controls-body").boundingBox();
+  const scrolledBefore = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
+  await page.mouse.wheel(0, 4000);
+  await page.waitForTimeout(300);
+  const last = page.getByLabel("Color by", { exact: true });
+  await last.click({ trial: true });
+  assert.equal(await page.evaluate(() => window.scrollY), scrolledBefore);
+  const fits = (locator) =>
+    locator.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const area = document.querySelector(".controls-body").getBoundingClientRect();
+      return r.top >= area.top && r.bottom <= area.bottom;
+    });
+  assert.equal(await fits(last), true);
+  await last.selectOption("none");
+  // From the keyboard: focusing the first control and the last each scrolls it into view.
+  await dataset390.focus();
+  assert.equal(await fits(dataset390), true);
+  await last.focus();
+  assert.equal(await fits(last), true);
+  // Escape closes the sheet and returns focus to its toggle.
+  await page.keyboard.press("Escape");
+  assert.equal(await dataset390.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement?.className), "sheet-toggle");
+  await page.getByRole("button", { name: "Open the controls" }).click();
+  await page.getByRole("button", { name: "Close the controls" }).click();
+  assert.equal(await dataset390.isVisible(), false);
   await page.setViewportSize({ width: 1440, height: 1100 });
   await page
     .getByRole("button", { name: "Compare two methods", exact: true })
     .click();
   await page.getByLabel("Projection B", { exact: true }).selectOption("svd");
   for (const m of ["hdbscan", "kmeans", "dbscan", "agglomerative", "gmm"]) {
-    await page.getByLabel("Clustering method", { exact: true }).selectOption(m);
+    await page.getByLabel("Color by", { exact: true }).selectOption(m);
+    await openSettings("Color by");
     if (["kmeans", "agglomerative", "gmm"].includes(m))
       await page.getByLabel("Cluster count", { exact: true }).fill("2");
     if (m === "hdbscan")
@@ -202,7 +453,7 @@ try {
     assert.equal(await page.locator("canvas").count(), 2);
   }
   await page
-    .getByLabel("Clustering method", { exact: true })
+    .getByLabel("Color by", { exact: true })
     .selectOption("none");
   // Actual drag-and-drop uses a real File and the same local parser.
   const transfer = await page.evaluateHandle(
@@ -258,9 +509,12 @@ try {
     path: `${output}/mobile-compare-parquet.png`,
     fullPage: true,
   });
+  // The mode switch is in the sheet on a phone.
+  await page.getByRole("button", { name: "Open the controls" }).click();
   await page
     .getByRole("button", { name: "Single method", exact: true })
     .click();
+  await page.getByRole("button", { name: "Close the controls" }).click();
   await run();
   await overflow();
   await page.screenshot({
@@ -337,7 +591,7 @@ try {
     });
   await page.getByRole("alert").waitFor();
   assert.match(await page.getByRole("alert").innerText(), /unique/);
-  await run();
+  assert.match(await page.locator(".result-summary").innerText(), /300 plotted rows/);
   await overflow();
   // The page offers exactly the settings that the unit tests exercise.
   const dataset = page.locator('select[aria-label="Dataset"]');
@@ -359,12 +613,14 @@ try {
       );
   for (const [group, picker, title] of [
     ["projection", "Projection", "Method"],
-    ["clustering", "Clustering method", "Clustering method"],
+    ["clustering", "Color by", "Color by"],
   ])
     for (const [method, settings] of Object.entries(controls[group])) {
       await page.getByLabel(picker, { exact: true }).selectOption(method);
-      if (method === "kernel_pca")
+      if (method === "kernel_pca") {
+        await openSettings(picker);
         await page.getByLabel("Projection kernel").selectOption("poly");
+      }
       assert.deepEqual(
         (await offered(picker)).filter((text) => text !== title).sort(),
         Object.keys(settings).sort(),
@@ -373,12 +629,11 @@ try {
     }
   // Refusals reach the user as messages.
   await page
-    .getByLabel("Clustering method", { exact: true })
+    .getByLabel("Color by", { exact: true })
     .selectOption("none");
   async function refused(message) {
-    await page
-      .getByRole("button", { name: "Run projection", exact: true })
-      .click();
+    // A fast fit starts by itself; a setting that cannot run is named, not run.
+    if (await runButton().isVisible()) await runButton().click();
     await page.getByRole("alert").waitFor();
     assert.match(await page.getByRole("alert").innerText(), message);
   }
@@ -386,8 +641,62 @@ try {
   await projection.selectOption("spectral");
   await refused(/Raise Neighbors/);
   await projection.selectOption("umap");
+  await openSettings("Projection");
   await page.getByLabel("Projection minimum spacing").fill("1.5");
-  await refused(/between 0 and 1/);
+  await page.waitForFunction(() =>
+    /between 0 and 1/.test(document.querySelector("[role=status]")?.textContent ?? ""),
+  );
+  assert.equal(await page.getByRole("alert").count(), 0);
+  // The line about what to look for goes as soon as a setting makes it untrue.
+  await dataset.selectOption("moons");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Two interleaved arcs/);
+  await openSettings("Color by");
+  await page.getByLabel("Minimum cluster size", { exact: true }).fill("220");
+  await finish();
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  assert.match(await page.getByTestId("grouping-note").innerText(), /found no groups/);
+  // Settings of a method that is not in use do not count: UMAP's iterations changed,
+  // then back to PCA, is the preset's view again.
+  await page.getByLabel("Minimum cluster size", { exact: true }).fill("5");
+  await page.getByLabel("Projection", { exact: true }).selectOption("umap");
+  await openSettings("Projection");
+  await page.getByLabel("Projection iterations", { exact: true }).fill("20");
+  await finish();
+  assert.equal(await page.getByTestId("expect").count(), 0);
+  await page.getByLabel("Projection", { exact: true }).selectOption("pca");
+  await finish();
+  assert.match(await page.getByTestId("expect").innerText(), /Two interleaved arcs/);
+  // The roll opens with PaCMAP on its 1,000 points; t-SNE there takes seconds, so it asks.
+  await dataset.selectOption("swiss-roll");
+  await finish();
+  assert.match(await page.locator(".titlebar h2").innerText(), /^PaCMAP of 3D Swiss Roll/);
+  assert.match(await page.locator(".titlebar small").innerText(), /^1,000 points/);
+  // Recoloring starts no worker, not even a timing probe.
+  const roll0 = await workers();
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await page.waitForTimeout(1500);
+  assert.equal(await workers(), roll0);
+  await page.getByLabel("Color by", { exact: true }).selectOption("truth");
+  // The same while a long fit is running: a recoloring starts no timing probe for it either.
+  await page.getByLabel("Color by", { exact: true }).selectOption("hdbscan");
+  await finish();
+  await openSettings("Projection");
+  await page.getByLabel("Projection iterations", { exact: true }).fill("200000");
+  await cancelButton().waitFor();
+  await page.waitForTimeout(800); // the run's own timing and the idle probe have started by now
+  const rollRunning = await workers();
+  await page.getByLabel("Color by", { exact: true }).selectOption("none");
+  await page.waitForTimeout(1500);
+  assert.equal(await workers(), rollRunning);
+  await cancelButton().click();
+  await page.getByLabel("Projection iterations", { exact: true }).fill("450");
+  await finish();
+  await page.getByLabel("Color by", { exact: true }).selectOption("truth");
+  await projection.selectOption("tsne");
+  await page
+    .getByRole("button", { name: /^Run projection \(/ })
+    .waitFor({ state: "visible", timeout: 60000 });
   // t-SNE at its default settings, kept for inspection.
   await dataset.selectOption("moons");
   await projection.selectOption("tsne");
@@ -396,6 +705,12 @@ try {
   // A long fit shows an estimate before it starts, elapsed and estimated time
   // while it runs, and can be cancelled. 2,000 rows of t-SNE take about a
   // minute; the run is cancelled after a few seconds.
+  // A fully numeric file of one row is told what is true of it, not that its columns are empty.
+  await page
+    .getByLabel("Upload CSV or Parquet", { exact: true })
+    .setInputFiles({ name: "one.csv", mimeType: "text/csv", buffer: Buffer.from("x,y\n1,2") });
+  await page.getByText("Only one row has a number in every selected column").waitFor();
+  assert.doesNotMatch(await page.getByLabel("About this table", { exact: true }).innerText(), /No row has a number/);
   const slow =
     "x,y,z\n" +
     Array.from(
@@ -409,17 +724,31 @@ try {
       mimeType: "text/csv",
       buffer: Buffer.from(slow),
     });
-  await page
-    .locator(".estimate[data-ms]")
-    .waitFor({ state: "visible", timeout: 60000 });
-  assert.match(
-    await page.locator(".estimate").innerText(),
-    /Estimated fitting time on this machine: (about|over)/,
-  );
-  const start = page.getByRole("button", {
-    name: "Run projection",
-    exact: true,
-  });
+  // A new table opens with the generic pair and its fast fit runs by itself;
+  // then choose t-SNE for it.
+  await finish();
+  assert.match(await page.locator(".result-summary").innerText(), /2,000 plotted rows/);
+  await projection.selectOption("tsne");
+  // A slow fit keeps the previous result, says so, and shows the Run button with
+  // its estimate where it can be seen, even with the settings open and a short window.
+  const start = page.getByRole("button", { name: /^Run projection \(/ });
+  await start.waitFor({ state: "visible", timeout: 60000 });
+  assert.match(await start.innerText(), /\((about|over) /);
+  assert.equal(await page.locator(".estimate[data-ms]").count(), 0);
+  assert.match(await page.locator(".titlebar .previous").innerText(), /previous result/);
+  await openSettings("Projection");
+  for (const [width, height] of [[1440, 900], [1280, 700]]) {
+    await page.setViewportSize({ width, height });
+    assert.equal(
+      await start.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight;
+      }),
+      true,
+      `the Run button is inside a ${width}x${height} window`,
+    );
+  }
+  await page.setViewportSize({ width: 1440, height: 1100 });
   await start.click();
   await page.waitForFunction(
     () =>
@@ -450,15 +779,16 @@ try {
     fullPage: true,
   });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  assert.match(await page.getByRole("status").innerText(), /Cancelled/);
+  assert.match(await page.getByRole("status").innerText(), /Cancelled|Settings changed/);
   assert.equal(await page.locator(".timing").count(), 0);
   // The page stays usable after cancelling.
+  // PCA's result for these rows is still on the page, so nothing needs to run.
   await projection.selectOption("pca");
-  await run();
   assert.match(
     await page.locator(".result-summary").innerText(),
     /2,000 plotted rows/,
   );
+  assert.equal(await page.locator(".plots.stale").count(), 0);
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
@@ -476,6 +806,9 @@ try {
       screenshots: output,
     }),
   );
+} catch (e) {
+  await page.screenshot({ path: `${output}/failure.png`, fullPage: true }).catch(() => {});
+  throw e;
 } finally {
   await browser.close();
   server?.kill();

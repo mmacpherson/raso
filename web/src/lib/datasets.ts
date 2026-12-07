@@ -77,9 +77,15 @@ function makeHighDimBlobs(): Dataset {
   };
 }
 
-function makeSwissRoll(): Dataset {
+/**
+ * A swiss roll of `nSamples` points. The demo shows 1,000, where PaCMAP and UMAP
+ * unroll it in about a second; at 240 points it is sparse enough that UMAP breaks
+ * it into pieces (13 of 20 seeds unrolled it; PaCMAP unrolled it in 20 of 20; see
+ * raso-demo-diagnosis.md). The tests use 240 where a method would take minutes
+ * on 1,000.
+ */
+export function makeSwissRoll(nSamples = 1000): Dataset {
   const rng = mulberry32(7);
-  const nSamples = 240;
   const nFeatures = 3;
   const data = new Float64Array(nSamples * nFeatures);
   const truth: number[] = [];
@@ -96,8 +102,7 @@ function makeSwissRoll(): Dataset {
   return {
     id: "swiss-roll",
     label: "3D Swiss Roll",
-    summary:
-      "240 points on a rolled two-dimensional surface in three-dimensional space.",
+    summary: `${nSamples.toLocaleString("en-US")} points on a rolled two-dimensional surface in three-dimensional space.`,
     nSamples,
     nFeatures,
     data,

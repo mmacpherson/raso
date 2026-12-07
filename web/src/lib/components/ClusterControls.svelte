@@ -1,27 +1,60 @@
 <script lang="ts">
   import { CLUSTER_METHODS, type ClusterOptions } from "../clustering";
+  import { clusteringSummary } from "../summary";
   import type { Coloring } from "../playground";
   let {
     method = $bindable(),
     options = $bindable(),
-  }: { method: Coloring; options: ClusterOptions } = $props();
+    truth = null,
+    suggestedEps = null,
+  }: {
+    method: Coloring;
+    options: ClusterOptions;
+    /** What the dataset's own truth is called ("The dataset's own groups"), or null if it has none. */
+    truth?: string | null;
+    /** A DBSCAN radius worked out from the data, if there is one. */
+    suggestedEps?: { radius: number; rows: number } | null;
+  } = $props();
+  const summary = $derived(
+    method !== "none" && method !== "truth" ? clusteringSummary(method, options) : "",
+  );
 </script>
 
 <section class="control-card">
-  <h3>Color by cluster</h3>
   <label
-    >Clustering method<select aria-label="Clustering method" bind:value={method}
-      ><option value="none">None — one color</option
-      >{#each CLUSTER_METHODS as m}<option value={m.id}>{m.label}</option
-        >{/each}</select
+    >Color by<select aria-label="Color by" bind:value={method}
+      >{#if truth}<option value="truth">{truth}</option
+        >{/if}<option value="none">None — one color</option
+      ><optgroup label="A clustering fitted to the data"
+        >{#each CLUSTER_METHODS as m}<option value={m.id}>{m.label}</option
+          >{/each}</optgroup
+      ></select
     ></label
   >
   <p class="hint">
-    Groups are fitted to the selected original features, before projection. {method ===
-    "none"
-      ? "All points use one color."
-      : "Gray points are noise."}
+    {#if method === "truth"}These colors are the answer the dataset was generated
+      with. No method computed them; use them to judge a projection or a
+      clustering.{:else}Groups are fitted to the selected original
+      features, before projection. {method === "none"
+        ? "All points use one color."
+        : "Gray points are noise."}{/if}
   </p>
+  {#if method === "dbscan" && suggestedEps !== null}<p class="hint">
+      Suggested radius for these data and {options.metric} distance:
+      <button
+        type="button"
+        class="linklike"
+        title="Use this radius"
+        onclick={() => (options.eps = suggestedEps.radius)}>{suggestedEps.radius}</button
+      >. At it, 95% of {suggestedEps.rows.toLocaleString("en-US")} sampled points have at least
+      {options.minSamples} points within reach, themselves included. A starting point, not an answer.
+    </p>{/if}
+  {#if method === "dbscan" && suggestedEps === null}<p class="hint">
+      No radius is suggested: it needs a minimum samples of 2 or more, no more than the number of rows,
+      points that do not all coincide, and distances small and large enough to compute.
+    </p>{/if}
+  {#if method !== "none" && method !== "truth"}<details class="settings">
+    <summary>Settings<small>{summary}</small></summary>
   {#if ["kmeans", "agglomerative", "gmm"].includes(method)}<label
       >Number of clusters<input
         aria-label="Cluster count"
@@ -159,4 +192,5 @@
       /></label
     >
   {/if}
+  </details>{/if}
 </section>

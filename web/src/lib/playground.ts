@@ -9,7 +9,11 @@ import { cluster, type ClusterMethod, type ClusterOptions } from "./clustering";
 import type { Prepared } from "./table";
 import type { DemoBackend } from "./backend";
 export type Mode = "single" | "compare";
-export type Coloring = ClusterMethod | "none";
+/** How points are coloured: by a clustering, by the dataset's own truth, or not at all. */
+export type Coloring = ClusterMethod | "none" | "truth";
+
+/** Whether a coloring needs a clustering fitted. */
+export const clusters = (c: Coloring): c is ClusterMethod => c !== "none" && c !== "truth";
 export interface ProjectionConfig {
   method: ProjectionMethod;
   options: ProjectionOptions;
@@ -73,7 +77,7 @@ export function runPlayground(
 ): RunResult {
   progress("Grouping points…");
   const grouping =
-    config.coloring === "none"
+    !clusters(config.coloring)
       ? {
           labels: Array<number>(input.nSamples).fill(0),
           elapsedMs: 0,
