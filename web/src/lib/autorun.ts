@@ -9,7 +9,8 @@
  * Which is which depends on the method and the row count alone (see FAST_ROWS):
  * at or under a method's count a change runs by itself; past it the page asks.
  * The timing probe (estimate.ts) only supplies the time on the button. It never
- * authorises a run, because a noisy timing once did, on a loaded runner.
+ * authorises a run: on CI an estimate once came out at least six times too low,
+ * for a cause that was not established, and the fit started unasked.
  */
 import type { ClusterMethod } from "./clustering";
 import { needsEstimate } from "./estimate";

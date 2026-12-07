@@ -724,7 +724,7 @@ try {
   await page.getByLabel("Color by", { exact: true }).selectOption("truth");
   await projection.selectOption("tsne");
   // t-SNE on 1,000 rows takes seconds to a minute whatever the machine: it asks, and
-  // does not start by itself on a probe's say-so (a noisy probe once did, on CI).
+  // does not start by itself on a probe's say-so (an estimate once came out far too low on CI, and it did).
   await expectToAsk("t-SNE on the 1,000-point roll");
   assert.doesNotMatch(await page.locator(".titlebar h2").innerText(), /^t-SNE/);
   // A job that starts while the timing probe runs cuts it short. Here the job is reading a

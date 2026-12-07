@@ -84,8 +84,10 @@ clustering past its count), whatever any timing says:
 | DBSCAN, agglomerative | 5,000 |
 
 The timing probe (below) supplies the time shown on the button; it never decides
-that a run starts by itself, because a noisy timing on a loaded machine once did
-(CI: t-SNE on 1,000 rows, estimated at under 2 s, ran unasked and took 12 s). What
+that a run starts by itself: on CI the probe's estimate for t-SNE on 1,000 rows
+was once far too low (at most 2 s, for a fit that took 11.7 s: an underestimate of
+at least six times), the fit started unasked, and the cause was not established.
+What
 this costs: a machine much faster than the measured one no longer gets automatic
 runs past the counts, whatever the estimate. When the two timings of an iterative
 method (t-SNE, UMAP, PaCMAP) do not show more iterations taking longer, even after

@@ -213,8 +213,8 @@ export function estimateRun(
         const wanted = step.options[model.iterations.option]!;
         const [low, high] = model.iterations.probe;
         // The per-iteration cost is the slope between two timings. A fit of more
-        // iterations that was not slower is noise, which would read as free
-        // iterations and let a long fit start by itself: measure again, and give
+        // iterations that was not slower cannot be a real cost, and would read as
+        // free iterations (one way to get a far too low estimate): measure again, and give
         // no estimate (the visitor is asked) if it still is not slower.
         let timings = [time(low), time(high)];
         if (!(timings[1] > timings[0])) timings = [time(low), time(high)];
