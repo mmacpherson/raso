@@ -130,25 +130,28 @@ export type RadiusMetric = "euclidean" | "manhattan" | "cosine";
  */
 function distance(metric: RadiusMetric, data: Float64Array, d: number, a: number, b: number): number {
   if (metric === "cosine") {
-    let ma = 0,
-      mb = 0;
+    // The library's expression: half the squared distance between the unit vectors,
+    // each normalized after scaling by its largest coordinate. (One minus the dot
+    // product loses everything to cancellation for nearly parallel vectors.)
+    let sa = 0,
+      sb = 0;
     for (let j = 0; j < d; j++) {
-      ma = Math.max(ma, Math.abs(data[a * d + j]));
-      mb = Math.max(mb, Math.abs(data[b * d + j]));
+      sa = Math.max(sa, Math.abs(data[a * d + j]));
+      sb = Math.max(sb, Math.abs(data[b * d + j]));
     }
-    // The library's convention: a zero vector is at distance 1 from any other, 0 from a zero vector.
-    if (ma === 0 || mb === 0) return ma === 0 && mb === 0 ? 0 : 1;
-    let dot = 0,
-      na = 0,
+    // A zero vector is at distance 1 from any other, 0 from a zero vector.
+    if (sa === 0 || sb === 0) return sa === 0 && sb === 0 ? 0 : 1;
+    let na = 0,
       nb = 0;
     for (let j = 0; j < d; j++) {
-      const x = data[a * d + j] / ma,
-        y = data[b * d + j] / mb;
-      dot += x * y;
-      na += x * x;
-      nb += y * y;
+      na += (data[a * d + j] / sa) ** 2;
+      nb += (data[b * d + j] / sb) ** 2;
     }
-    return 1 - dot / Math.sqrt(na * nb);
+    na = Math.sqrt(na);
+    nb = Math.sqrt(nb);
+    let s = 0;
+    for (let j = 0; j < d; j++) s += (data[a * d + j] / sa / na - data[b * d + j] / sb / nb) ** 2;
+    return Math.min(2, Math.max(0, 0.5 * s));
   }
   let m = 0;
   for (let j = 0; j < d; j++) m = Math.max(m, Math.abs(data[a * d + j] - data[b * d + j]));

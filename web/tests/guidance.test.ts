@@ -247,3 +247,41 @@ test("each way the rows can fail to prepare has its own state", () => {
   expect(bad.kind).toBe("invalid");
   expect(bad.kind === "invalid" && bad.message).toMatch(/Sample size/);
 });
+
+test("cosine: the review's nearly parallel pair meets the property, at any scale", () => {
+  for (const second of [2.5e-8, 4e-8, 1e-7, 1e-4, 0.5])
+    for (const scale of [1, 1e-200, 1e200, 3e-30]) {
+      const data = new Float64Array([scale, 0, scale, second * scale]);
+      const got = suggestRadius(data, 2, 2, 2, "cosine");
+      expect(got, `${second} x ${scale}`).not.toBeNull();
+      expect(coreShare(data, 2, 2, got!.radius, 2, "cosine"), `${second} x ${scale}`).toBe(1);
+    }
+});
+
+test("property under cosine distance: nearly parallel vectors, tiny and huge norms, zero vectors", () => {
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+  const scales = [1, 1e-200, 1e-60, 1e60, 1e200];
+  const tilts = [1e-12, 1e-9, 2.5e-8, 1e-5, 1e-2, 0.5, 1, 3];
+  let checked = 0;
+  for (let c = 0; c < 400; c++) {
+    const d = 2 + Math.floor(rnd() * 2);
+    const n = 3 + Math.floor(rnd() * 8);
+    const data = new Float64Array(n * d);
+    const tilt = tilts[Math.floor(rnd() * tilts.length)]; // one tilt per case: the rows are nearly parallel
+    for (let i = 0; i < n; i++) {
+      const scale = scales[Math.floor(rnd() * scales.length)];
+      const zero = rnd() < 0.08;
+      for (let j = 0; j < d; j++)
+        data[i * d + j] = zero ? 0 : scale * (j === 0 ? 1 : tilt * (rnd() < 0.5 ? 1 : -1) * (0.5 + rnd()));
+    }
+    const minSamples = 2 + Math.floor(rnd() * Math.min(3, n - 1));
+    const got = suggestRadius(data, n, d, minSamples, "cosine");
+    if (got === null) continue;
+    expect(Number.isFinite(got.radius) && got.radius > 0 && got.radius <= 2.1).toBe(true);
+    const share = coreShare(data, n, d, got.radius, minSamples, "cosine");
+    expect(share, `case ${c} min ${minSamples}`).toBeGreaterThanOrEqual(Math.ceil(0.95 * n) / n);
+    checked++;
+  }
+  expect(checked).toBeGreaterThan(200);
+});
