@@ -48,3 +48,21 @@ test("settings that cannot run say why, and half-typed values wait", () => {
     /at least 2/,
   );
 });
+
+test("every number a run reads is checked, the clustering's and the row sampling's included", () => {
+  const km = (patch: object) =>
+    config({ coloring: "kmeans", clustering: { ...defaultClustering(), ...patch } });
+  for (const [patch, text] of [
+    [{ maxIter: null }, /Iteration limit/],
+    [{ nInit: 0 }, /Restarts/],
+    [{ tol: -1 }, /Convergence tolerance/],
+    [{ seed: undefined }, /Seed/],
+  ] as const)
+    expect(configProblem(km(patch))).toMatch(text);
+  const gmm = config({ coloring: "gmm", clustering: { ...defaultClustering(), regCovar: null as never } });
+  expect(configProblem(gmm)).toMatch(/Regularization/);
+  expect(configProblem(config(), { subsample: true, sampleSize: 1, sampleSeed: 42 })).toMatch(/Sample rows/);
+  expect(configProblem(config(), { subsample: true, sampleSize: 100, sampleSeed: null })).toMatch(/Seed/);
+  // Sampling that is off is not read.
+  expect(configProblem(config(), { subsample: false, sampleSize: null, sampleSeed: null })).toBeNull();
+});
