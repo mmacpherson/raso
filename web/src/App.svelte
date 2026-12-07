@@ -39,8 +39,15 @@
   import ClusterControls from "./lib/components/ClusterControls.svelte";
   import Scatter from "./lib/components/Scatter.svelte";
   import Legend from "./lib/components/Legend.svelte";
-  import { presetFor, projectionOf, clusteringOf, PRESETS } from "./lib/presets";
-  import { AUTO_RUN_DELAY_MS, decide } from "./lib/autorun";
+  import { presetFor, projectionOf, clusteringOf, matchesPreset, PRESETS } from "./lib/presets";
+  import {
+    AUTO_RUN_DELAY_MS,
+    decide,
+    mayAutoRun,
+    needsRunButton,
+    supersedes,
+    type Ended,
+  } from "./lib/autorun";
   import { projectionSummary } from "./lib/summary";
   import { configProblem } from "./lib/validate";
   import {
@@ -127,6 +134,7 @@
   const groupingKey = $derived(
     clusters(coloring) ? JSON.stringify({ coloring, clustering }) : "",
   );
+  const wanted = $derived(projectionKey + "|" + groupingKey);
   const advisory = $derived(
     sizeAdvisory(
       Math.min(table.rows.length, subsample ? sampleSize : table.rows.length),
@@ -137,12 +145,20 @@
   // The line about what to look for holds only while the view is set up as the preset.
   const expectation = $derived.by(() => {
     const preset = dataset ? PRESETS[dataset.id] : undefined;
-    if (!preset || !result || stale) return null;
-    const same =
-      a.method === preset.a.method &&
-      (mode === "single" || b.method === preset.b.method) &&
-      coloring === preset.coloring;
-    return same
+    if (!preset || !dataset || !result || stale) return null;
+    const view = {
+      mode,
+      a,
+      b,
+      coloring,
+      clustering,
+      preparation: {
+        standardize,
+        subsample,
+        allFeatures: selected.length === dataset.nFeatures,
+      },
+    };
+    return matchesPreset(preset, view)
       ? preset.expect +
           (mode === "compare" && preset.alsoCompare ? ` ${preset.alsoCompare}` : "")
       : null;
@@ -190,15 +206,21 @@
   const rowsToFit = $derived(
     Math.min(table.rows.length, subsample ? sampleSize : table.rows.length),
   );
-  const estimateMs = $derived(estimate?.key === key ? estimate.ms : null);
+  const problem = $derived(
+    configProblem(config, { subsample, sampleSize, sampleSeed }),
+  );
+  // The estimate belongs to what is computed (rows, columns, methods and their
+  // settings, the clustering when one is fitted), not to the coloring.
+  const estimateMs = $derived(estimate?.key === wanted ? estimate.ms : null);
   const estimateShown = $derived(
     estimateMs !== null && estimateMs >= WORTH_SHOWING_MS,
   );
   const estimating = $derived(
-    needsEstimate(rowsToFit, config) && estimate?.key !== key,
+    needsEstimate(rowsToFit, config) &&
+      !problem &&
+      estimate?.key !== wanted,
   );
   // Whether a change can run by itself, and what is wrong if it cannot.
-  const problem = $derived(configProblem(config));
   const decision = $derived(
     decide({
       rows: rowsToFit,
@@ -208,10 +230,34 @@
       advisory: Boolean(advisory),
     }),
   );
-  const needsButton = $derived(decision.action === "ask");
-  const wanted = $derived(projectionKey + "|" + groupingKey);
-  let requestedKey = "";
+  // The last run started, and how it ended: a cancelled or failed one is retried
+  // only by the Run button, and a running one is stopped if its settings change.
+  let attempt = $state<{ key: string; ended: Ended } | null>(null);
+  let job_ = $state<{ kind: "run" | "parse"; projection: string; grouping: string } | null>(null);
+  const waiting = $derived(result === null || stale);
+  const needsButton = $derived(
+    needsRunButton({
+      action: decision.action,
+      waiting,
+      wanted,
+      attemptKey: attempt?.key ?? null,
+      attemptEnded: attempt?.ended ?? null,
+    }),
+  );
+  const parsing = $derived(busy && job_?.kind === "parse");
+  // One line for the state of the page, in the order of what matters.
+  const statusLine = $derived.by(() => {
+    if (busy) return status;
+    if (problem) return problem;
+    const mine = waiting && attempt?.key === wanted;
+    if (mine && attempt?.ended === "cancelled") return "Cancelled. Run to try again.";
+    if (mine && attempt?.ended === "failed") return "That run did not finish. Run to try again.";
+    if (stale) return needsButton ? "Settings changed. Run to update the view." : "Updating…";
+    // The result on the page is for these settings.
+    return result ? "Finished" : status;
+  });
   let sheetOpen = $state(false);
+  let sheetToggle = $state<HTMLButtonElement>();
   // What the closed sheet says: the method, the data, and the settings in one line.
   const sheetTitle = $derived(
     `${METHODS.find((m) => m.id === a.method)?.label}${mode === "compare" ? ` and ${METHODS.find((m) => m.id === b.method)?.label}` : ""} · ${table.name}`,
@@ -243,10 +289,12 @@
     ms < 1000 ? `${ms.toFixed(ms < 10 ? 1 : 0)} ms` : `${(ms / 1000).toFixed(1)} s`;
   // Time a sample of the selected rows shortly after the settings settle.
   $effect(() => {
-    const wanted = key;
+    const forKey = wanted;
+    // Nothing to time for settings that cannot run, or a result that is current.
+    if (problem || (result !== null && !stale)) return;
     if (!untrack(() => needsEstimate(rowsToFit, config))) return;
     const timer = setTimeout(() => {
-      const done = (ms: number | null) => (estimate = { key: wanted, ms });
+      const done = (ms: number | null) => (estimate = { key: forKey, ms });
       probe.start(
         {
           kind: "estimate",
@@ -284,11 +332,17 @@
   });
   function stop(message = "Cancelled. Change settings or run again.") {
     job.cancel();
+    job_ = null;
     busy = false;
     runningSince = null;
     tracker = new FitTracker();
     fitView = null;
     status = message;
+  }
+  // Cancel, asked for by the visitor: the run for these settings can be retried.
+  function cancelRun() {
+    if (attempt?.ended === "running") attempt = { key: attempt.key, ended: "cancelled" };
+    stop();
   }
   function setTable(next: Table) {
     table = next;
@@ -322,8 +376,17 @@
         : builtIn(DATASETS.find((d) => d.id === source)!),
     );
   }
-  function start(request: Request, onComplete: (message: Completed) => void) {
+  function start(
+    request: Request,
+    onComplete: (message: Completed) => void,
+    requestKey = wanted,
+  ) {
     stop();
+    job_ = {
+      kind: request.kind === "parse" ? "parse" : "run",
+      projection: projectionKey,
+      grouping: groupingKey,
+    };
     busy = true;
     error = null;
     status = request.kind === "parse" ? "Reading file…" : "Preparing rows…";
@@ -331,14 +394,16 @@
     // The run times its own sample, so an idle probe would only compete.
     probe.cancel();
     const failed = (message: string) => {
+      const ending = attempt?.ended === "running" ? attempt.key : null;
       stop("Could not finish.");
       error = message;
+      if (ending !== null) attempt = { key: ending, ended: "failed" };
     };
     job.start(request, {
       reply(message) {
         if (message.kind === "estimate") {
           // The estimate shown beforehand stays if there is one.
-          if (estimate?.key !== key) estimate = { key, ms: message.ms };
+          if (estimate?.key !== requestKey) estimate = { key: requestKey, ms: message.ms };
           runningSince = now = performance.now();
           return false;
         }
@@ -386,9 +451,13 @@
   }
   function run() {
     if (advisory && !acceptedLarge) return;
-    requestedKey = wanted;
+    // A run would end the read of a file and fit the table it replaces.
+    if (parsing || problem) return;
     const runProjectionKey = projectionKey,
-      runGroupingKey = groupingKey;
+      runGroupingKey = groupingKey,
+      runWanted = wanted,
+      runKey = wanted;
+    attempt = { key: runWanted, ended: "running" };
     highlighted = null;
     start(
       {
@@ -403,7 +472,9 @@
         resultProjectionKey = runProjectionKey;
         resultGroupingKey = runGroupingKey;
         status = "Finished";
+        attempt = { key: runWanted, ended: "finished" };
       },
+      runKey,
     );
   }
   function toggleColumn(index: number, checked: boolean) {
@@ -424,13 +495,31 @@
   // A change runs by itself once the typing has paused, if the settings are valid
   // and the fit is fast; otherwise the Run button is shown.
   $effect(() => {
-    const now = wanted;
-    const action = decision.action;
-    const waiting = result === null || stale;
-    if (problem || action !== "run" || !waiting || selected.length === 0) return;
-    if (untrack(() => requestedKey) === now) return;
+    const ok = mayAutoRun({
+      problem,
+      action: decision.action,
+      waiting,
+      parsing,
+      hasFeatures: selected.length > 0,
+      attemptKey: attempt?.key ?? null,
+      wanted,
+    });
+    if (!ok) return;
     const timer = setTimeout(() => untrack(run), AUTO_RUN_DELAY_MS);
     return () => clearTimeout(timer);
+  });
+  // A fit that was started for settings that no longer apply is stopped at once,
+  // whether or not another starts: the new settings may be invalid, need the Run
+  // button, or already be on the page.
+  $effect(() => {
+    const now = { projection: projectionKey, grouping: groupingKey, clustered: clusters(coloring) };
+    untrack(() => {
+      if (busy && job_?.kind === "run" && supersedes(job_, now)) {
+        attempt = null;
+        stop();
+        status = waiting ? "Settings changed." : "Finished";
+      }
+    });
   });
   onMount(() => {
     run();
@@ -438,6 +527,15 @@
   });
 </script>
 
+<svelte:window
+  onkeydown={(event) => {
+    // Escape closes the phone sheet and returns focus to its toggle.
+    if (event.key === "Escape" && sheetOpen) {
+      sheetOpen = false;
+      sheetToggle?.focus();
+    }
+  }}
+/>
 <svelte:head
   ><title>raso — high dimensions, low profile.</title><meta
     name="description"
@@ -486,6 +584,7 @@
         <button
           type="button"
           class="sheet-toggle"
+          bind:this={sheetToggle}
           aria-expanded={sheetOpen}
           aria-label={sheetOpen ? "Close the controls" : "Open the controls"}
           onclick={() => (sheetOpen = !sheetOpen)}
@@ -494,7 +593,7 @@
           <small>{sheetSummary}</small>
           <ChevronRight size={16} />
         </button>
-        {#if busy}<button type="button" class="cancel" onclick={() => stop()}
+        {#if busy}<button type="button" class="cancel" onclick={cancelRun}
             ><Square size={14} />Cancel</button
           >{:else if needsButton}<button
             type="button"
@@ -700,20 +799,10 @@
                 ? "Run comparison"
                 : "Run projection"}{#if estimateShown}
                 <small>({describeDuration(estimateMs!)})</small>{/if}</button
-            >{/if}{#if busy}<button class="cancel" onclick={() => stop()}
+            >{/if}{#if busy}<button class="cancel" onclick={cancelRun}
               ><Square size={14} />Cancel</button
             >{/if}
-          <p role="status">
-            {busy
-              ? status
-              : problem
-                ? problem
-                : stale
-                  ? needsButton
-                    ? "Settings changed. Run to update the view."
-                    : "Updating…"
-                  : status}
-          </p>
+          <p role="status">{statusLine}</p>
         </div>
         {#if runningSince !== null && now - runningSince >= 1000}<div class="timing">
             <span>{describeProgress(now - runningSince, estimateMs)}</span>

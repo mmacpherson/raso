@@ -51,3 +51,36 @@ test("every method in view counts, the second plot and the clustering included",
 test("a size advisory always asks", () => {
   expect(decide({ ...base, rows: 100, config: config("pca"), advisory: true })).toEqual({ action: "ask" });
 });
+
+import { mayAutoRun, needsRunButton, supersedes } from "../src/lib/autorun";
+
+const idle = { problem: null, action: "run" as const, waiting: true, parsing: false, hasFeatures: true, attemptKey: null, wanted: "k1" };
+
+test("an automatic run never starts while a file is read, for invalid settings, or twice for the same settings", () => {
+  expect(mayAutoRun(idle)).toBe(true);
+  expect(mayAutoRun({ ...idle, parsing: true })).toBe(false);
+  expect(mayAutoRun({ ...idle, problem: "Seed must be a whole number" })).toBe(false);
+  expect(mayAutoRun({ ...idle, action: "ask" })).toBe(false);
+  expect(mayAutoRun({ ...idle, waiting: false })).toBe(false);
+  expect(mayAutoRun({ ...idle, hasFeatures: false })).toBe(false);
+  expect(mayAutoRun({ ...idle, attemptKey: "k1" })).toBe(false);
+  expect(mayAutoRun({ ...idle, attemptKey: "k0" })).toBe(true);
+});
+
+test("a cancelled or failed attempt gets the Run button; a finished or superseded one does not", () => {
+  const base = { action: "run" as const, waiting: true, wanted: "k1", attemptKey: "k1" };
+  expect(needsRunButton({ ...base, attemptEnded: "cancelled" })).toBe(true);
+  expect(needsRunButton({ ...base, attemptEnded: "failed" })).toBe(true);
+  expect(needsRunButton({ ...base, attemptEnded: "running" })).toBe(false);
+  expect(needsRunButton({ ...base, attemptEnded: "finished" })).toBe(false);
+  expect(needsRunButton({ ...base, attemptKey: "k0", attemptEnded: "cancelled" })).toBe(false);
+  expect(needsRunButton({ ...base, action: "ask", attemptKey: null, attemptEnded: null })).toBe(true);
+});
+
+test("a fit is stopped when the settings it was started for no longer apply, but not for a plain recoloring", () => {
+  const job = { projection: "p1", grouping: "" };
+  expect(supersedes(job, { projection: "p1", grouping: "", clustered: false })).toBe(false);
+  expect(supersedes(job, { projection: "p2", grouping: "", clustered: false })).toBe(true);
+  expect(supersedes(job, { projection: "p1", grouping: "hdbscan", clustered: false })).toBe(false);
+  expect(supersedes(job, { projection: "p1", grouping: "hdbscan", clustered: true })).toBe(true);
+});

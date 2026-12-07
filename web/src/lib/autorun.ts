@@ -79,3 +79,61 @@ export function decide(args: {
   }
   return { action: "ask" };
 }
+
+/** What became of the last run that was started for some settings. */
+export type Ended = "running" | "finished" | "cancelled" | "failed";
+
+/**
+ * Whether an automatic run should start now. Never while a file is being read
+ * (the run would end the read and fit the old table), never for settings that
+ * cannot run, and never twice for the same settings: a run that was cancelled or
+ * failed is retried only by the Run button.
+ */
+export function mayAutoRun(s: {
+  problem: string | null;
+  action: Decision["action"];
+  /** There is no result yet, or the result is for other settings. */
+  waiting: boolean;
+  parsing: boolean;
+  hasFeatures: boolean;
+  attemptKey: string | null;
+  wanted: string;
+}): boolean {
+  return (
+    !s.problem &&
+    s.action === "run" &&
+    s.waiting &&
+    !s.parsing &&
+    s.hasFeatures &&
+    s.attemptKey !== s.wanted
+  );
+}
+
+/** Whether the Run button shows: the fit is slow, or an attempt for these settings ended without a result. */
+export function needsRunButton(s: {
+  action: Decision["action"];
+  waiting: boolean;
+  wanted: string;
+  attemptKey: string | null;
+  attemptEnded: Ended | null;
+}): boolean {
+  return (
+    s.action === "ask" ||
+    (s.waiting &&
+      s.attemptKey === s.wanted &&
+      (s.attemptEnded === "cancelled" || s.attemptEnded === "failed"))
+  );
+}
+
+/**
+ * Whether a fit in progress is for settings that no longer apply, and must be
+ * stopped even if nothing new will start (the new settings may be invalid, need
+ * the Run button, or already be on the page). Recoloring with a plain color
+ * does not change what the fit computes.
+ */
+export function supersedes(
+  job: { projection: string; grouping: string },
+  now: { projection: string; grouping: string; clustered: boolean },
+): boolean {
+  return job.projection !== now.projection || (now.clustered && job.grouping !== now.grouping);
+}

@@ -995,11 +995,8 @@ label {
     border-right: 0;
     border-bottom: 1px solid #262e3a;
   }
-  .controls-body {
-    overflow: visible;
-  }
   .controls .run-area {
-    max-height: none;
+    max-height: 40%;
   }
   .stage {
     overflow: visible;
@@ -1116,5 +1113,15 @@ label {
   }
   .site-footer {
     margin-bottom: 72px;
+  }
+}
+
+@media (max-width: 720px) {
+  /* The open sheet scrolls inside itself; the wheel does not hand over to the page. */
+  .controls.open .controls-body {
+    overflow: auto;
+    overscroll-behavior: contain;
+    flex: 1 1 auto;
+    min-height: 0;
   }
 }
