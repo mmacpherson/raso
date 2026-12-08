@@ -30,7 +30,7 @@ No Numba, LLVM, or native BLAS/LAPACK dependencies.
 ## Quick start
 
 > Coming from 0.3, see [Migrating to 0.4](docs/migration-0.4.md). From 0.4.0, see
-> [Migrating to 0.4.1](docs/migration-0.4.1.md) for the results that change.
+> [Migrating to 0.4.1](https://github.com/mmacpherson/raso/blob/v0.4.1/docs/migration-0.4.1.md) for the results that change.
 
 ### Python
 
@@ -214,7 +214,7 @@ quality (measured between native Linux and WebAssembly). umap-learn has the same
 
 - [Methods and implementation notes](docs/methods.md): what each method computes, its options and limits
 - [Migrating to 0.4](docs/migration-0.4.md): Rust, Python and JavaScript
-- [Migrating to 0.4.1](docs/migration-0.4.1.md): which results change from 0.4.0
+- [Migrating to 0.4.1](https://github.com/mmacpherson/raso/blob/v0.4.1/docs/migration-0.4.1.md): which results change from 0.4.0
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md): building, the test tiers, fixtures and releases
 - [Security policy](SECURITY.md)

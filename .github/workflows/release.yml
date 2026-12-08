@@ -4,7 +4,7 @@
 # exact commit:
 #
 #   make release-check
-#   git tag v0.4.0 <sha> && git push origin v0.4.0
+#   git tag v0.4.1 <sha> && git push origin v0.4.1
 #
 # On the tag it runs the full CI matrix (including macOS and all wheels),
 # builds the npm tarball once and tests that tarball, and then publishes, one
