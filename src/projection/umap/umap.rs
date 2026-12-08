@@ -387,6 +387,15 @@ impl Umap {
 impl UmapModel {
     /// Transform new data points into the existing embedding space, with the
     /// neighbour count, metric, seed and negative sample rate of the fit.
+    ///
+    /// Each new row starts at the weighted mean of its `n_neighbors` nearest
+    /// training rows' embedded positions and is refined for 100 epochs against
+    /// the fixed training embedding. The weights and the refinement differ from
+    /// umap-learn's `transform`: the nearest training row gets weight 1 (rho is
+    /// its distance), and every epoch uses every neighbour of weight at least
+    /// 1e-10, its gradient scaled by its weight, plus the fit's
+    /// `negative_sample_rate` negative samples per row. See `docs/methods.md` (neighbour counts)
+    /// for the comparison and measured consequences.
     pub fn transform(&self, data: ArrayView2<'_, f64>) -> Result<Array2<f64>, UmapError> {
         let state = self;
         let (n_new, n_features) = data.dim();
