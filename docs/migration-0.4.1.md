@@ -1,8 +1,33 @@
 # Migrating from raso 0.4.0 to 0.4.1
 
-0.4.1 fixes results without changing any API: no code needs to change. This page lists which results change, so that
-a pipeline pinned to 0.4.0's output knows what to expect. The full list of changes is in the
-[changelog](../CHANGELOG.md).
+0.4.1 changes results, not the API: nothing is removed or renamed, so code written for 0.4.0 builds and runs. One error
+variant is new, `UmapError::NumericalOverflow` (the error enums are `#[non_exhaustive]`), and two UMAP fits that used to
+succeed with unusable results now return it. This page lists which results change, so that a pipeline pinned to
+0.4.0's output knows what to expect. The full list of changes is in the [changelog](../CHANGELOG.md).
+
+**What changes results, for the same parameters and seed:**
+
+- **UMAP's neighbour graph** ([below](#umap-the-fuzzy-graphs-bandwidth-rules)): data with exact duplicate rows,
+  `n_neighbors = 2`, very small distances, and rows whose bandwidth reaches the new floor.
+- **k-means and Gaussian mixtures** ([below](#k-means-and-gaussian-mixtures-greedy-k-means-seeding)): k-means++
+  seeding is greedy, so seeded fits can differ.
+- **New UMAP errors** ([below](#umap-errors-instead-of-non-finite-results)): neighbour distances that overflow, and
+  embeddings with non-finite coordinates, are now `NumericalOverflow`.
+
+**What does not:** every other estimator, and the WebAssembly progress speed-up for MDS, Isomap, spectral embedding and
+kernel PCA, which leaves every result and progress event bitwise the same. The UMAP `n_neighbors` convention and
+`transform` changes in 0.4.1 are documentation only.
+
+**Measured scope.** Release builds of 0.4.0 (the `v0.4.0` tag) and 0.4.1 were compared on 122 outputs: every
+estimator on blobs, an S-curve, nested clusters and iris (k-means at `n_init` 1 and 10, Gaussian mixtures at 1 and 3,
+UMAP `transform`), and UMAP at `n_neighbors` 2, 5, 10, 15 and 30 on its fixture inputs (blobs, S-curve, nested
+clusters, iris, `nn_data`, three spectral-layout cases, a 240-point swiss roll and two six-point duplicates cases) and
+on blobs scaled by 1e-12. 94 were bitwise identical, every output of the other twelve estimators among them. The 28
+that changed are UMAP's (20: k = 2 on 10 of the 12 inputs, iris at every k, the scaled blobs at every k, the
+duplicates case at 5, and `transform` on iris) and k-means' and Gaussian mixtures' (8 of 16, on blobs, iris and the
+S-curve). Fits with a progress callback and their progress events agreed the same way (71 of 72; UMAP on iris
+changed, its events did not), and the WebAssembly build showed the same changes. This is what these inputs show, not
+a guarantee for other data.
 
 ## UMAP: the fuzzy graph's bandwidth rules
 
@@ -28,25 +53,22 @@ or a row where the new floor binds (its bandwidth search ends below the floor) o
   search does not reach scales near 1e±100.
 - **Rows where the floor binds** at ordinary scale, such as tightly spaced neighbours with one far one: the
   six points 0, 1, 1.000001, 1.000002, 1.000003, 1.001 change at `n_neighbors = 5`.
-- **Overflowing distances.** Finite rows whose neighbour distance overflows `f64` (Euclidean or cosine coordinates
-  beyond about 1e154) are now an error, `NumericalOverflow` (Python `ValueError`), instead of a fit on a graph built
-  from infinite or NaN distances.
-- **Non-finite embeddings.** A fit that used to return non-finite coordinates now returns an error,
-  `NumericalOverflow` (Python `ValueError`, JavaScript code `NumericalOverflow`), including a fit stopped early by an
-  observer. This happens when the optimiser's steps overflow, for example with a `learning_rate` near `f64::MAX`.
-  A fit whose coordinates are finite returns bitwise the same result as before.
-
-**Measured scope.** Release builds of 0.4.0 and 0.4.1 were compared on 122 outputs: every estimator on blobs, an
-S-curve, nested clusters and iris, and UMAP at `n_neighbors` 2, 5, 10, 15 and 30 on its fixture inputs (blobs,
-S-curve, nested clusters, iris, `nn_data`, the three spectral-layout cases, the swiss roll and the two duplicates
-cases) and on blobs scaled by 1e-12. 102 were bitwise identical: every other estimator, and UMAP at 5 to 30 on every
-input without duplicates at ordinary scale. The 20 that changed are those listed above, and `UMAP.transform` on iris.
-This is what these inputs show, not a guarantee for other data at 5 to 30.
 
 **`transform`.** Its algorithm is unchanged, including its own rho and absolute 1e-10 floor
 ([docs/methods.md](methods.md#neighbour-counts-and-the-reference-libraries)). It places new rows against the fitted
 embedding, so wherever the fit changes, transformed coordinates change too: in the comparison, `transform` on iris
 changed because the iris fit did.
+
+## UMAP: errors instead of non-finite results
+
+- **Overflowing distances.** Finite rows whose neighbour distance overflows `f64` (Euclidean or cosine coordinates
+  beyond about 1e154) are now an error, `NumericalOverflow` (Python `ValueError`, JavaScript code
+  `NumericalOverflow`), instead of a fit on a graph built from infinite or NaN distances.
+- **Non-finite embeddings.** A fit that used to return non-finite coordinates now returns an error,
+  `NumericalOverflow` (Python `ValueError`, JavaScript code `NumericalOverflow`), including a fit stopped early by an
+  observer. This happens when the optimiser's steps overflow, for example with a `learning_rate` near `f64::MAX`.
+
+Neither changes a fit whose distances and coordinates are finite.
 
 ## k-means and Gaussian mixtures: greedy k-means++ seeding
 
