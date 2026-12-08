@@ -151,6 +151,18 @@ test("one code from each estimator's error table", () => {
   expect(got).toEqual(cases.map(([estimator, code]) => [estimator, estimator, code]));
 });
 
+test("UMAP reports a non-finite embedding as NumericalOverflow, stopped early or not", () => {
+  // raso-dp9: ordinary data, a finite but enormous learning rate.
+  const x = Array.from({ length: 50 }, (_, i) => [0, 1, 2].map((j) => (i * 7 + j * 3) % 31));
+  const options = { nNeighbors: 5, init: "random", randomState: 0, nEpochs: 10, spread: 0.1, minDist: 0, learningRate: Number.MAX_VALUE } as const;
+  const plain = thrown(() => Umap.fit(x, options));
+  expect([plain.estimator, plain.code]).toEqual(["Umap", "NumericalOverflow"]);
+  const stopped = thrown(() =>
+    Umap.fit(x, options, { onProgress: (p) => (p.phase === "optimization" && p.step >= 2 ? "stop" : undefined) }),
+  );
+  expect([stopped.estimator, stopped.code]).toEqual(["Umap", "NumericalOverflow"]);
+});
+
 test("UMAP reports neighbour distances that overflow as NumericalOverflow", () => {
   const big = Array.from({ length: 10 }, (_, i) => [(i + 1) * 1e200, -(i + 1) * 1e200]);
   const error = thrown(() => Umap.fit(big, { nNeighbors: 3, nEpochs: 1 }));

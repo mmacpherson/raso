@@ -31,6 +31,10 @@ or a row where the new floor binds (its bandwidth search ends below the floor) o
 - **Overflowing distances.** Finite rows whose neighbour distance overflows `f64` (Euclidean or cosine coordinates
   beyond about 1e154) are now an error, `NumericalOverflow` (Python `ValueError`), instead of a fit on a graph built
   from infinite or NaN distances.
+- **Non-finite embeddings.** A fit that used to return non-finite coordinates now returns an error,
+  `NumericalOverflow` (Python `ValueError`, JavaScript code `NumericalOverflow`), including a fit stopped early by an
+  observer. This happens when the optimiser's steps overflow, for example with a `learning_rate` near `f64::MAX`.
+  A fit whose coordinates are finite returns bitwise the same result as before.
 
 **Measured scope.** Release builds of 0.4.0 and 0.4.1 were compared on 122 outputs: every estimator on blobs, an
 S-curve, nested clusters and iris, and UMAP at `n_neighbors` 2, 5, 10, 15 and 30 on its fixture inputs (blobs,

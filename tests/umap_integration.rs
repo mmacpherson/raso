@@ -2,6 +2,7 @@ mod umap_helpers;
 
 use ndarray::{Array2, array};
 use raso::projection::umap::{DistanceMetric, Umap, UmapError, UmapInit};
+use std::ops::ControlFlow;
 use umap_helpers::*;
 
 // ── Validation ───────────────────────────────────────────────────────
@@ -560,6 +561,44 @@ fn overflowing_neighbour_distances_are_an_error() {
             "{metric:?}"
         );
     }
+}
+
+/// Codex's reproduction (raso-dp9): ordinary 50 x 3 data with a finite but
+/// enormous learning rate. Each SGD step is a clipped gradient times the
+/// learning rate, which overflows; the fit used to return Ok with every
+/// coordinate non-finite.
+fn extreme_rate() -> (Array2<f64>, Umap) {
+    let x = Array2::from_shape_fn((50, 3), |(i, j)| ((i * 7 + j * 3) % 31) as f64);
+    let umap = Umap::new()
+        .n_neighbors(5)
+        .init(UmapInit::Random)
+        .random_state(0)
+        .n_epochs(10)
+        .spread(0.1)
+        .min_dist(0.0)
+        .learning_rate(f64::MAX);
+    (x, umap)
+}
+
+#[test]
+fn a_non_finite_embedding_is_an_error() {
+    let (x, umap) = extreme_rate();
+    assert_eq!(umap.fit(x.view()).err(), Some(UmapError::NumericalOverflow));
+}
+
+/// The same after an observer's stop: a model stopped early must not carry
+/// non-finite coordinates either.
+#[test]
+fn a_non_finite_embedding_after_a_stop_is_an_error() {
+    let (x, umap) = extreme_rate();
+    let result = umap.fit_with(x.view(), |p: &raso::Progress| {
+        if p.phase == raso::Phase::Optimization && p.step >= 2 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    assert_eq!(result.err(), Some(UmapError::NumericalOverflow));
 }
 
 #[test]
