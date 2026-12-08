@@ -60,34 +60,7 @@ pub(crate) fn symmetric_eigen_observed<O: Observe>(
         }
         halting(checkpoints.enter(Phase::Eigensolver, Total::Exact(n)))?;
         for p in 0..n {
-            for q in (p + 1)..n {
-                let apq = matrix[[p, q]];
-                if apq.abs() <= tolerance {
-                    continue;
-                }
-                let tau = (matrix[[q, q]] - matrix[[p, p]]) / (2.0 * apq);
-                let t = if tau >= 0.0 { 1.0 } else { -1.0 } / (tau.abs() + tau.hypot(1.0));
-                let c = 1.0 / t.hypot(1.0);
-                let s = t * c;
-                matrix[[p, p]] -= t * apq;
-                matrix[[q, q]] += t * apq;
-                matrix[[p, q]] = 0.0;
-                matrix[[q, p]] = 0.0;
-                for r in 0..n {
-                    if r != p && r != q {
-                        let arp = matrix[[r, p]];
-                        let arq = matrix[[r, q]];
-                        matrix[[r, p]] = c * arp - s * arq;
-                        matrix[[p, r]] = matrix[[r, p]];
-                        matrix[[r, q]] = s * arp + c * arq;
-                        matrix[[q, r]] = matrix[[r, q]];
-                    }
-                    let vrp = vectors[[r, p]];
-                    let vrq = vectors[[r, q]];
-                    vectors[[r, p]] = c * vrp - s * vrq;
-                    vectors[[r, q]] = s * vrp + c * vrq;
-                }
-            }
+            rotate_pivot_row(&mut matrix, &mut vectors, p, tolerance);
             halting(checkpoints.step())?;
         }
     }
@@ -104,6 +77,41 @@ pub(crate) fn symmetric_eigen_descending(
         matrix,
         &mut Checkpoints::new(Silent),
     ))
+}
+
+/// One pivot row of a Jacobi sweep: rotations (p, q) for every q > p.
+/// Not generic, so the silent and observed fits share one compiled kernel.
+#[inline(never)]
+fn rotate_pivot_row(matrix: &mut Array2<f64>, vectors: &mut Array2<f64>, p: usize, tolerance: f64) {
+    let n = matrix.nrows();
+    for q in (p + 1)..n {
+        let apq = matrix[[p, q]];
+        if apq.abs() <= tolerance {
+            continue;
+        }
+        let tau = (matrix[[q, q]] - matrix[[p, p]]) / (2.0 * apq);
+        let t = if tau >= 0.0 { 1.0 } else { -1.0 } / (tau.abs() + tau.hypot(1.0));
+        let c = 1.0 / t.hypot(1.0);
+        let s = t * c;
+        matrix[[p, p]] -= t * apq;
+        matrix[[q, q]] += t * apq;
+        matrix[[p, q]] = 0.0;
+        matrix[[q, p]] = 0.0;
+        for r in 0..n {
+            if r != p && r != q {
+                let arp = matrix[[r, p]];
+                let arq = matrix[[r, q]];
+                matrix[[r, p]] = c * arp - s * arq;
+                matrix[[p, r]] = matrix[[r, p]];
+                matrix[[r, q]] = s * arp + c * arq;
+                matrix[[q, r]] = matrix[[r, q]];
+            }
+            let vrp = vectors[[r, p]];
+            let vrq = vectors[[r, q]];
+            vectors[[r, p]] = c * vrp - s * vrq;
+            vectors[[r, q]] = s * vrp + c * vrq;
+        }
+    }
 }
 
 /// [`symmetric_eigen_descending`] with progress, as [`symmetric_eigen_observed`].
