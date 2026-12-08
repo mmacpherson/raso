@@ -674,7 +674,15 @@ export class UmapModel extends Model {
   get initUsed(): "spectral" | "random" {
     return this.read((r: raw.RawUmap) => r.init_used()) as "spectral" | "random";
   }
-  /** Embed new rows with the fit's neighbour count, metric and seed. */
+  /**
+   * Embed new rows with the fit's neighbour count, metric and seed. Each row
+   * starts at the weighted mean of its nearest training rows' embedded positions
+   * and is refined for 100 epochs against the fixed training embedding. The
+   * weights (the nearest training row gets weight 1) and the refinement (every
+   * neighbour of weight at least 1e-10 in every epoch, gradient scaled by
+   * weight, plus `negativeSampleRate` negatives per row) differ from umap-learn's;
+   * the repository's docs/methods.md compares them.
+   */
   transform(x: MatrixInput): Matrix {
     this.live();
     const m = matrix("Umap", x);
