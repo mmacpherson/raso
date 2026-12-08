@@ -87,6 +87,14 @@ export const unestimated = (rows: number, config: RunConfig) =>
 export const WORTH_SHOWING_MS = 2000;
 
 /**
+ * How long the page waits for the timing probe before it asks without a time. A probe
+ * takes seconds (4 s for the dense methods here); one that has said nothing after this
+ * long (a stalled worker, a very slow machine) must not leave the page waiting for good.
+ * An answer that comes later still replaces the missing time.
+ */
+export const PROBE_DEADLINE_MS = 15000;
+
+/**
  * Milliseconds for `rows` rows. `timings` holds one probe timing, or two taken
  * at the model's two iteration counts.
  */

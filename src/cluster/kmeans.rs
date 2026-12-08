@@ -9,7 +9,16 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use std::ops::ControlFlow;
 
-/// Lloyd k-means with deterministic D-squared (k-means++) initialization.
+/// Lloyd k-means with deterministic greedy k-means++ initialization.
+///
+/// Seeding follows scikit-learn's: each centre after the first is the best of
+/// `2 + floor(ln k)` candidates drawn with probability proportional to the
+/// squared distance to the nearest centre so far, the best being the one that
+/// leaves the lowest potential. One start is therefore much less likely to
+/// split a group than plain k-means++ (since 0.4.1; on the playground's five
+/// 10-D blobs, 6 of 400 single starts missed the groups, against 76 with plain
+/// k-means++). Results for a seed differ from scikit-learn's, whose random
+/// stream differs.
 ///
 /// Empty clusters are relocated to the farthest point whose cluster has another
 /// member. Duplicate data may leave fewer distinct populated clusters than requested.
@@ -479,41 +488,92 @@ fn lloyd_step(x: &Array2<f64>, centers: &Array2<f64>) -> Array2<f64> {
     }
     next
 }
+/// Greedy k-means++ seeding, as scikit-learn's `_kmeans_plusplus`: the first
+/// centre is a uniformly drawn sample; each later one is the best of
+/// `2 + floor(ln k)` candidates drawn with probability proportional to the
+/// squared distance to the nearest centre so far, the best being the one that
+/// leaves the lowest potential (sum of those squared distances), the first on
+/// a tie. When every sample already coincides with a centre, the next centre is
+/// sample `c % n` and nothing is drawn.
 fn initialize(x: &Array2<f64>, k: usize, rng: &mut ChaCha8Rng) -> Array2<f64> {
+    let n = x.nrows();
     let mut centers = Array2::zeros((k, x.ncols()));
-    centers
-        .row_mut(0)
-        .assign(&x.row(rng.random_range(0..x.nrows())));
-    let mut distances = vec![f64::INFINITY; x.nrows()];
+    let first = rng.random_range(0..n);
+    centers.row_mut(0).assign(&x.row(first));
+    let mut distances = squared_distances_to(x, first);
+    let trials = local_trials(k);
     for c in 1..k {
-        for (i, nearest_distance) in distances.iter_mut().enumerate() {
-            let distance = x
-                .row(i)
-                .iter()
-                .zip(centers.row(c - 1))
-                .map(|(a, b)| (a - b).powi(2))
-                .sum::<f64>();
-            *nearest_distance = nearest_distance.min(distance);
-        }
         let total = distances.iter().sum::<f64>();
-        let index = if total == 0. {
-            c % x.nrows()
-        } else {
-            let target = rng.random::<f64>() * total;
-            let mut cumulative = 0.;
-            let mut chosen = x.nrows() - 1;
-            for (i, &distance) in distances.iter().enumerate() {
-                cumulative += distance;
-                if cumulative > target {
-                    chosen = i;
-                    break;
-                }
+        // Unlike scikit-learn, which still draws its candidates here: every
+        // sample coincides with a centre, so any choice gives a location
+        // already chosen. Kept from 0.4.0, deterministic and draw-free.
+        if total == 0. {
+            centers.row_mut(c).assign(&x.row(c % n));
+            continue;
+        }
+        let mut best: Option<(usize, Vec<f64>, f64)> = None;
+        for _ in 0..trials {
+            let candidate = squared_distance_draw(&distances, rng.random::<f64>() * total);
+            let closest: Vec<f64> = squared_distances_to(x, candidate)
+                .into_iter()
+                .zip(&distances)
+                .map(|(to_candidate, &nearest)| nearest.min(to_candidate))
+                .collect();
+            let potential = closest.iter().sum::<f64>();
+            if best.as_ref().is_none_or(|(_, _, p)| potential < *p) {
+                best = Some((candidate, closest, potential));
             }
-            chosen
-        };
+        }
+        let (index, closest, _) = best.expect("at least two trials");
         centers.row_mut(c).assign(&x.row(index));
+        distances = closest;
     }
     centers
+}
+
+/// Candidates per centre in greedy k-means++: `2 + floor(ln k)`, as
+/// scikit-learn's default `n_local_trials`.
+fn local_trials(k: usize) -> usize {
+    // floor(ln k), as the largest m with e^m <= k (e^m is never an integer).
+    let mut m = 0_u32;
+    while f64::from(m + 1).exp() <= k as f64 {
+        m += 1;
+    }
+    2 + m as usize
+}
+
+/// The sample whose cumulative squared distance first exceeds `target`
+/// (the last sample if rounding leaves `target` beyond the sum).
+///
+/// Strictly exceeds: NumPy's `searchsorted`, which scikit-learn uses, takes
+/// the first cumulative value at or above the target, so at a target on a
+/// boundary the two choose neighbouring samples. Strict comparison never
+/// chooses a sample of weight 0 (one already a centre): with weights 0, 1, 1
+/// and target 0, `searchsorted` chooses sample 0. Either way each sample is
+/// drawn with probability proportional to its weight.
+fn squared_distance_draw(distances: &[f64], target: f64) -> usize {
+    let mut cumulative = 0.;
+    for (i, &distance) in distances.iter().enumerate() {
+        cumulative += distance;
+        if cumulative > target {
+            return i;
+        }
+    }
+    distances.len() - 1
+}
+
+/// Squared Euclidean distance from every sample to sample `index`.
+fn squared_distances_to(x: &Array2<f64>, index: usize) -> Vec<f64> {
+    let center = x.row(index);
+    x.rows()
+        .into_iter()
+        .map(|row| {
+            row.iter()
+                .zip(center)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>()
+        })
+        .collect()
 }
 fn assign(x: &Array2<f64>, centers: &Array2<f64>) -> (Vec<usize>, Vec<f64>) {
     let mut labels = Vec::with_capacity(x.nrows());
@@ -610,12 +670,35 @@ mod step_tests {
         }
     }
 
-    /// k-means++ on 0, 1, 3 (Arthur & Vassilvitskii 2007): a uniform first
-    /// centre, then squared-distance weights, give the unordered pairs {0,1},
-    /// {0,3} and {1,3} probabilities 0.100, 0.531 and 0.369. The bound is four
-    /// standard errors or more for these fixed seeds.
+    /// The squared-distance draw on weights 1, 4 and 5: each sample is drawn
+    /// with probability proportional to its weight (0.1, 0.4 and 0.5), and a
+    /// sample of weight 0 never.
     #[test]
-    fn seeding_frequencies_follow_squared_distance_weighting() {
+    fn draws_follow_squared_distance_weights() {
+        let weights = [1.0, 4.0, 0.0, 5.0];
+        let draws = 10_000_u32;
+        let mut seen = [0_u32; 4];
+        let mut rng = ChaCha8Rng::seed_from_u64(7);
+        for _ in 0..draws {
+            seen[squared_distance_draw(&weights, rng.random::<f64>() * 10.0)] += 1;
+        }
+        assert_eq!(seen[2], 0);
+        for (i, p) in [(0, 0.1), (1, 0.4), (3, 0.5)] {
+            let got = f64::from(seen[i]) / f64::from(draws);
+            assert!((got - p).abs() < 0.02, "{i}: {got} against {p}");
+        }
+    }
+
+    /// Greedy k-means++ on 0, 1, 3 with two centres: 2 + floor(ln 2) = 2
+    /// candidates, the one leaving the lower potential kept, the first on a
+    /// tie. A first centre at 0 keeps 3 unless both draws give 1 (0.01); at 1
+    /// it keeps 3 unless both give 0 (0.04); at 3 both candidates leave
+    /// potential 1, so the first draw decides (0 with 9/13). The unordered pairs
+    /// {0,1}, {0,3} and {1,3} therefore have probabilities (0.01 + 0.04) / 3,
+    /// (0.99 + 9/13) / 3 and (0.96 + 4/13) / 3. The bound is four standard
+    /// errors or more for these fixed seeds.
+    #[test]
+    fn greedy_seeding_keeps_the_candidate_with_the_lowest_potential() {
         let x = array![[0.0], [1.0], [3.0]];
         let draws = 5000_u32;
         let mut seen = [0_u32; 3];
@@ -629,13 +712,19 @@ mod step_tests {
             seen[which] += 1;
         }
         let want = [
-            (0.1 + 0.2) / 3.0,
-            (0.9 + 9.0 / 13.0) / 3.0,
-            (0.8 + 4.0 / 13.0) / 3.0,
+            (0.01 + 0.04) / 3.0,
+            (0.99 + 9.0 / 13.0) / 3.0,
+            (0.96 + 4.0 / 13.0) / 3.0,
         ];
         for (count, p) in seen.into_iter().zip(want) {
             let got = f64::from(count) / f64::from(draws);
             assert!((got - p).abs() < 0.03, "{got} against {p}");
         }
+    }
+
+    #[test]
+    fn local_trials_follow_scikit_learn() {
+        let got: Vec<usize> = [1, 2, 3, 5, 8, 20].into_iter().map(local_trials).collect();
+        assert_eq!(got, [2, 2, 3, 3, 4, 4]);
     }
 }

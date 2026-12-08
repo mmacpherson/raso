@@ -206,8 +206,17 @@ probabilities = mixture.predict_proba(X)
 ```
 
 Rust exposes these methods under `raso::cluster`. These methods are serial and require no Rayon or
- native numerical libraries. K-means uses multiple k-means++ restarts and exposes
- Euclidean distances via `transform`. DBSCAN's radius includes boundary points
+ native numerical libraries. K-means uses multiple greedy k-means++ restarts
+ (scikit-learn's seeding: each centre after the first is the best of
+ `2 + floor(ln k)` squared-distance draws, by the potential it leaves) and exposes
+ Euclidean distances via `transform`. Each Gaussian-mixture restart starts from a
+ one-start k-means, unless all three initial parameters (`weights_init`, `means_init`
+ and `precisions_init`) are supplied. With full covariances and few points per component, a wrong
+ partition can have a higher likelihood than the true groups (on the playground's
+ five 10-D blobs, 48 points each: a lower bound of -13.684 against -13.864), so
+ choosing the best of several restarts can pick it, as maximum likelihood does;
+ better seeding makes the true groups likelier on each restart but does not change
+ that choice. DBSCAN's radius includes boundary points
  and the point itself; cosine distance between two zero vectors is zero, and
  between zero and nonzero vectors is one. Agglomerative clustering returns the
  full merge tree, even when only a subset of clusters is requested; Ward requires
