@@ -313,6 +313,11 @@ impl Umap {
             &mut rng,
             checkpoints,
         ))?;
+        // A finite learning rate can still make the steps overflow; a model,
+        // stopped early or not, never carries non-finite coordinates.
+        if embedding.iter().any(|v| !v.is_finite()) {
+            return Err(UmapError::NumericalOverflow.into());
+        }
         Ok(UmapModel {
             n_epochs_run: epochs,
             stopped_early,

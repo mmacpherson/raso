@@ -157,3 +157,37 @@ def test_umap_overflowing_neighbour_distances_raise() -> None:
     big = np.outer(np.arange(1, 11), [1e200, -1e200])
     with pytest.raises(ValueError, match="outside the finite f64 range"):
         UMAP(n_neighbors=3, n_epochs=1).fit(big)
+
+
+def _extreme_rate() -> tuple[np.ndarray, UMAP]:
+    """raso-dp9: ordinary data, a finite but enormous learning rate."""
+    i, j = np.meshgrid(np.arange(50), np.arange(3), indexing="ij")
+    x = ((i * 7 + j * 3) % 31).astype(float)
+    umap = UMAP(
+        n_neighbors=5,
+        init="random",
+        random_state=0,
+        n_epochs=10,
+        spread=0.1,
+        min_dist=0.0,
+        learning_rate=np.finfo(float).max,
+    )
+    return x, umap
+
+
+def test_umap_non_finite_embedding_raises() -> None:
+    """Overflowing optimiser steps raise instead of returning inf or NaN."""
+    x, umap = _extreme_rate()
+    with pytest.raises(ValueError, match="outside the finite f64 range"):
+        umap.fit(x)
+
+
+def test_umap_non_finite_embedding_after_a_stop_raises() -> None:
+    """A fit stopped early does not return a non-finite model either."""
+    x, umap = _extreme_rate()
+
+    def stop(p):
+        return "stop" if p.phase == "optimization" and p.step >= 2 else None
+
+    with pytest.raises(ValueError, match="outside the finite f64 range"):
+        umap.fit(x, callback=stop)
