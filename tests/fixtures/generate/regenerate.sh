@@ -22,6 +22,8 @@ py() {
 pacmap=(--with pacmap==0.9.1 --with faiss-cpu==1.16.0 --with numba==0.68.1)
 
 # Python first: it writes the inputs the R and Julia scripts read.
+# The eigensolver baseline (src/linalg/baseline.rs); also runs Rscript and julia as a cross-check.
+py eigen.py
 for script in pca truncated_svd mds kernel_pca isomap spectral ppca kmeans dbscan; do
     py "$script.py"
 done

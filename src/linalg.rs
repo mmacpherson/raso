@@ -141,6 +141,9 @@ pub(crate) fn solver_error<E: Interruptible>(
 }
 
 #[cfg(test)]
+mod baseline;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ndarray::array;

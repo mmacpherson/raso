@@ -65,6 +65,15 @@ lint-python: check-versions check-pins test-release-scripts
 test:
 	cargo test
 	cargo test --no-default-features
+	$(MAKE) test-eigen-parity
+
+# The eigensolver is serial, so both feature configurations must produce the same bits
+# on one platform. `cargo test` cannot compare across builds, so each prints a digest.
+test-eigen-parity:
+	@a=$$(cargo test --lib eigen_digest_for_feature_parity -- --ignored --nocapture 2>/dev/null | grep '^EIGEN-DIGEST'); \
+	b=$$(cargo test --no-default-features --lib eigen_digest_for_feature_parity -- --ignored --nocapture 2>/dev/null | grep '^EIGEN-DIGEST'); \
+	echo "default: $$a"; echo "serial:  $$b"; \
+	if [ -n "$$a" ] && [ "$$a" = "$$b" ]; then echo "eigensolver parity: identical"; else echo "eigensolver parity: DIFFERENT" >&2; exit 1; fi
 
 # Golden fixtures for the reference tests. These need uv, R 4.6.2 and Julia
 # 1.13.4, so they are not part of `make test`.
