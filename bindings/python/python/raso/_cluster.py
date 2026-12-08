@@ -117,6 +117,11 @@ class _ClusterEstimator(_Estimator):
 class KMeans(_ClusterEstimator):
     """Lloyd k-means with seeded k-means++ restarts and exact dense distances.
 
+    Seeding is greedy k-means++, as scikit-learn's: each centre after the first
+    is the best of 2 + floor(ln k) candidates drawn by squared distance, the one
+    leaving the lowest potential. Results for a seed differ from scikit-learn's,
+    whose random stream differs.
+
     init is "k-means++" or an array of shape (n_clusters, n_features) of starting
     centres. With an array, fit runs once and warns (as sklearn does) if n_init > 1.
     """

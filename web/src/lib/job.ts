@@ -51,5 +51,7 @@ export function jobSlot<Request, Reply>(
       handlers.failed(String(e));
     }
   }
-  return { start, cancel };
+  /** Whether a job is in flight. */
+  const active = () => current !== undefined;
+  return { start, cancel, active };
 }

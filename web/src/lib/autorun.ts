@@ -6,11 +6,11 @@
  * beside a Run button that says how long it will take, because a fit started by
  * every edit would waste the visitor's time and battery.
  *
- * How long a fit takes comes from the timing probe (estimate.ts) where the
- * method has a cost model and the table is big enough to probe. Below that, and
- * for methods whose time cannot be predicted from a sample (k-means, mixtures),
- * the rule is a row count per method, measured in this module's WebAssembly
- * build (see FAST_ROWS).
+ * Which is which depends on the method and the row count alone (see FAST_ROWS):
+ * at or under a method's count a change runs by itself; past it the page asks.
+ * The timing probe (estimate.ts) only supplies the time on the button. It never
+ * authorises a run: on CI an estimate once came out at least six times too low,
+ * for a cause that was not established, and the fit started unasked.
  */
 import type { ClusterMethod } from "./clustering";
 import { needsEstimate } from "./estimate";
@@ -73,10 +73,8 @@ export function decide(args: {
     ...(clusters(config.coloring) ? [config.coloring] : []),
   ];
   if (methods.every((m) => rows <= FAST_ROWS[m])) return { action: "run" };
-  if (needsEstimate(rows, config)) {
-    if (estimateMs !== null) return { action: estimateMs <= AUTO_RUN_MS ? "run" : "ask" };
-    return { action: estimating ? "wait" : "ask" };
-  }
+  // The button waits for the probe so that it can say how long the fit will take.
+  if (needsEstimate(rows, config) && estimateMs === null && estimating) return { action: "wait" };
   return { action: "ask" };
 }
 

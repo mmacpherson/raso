@@ -211,12 +211,15 @@ export function estimateRun(
       fit(model.iterations?.probe[1]);
       if (model.iterations && step.kind === "projection") {
         const wanted = step.options[model.iterations.option]!;
-        total += predict(
-          model,
-          input.nSamples,
-          model.iterations.probe.map((i) => time(i)),
-          wanted,
-        );
+        const [low, high] = model.iterations.probe;
+        // The per-iteration cost is the slope between two timings. A fit of more
+        // iterations that was not slower cannot be a real cost, and would read as
+        // free iterations (one way to get a far too low estimate): measure again, and give
+        // no estimate (the visitor is asked) if it still is not slower.
+        let timings = [time(low), time(high)];
+        if (!(timings[1] > timings[0])) timings = [time(low), time(high)];
+        if (!(timings[1] > timings[0])) return null;
+        total += predict(model, input.nSamples, timings, wanted);
       } else total += predict(model, input.nSamples, [time()]);
     } catch {
       return null;
