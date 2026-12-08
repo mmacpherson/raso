@@ -93,10 +93,12 @@ package. (The import initialises the NumPy C API, so no fit does.)
 
 See the [repository README](https://github.com/mmacpherson/raso#readme) for
 the cost of each method and the interactive WebAssembly demo,
-[methods and implementation notes](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/methods.md)
-for what each method computes, and the
-[migration guide](https://github.com/mmacpherson/raso/blob/v0.4.0/docs/migration-0.4.md)
-if you used 0.3.
+[methods and implementation notes](https://github.com/mmacpherson/raso/blob/v0.4.1/docs/methods.md)
+for what each method computes, the
+[migration guide](https://github.com/mmacpherson/raso/blob/v0.4.1/docs/migration-0.4.md)
+if you used 0.3, and the
+[0.4.1 notes](https://github.com/mmacpherson/raso/blob/v0.4.1/docs/migration-0.4.1.md)
+for the results that change from 0.4.0.
 
 ## Clustering
 

@@ -27,7 +27,7 @@ license-files = ["licenses/*"]
 name = "raso"
 readme = "README.md"
 requires-python = ">=3.11"
-version = "0.4.0"
+version = "0.4.1"
 
 [project.urls]
 Homepage = "https://github.com/mmacpherson/raso"
