@@ -1085,7 +1085,8 @@ fn a_nested_kmeans_stop_after_an_iteration_is_a_halt_not_a_model() {
 
 /// Codex's PR #33 case: restart 1's first EM step leaves a covariance that is
 /// not positive definite (reg_covar = 0), so its finalization fails after a
-/// stop there.
+/// stop there. Seed 7 since greedy k-means++ seeding (0.4.1); it was 6, and
+/// many seeds give such a restart.
 fn singular_restart() -> (Array2<f64>, GaussianMixture) {
     let x = ndarray::array![
         [6., 2.],
@@ -1111,7 +1112,7 @@ fn singular_restart() -> (Array2<f64>, GaussianMixture) {
         .max_iter(10)
         .tol(0.)
         .reg_covar(0.)
-        .random_state(6);
+        .random_state(7);
     (x, gmm)
 }
 
@@ -1150,7 +1151,7 @@ fn a_failed_finalization_after_a_stop_is_the_error_and_starts_no_restart() {
     // The same stop without a later restart: the ordinary error as well.
     let alone = gmm
         .clone()
-        .random_state(6u64.wrapping_add(0x9e37_79b9_7f4a_7c15))
+        .random_state(7u64.wrapping_add(0x9e37_79b9_7f4a_7c15))
         .n_init(1)
         .fit_with(x.view(), stop_after_units(Phase::Optimization, 1));
     assert!(

@@ -95,7 +95,11 @@ export const Hdbscan = Object.freeze({
 export interface KMeansOptions {
   /** Clusters (default 8), between 1 and the number of samples. */
   nClusters?: number;
-  /** k-means++ restarts (default 10); the lowest inertia is kept. */
+  /**
+   * Greedy k-means++ restarts (default 10); the lowest inertia is kept. Each
+   * centre after the first is the best of `2 + floor(ln k)` candidates drawn by
+   * squared distance, as in scikit-learn.
+   */
   nInit?: number;
   /** Lloyd iterations per run (default 300). */
   maxIter?: number;

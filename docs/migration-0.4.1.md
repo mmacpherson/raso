@@ -43,3 +43,27 @@ This is what these inputs show, not a guarantee for other data at 5 to 30.
 ([docs/methods.md](methods.md#neighbour-counts-and-the-reference-libraries)). It places new rows against the fitted
 embedding, so wherever the fit changes, transformed coordinates change too: in the comparison, `transform` on iris
 changed because the iris fit did.
+
+## k-means and Gaussian mixtures: greedy k-means++ seeding
+
+k-means++ seeding now follows scikit-learn's greedy rule (Rust, Python and JavaScript alike): each centre after the
+first is the best of `2 + floor(ln k)` candidates drawn with probability proportional to the squared distance to the
+nearest centre so far, the best being the one that leaves the lowest potential (the first on a tie). 0.4.0 drew one
+candidate per centre.
+
+**What changes for the same parameters and seed:**
+
+- `KMeans` with k-means++ seeding and `n_clusters` of 2 or more: the seeding draws more numbers from the seed's
+  stream, which can change later centres and subsequent restarts, so the result can differ, for any `n_init`;
+- `GaussianMixture` with its default start: each restart starts from a one-start k-means, so its result can differ
+  too.
+
+**What does not change:** `KMeans` with `n_clusters = 1` (no draws after the first centre) or with fixed starting
+centres (`init_centers`, Python `init=array`, JavaScript `initCenters`); `GaussianMixture` with `n_components = 1`, or
+given all three initial parameters (`weights_init`, `means_init` and `precisions_init`; with fewer, the rest are still
+estimated from a k-means start, which changes); every other estimator. No other method seeds through
+k-means.
+
+**Quality:** one start is far less likely to split a group. On the playground's five 10-D blobs, one start missed the
+groups for 6 of 400 seeds, against 76 in 0.4.0 (scikit-learn: 2; its random stream differs, so results agree
+statistically, not seed by seed). With the default `n_init` of 10, neither version missed in 400 seeds.

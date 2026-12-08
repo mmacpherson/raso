@@ -346,3 +346,69 @@ fn validation_and_refit_after_failure() {
     assert!(m.transform(array![[f64::NAN, 0.]].view()).is_err());
     assert_eq!(m.predict(Array2::zeros((0, 2)).view()).unwrap().len(), 0);
 }
+
+/// The playground's "10D Blobs" (web/src/lib/datasets.ts, makeHighDimBlobs):
+/// mulberry32(42), five centres uniform in [-7, 7)^10, 48 points each with
+/// N(0, 0.9^2) noise by Box-Muller. Ported; the last bits of `ln` and `cos`
+/// may differ from JavaScript's, which does not matter here.
+fn playground_blobs() -> (Array2<f64>, Vec<usize>) {
+    let mut a: u32 = 42;
+    let mut rng = move || {
+        a = a.wrapping_add(0x6d2b_79f5);
+        let mut t = (a ^ (a >> 15)).wrapping_mul(1 | a);
+        t = (t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t))) ^ t;
+        f64::from(t ^ (t >> 14)) / 4_294_967_296.0
+    };
+    let centres: Vec<Vec<f64>> = (0..5)
+        .map(|_| (0..10).map(|_| (rng() - 0.5) * 14.0).collect())
+        .collect();
+    let mut x = Array2::zeros((240, 10));
+    let mut truth = Vec::with_capacity(240);
+    for (c, centre) in centres.iter().enumerate() {
+        for i in 0..48 {
+            for (d, &mean) in centre.iter().enumerate() {
+                let u1 = rng().max(1e-12);
+                let u2 = rng();
+                let normal = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                x[[c * 48 + i, d]] = mean + normal * 0.9;
+            }
+            truth.push(c);
+        }
+    }
+    (x, truth)
+}
+
+/// Whether `labels` is the same partition as `truth` (up to renaming).
+fn same_partition(labels: &[i32], truth: &[usize]) -> bool {
+    let mut map = std::collections::HashMap::new();
+    let mut back = std::collections::HashMap::new();
+    labels
+        .iter()
+        .zip(truth)
+        .all(|(&l, &t)| *map.entry(l).or_insert(t) == t && *back.entry(t).or_insert(l) == l)
+}
+
+/// One k-means++ start (`n_init(1)`) on the playground's five 10D blobs,
+/// seeds 0 to 399. With plain k-means++ (raso 0.4.0) 76 of 400 starts missed
+/// the five groups (scikit-learn 1.9.1's greedy seeding: 2). Greedy seeding
+/// misses 6 of 400 here (the random streams differ from scikit-learn's); the
+/// bound of 12 fails plain seeding, which misses 76 again here, by a wide margin.
+#[test]
+fn one_greedy_start_recovers_the_playground_blobs() {
+    let (x, truth) = playground_blobs();
+    let missed = (0..400_u64)
+        .filter(|&seed| {
+            let labels = KMeans::new()
+                .n_clusters(5)
+                .n_init(1)
+                .random_state(seed)
+                .fit_predict(x.view())
+                .unwrap();
+            !same_partition(labels.as_slice().unwrap(), &truth)
+        })
+        .count();
+    assert!(
+        missed <= 12,
+        "{missed} of 400 starts missed the five groups"
+    );
+}
