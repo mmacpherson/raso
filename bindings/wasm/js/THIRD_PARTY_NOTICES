@@ -27,9 +27,9 @@ Crates
   rand_chacha 0.9.0            MIT OR Apache-2.0
   rand_core 0.9.5              MIT OR Apache-2.0
   rawpointer 0.2.1             MIT/Apache-2.0
-  serde 1.0.229                MIT OR Apache-2.0
+  serde 1.0.230                MIT OR Apache-2.0
   serde-wasm-bindgen 0.6.5     MIT
-  serde_core 1.0.229           MIT OR Apache-2.0
+  serde_core 1.0.230           MIT OR Apache-2.0
   slab 0.4.12                  MIT
   thiserror 2.0.21             MIT OR Apache-2.0
   unicode-ident 1.0.27         (MIT OR Apache-2.0) AND Unicode-3.0
@@ -819,8 +819,8 @@ Used by:
 ==============================================================================
 Used by:
   pin-project-lite 0.2.19 (LICENSE-MIT)
-  serde 1.0.229 (LICENSE-MIT)
-  serde_core 1.0.229 (LICENSE-MIT)
+  serde 1.0.230 (LICENSE-MIT)
+  serde_core 1.0.230 (LICENSE-MIT)
   thiserror 2.0.21 (LICENSE-MIT)
   unicode-ident 1.0.27 (LICENSE-MIT)
 ==============================================================================
@@ -1530,8 +1530,8 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 Used by:
-  serde 1.0.229 (LICENSE-APACHE)
-  serde_core 1.0.229 (LICENSE-APACHE)
+  serde 1.0.230 (LICENSE-APACHE)
+  serde_core 1.0.230 (LICENSE-APACHE)
   thiserror 2.0.21 (LICENSE-APACHE)
   unicode-ident 1.0.27 (LICENSE-APACHE)
 ==============================================================================
