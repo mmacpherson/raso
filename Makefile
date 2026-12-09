@@ -1,7 +1,7 @@
 default: test
 
 .PHONY: lint lint-python lint-msrv lint-doc lint-deny lint-python-binding semver test test-wasm test-python check-dist check-crate release-check \
-	fixtures fixtures-deps fixtures-check test-deep web-wasm test-web test-browser \
+	fixtures fixtures-deps fixtures-check test-deep test-eigen-parity web-wasm test-web test-browser \
 	check-versions test-npm-pack test-release-scripts
 
 lint: lint-python lint-msrv lint-doc lint-deny lint-python-binding
@@ -65,6 +65,18 @@ lint-python: check-versions check-pins test-release-scripts
 test:
 	cargo test
 	cargo test --no-default-features
+	$(MAKE) test-eigen-parity
+
+# The eigensolver is serial, so both feature configurations must produce the same bits
+# on one platform. `cargo test` cannot compare across builds, so each prints a digest.
+test-eigen-parity:
+	@set -e; \
+	a=$$(cargo test --lib eigen_digest_for_feature_parity -- --ignored --nocapture); \
+	b=$$(cargo test --no-default-features --lib eigen_digest_for_feature_parity -- --ignored --nocapture); \
+	a=$$(printf '%s\n' "$$a" | grep '^EIGEN-DIGEST' || true); \
+	b=$$(printf '%s\n' "$$b" | grep '^EIGEN-DIGEST' || true); \
+	echo "default: $$a"; echo "serial:  $$b"; \
+	if [ -n "$$a" ] && [ "$$a" = "$$b" ]; then echo "eigensolver parity: identical"; else echo "eigensolver parity: DIFFERENT" >&2; exit 1; fi
 
 # Golden fixtures for the reference tests. These need uv, R 4.6.2 and Julia
 # 1.13.4, so they are not part of `make test`.

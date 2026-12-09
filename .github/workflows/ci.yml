@@ -150,6 +150,8 @@ jobs:
       run: cargo test
     - name: Run tests (single-threaded, without rayon)
       run: cargo test --no-default-features
+    - name: Compare eigensolver output across feature configurations
+      run: make test-eigen-parity
     - name: Check wasm32-unknown-unknown build
       run: cargo check --no-default-features --target wasm32-unknown-unknown
     - name: Check the packaged crate's files and size

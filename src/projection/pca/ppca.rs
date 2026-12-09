@@ -954,6 +954,53 @@ mod tests {
     }
 
     #[test]
+    fn closed_form_classifies_both_sides_of_the_noise_cutoff() {
+        // The covariance's leading eigenvalue is 9 and its discarded
+        // eigenvalues are 4. Multiplying the second standard deviation by
+        // 1 + u gives a variance excess near 8u, against a cutoff of 72 eps.
+        for (ulps, keep) in [(4., false), (32., true)] {
+            let mut x = degenerate();
+            let factor = 1. + ulps * f64::EPSILON;
+            x.column_mut(1).mapv_inplace(|value| value * factor);
+            let model = Ppca::new().fit(x.view()).unwrap();
+            let scores = model.transform(x.view()).unwrap();
+            let rebuilt = model.inverse_transform(scores.view()).unwrap();
+            assert_eq!(scores.dim(), (8, 2));
+            assert_eq!(model.components().row(1).iter().any(|&v| v != 0.), keep);
+            for ((i, j), &value) in x.indexed_iter() {
+                let expected = if j == 0 || (j == 1 && keep) {
+                    value
+                } else {
+                    0.
+                };
+                assert!((rebuilt[[i, j]] - expected).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn em_finalization_classifies_both_sides_of_the_noise_cutoff() {
+        // W'W + noise I has largest variance 9. Use orthogonal loadings
+        // to set each small W'W eigenvalue independently of the solver.
+        let cutoff = 72. * f64::EPSILON;
+        for (factor, keep) in [(0.5, false), (2., true)] {
+            let variance = factor * cutoff;
+            let w = ndarray::array![[5.0_f64.sqrt(), 0.], [0., variance.sqrt()]];
+            let dropped = drop_noise_directions(&w, cutoff).unwrap();
+            let reconstruction = optimal_reconstruction(&w, 4., cutoff).unwrap();
+            assert!((reconstruction[[0, 0]] - 1.8).abs() < 1e-14);
+            if keep {
+                assert_eq!(dropped, w);
+                let expected = 1. + 4. / variance;
+                assert!((reconstruction[[1, 1]] / expected - 1.).abs() < 1e-14);
+            } else {
+                assert!(dropped.column(1).iter().all(|&v| v == 0.));
+                assert!(reconstruction.row(1).iter().all(|&v| v == 0.));
+            }
+        }
+    }
+
+    #[test]
     fn tolerance_scales_with_spectrum_and_size() {
         assert_eq!(noise_level_tolerance(8, 4, 9.0), 8.0 * f64::EPSILON * 9.0);
         assert_eq!(noise_level_tolerance(3, 50, 1.0), 50.0 * f64::EPSILON);
