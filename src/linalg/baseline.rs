@@ -21,7 +21,7 @@
 //! | residual `max|A V - V L|` | ratio to `n * eps * (n * max|A|)`, on a copy scaled by an exact power of two | [`C_RESIDUAL`] |
 //! | reconstruction `max|V L V^T - A|` | same ratio | [`C_RESIDUAL`] |
 //! | eigenvalue `|l - l_ref|` | ratio to `n * eps * max|l_ref|` | [`C_EIGENVALUE`] |
-//! | invariant subspace `max|P - P_ref|` | ratio to `n * eps * max|l_ref| / gap` | [`C_SUBSPACE`] |
+//! | invariant subspace `max|P - P_ref|` | ratio to `n * eps * max|l_ref| / gap`, or `n * eps` for the whole space | [`C_SUBSPACE`] |
 //!
 //! The constants, how much margin Jacobi has under each (and LAPACK, whose
 //! eigenvectors are also run through the checks), and the rule that they are
@@ -60,7 +60,7 @@ const C_ORTHO: f64 = 16.0;
 const C_RESIDUAL: f64 = 4.0;
 /// Eigenvalue error, in units of `n * EPS * max|l|`.
 const C_EIGENVALUE: f64 = 4.0;
-/// Invariant subspaces, in units of `n * EPS * max|l| / gap`.
+/// Invariant subspaces, in units of `n * EPS * max|l| / gap` or `n * EPS` for the whole space.
 const C_SUBSPACE: f64 = 16.0;
 /// Reference eigenvalues closer than this fraction of `max|l|` form one cluster.
 const CLUSTER_TOLERANCE: f64 = 1e-8;
@@ -113,7 +113,10 @@ fn solve(a: &Array2<f64>) -> Eig {
 }
 
 fn max_abs(a: &Array2<f64>) -> f64 {
-    a.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
+    a.iter().fold(0.0_f64, |m, v| {
+        assert!(v.is_finite(), "non-finite entry in a matrix bound");
+        m.max(v.abs())
+    })
 }
 
 /// `max|V^T V - I|` in units of `n * EPS`.
@@ -124,7 +127,9 @@ fn orthogonality(v: &Array2<f64>) -> f64 {
     for i in 0..n {
         for j in 0..n {
             let target = if i == j { 1.0 } else { 0.0 };
-            worst = worst.max((gram[[i, j]] - target).abs());
+            let error = (gram[[i, j]] - target).abs();
+            assert!(error.is_finite(), "non-finite orthogonality error");
+            worst = worst.max(error);
         }
     }
     worst / (n as f64 * EPS)
@@ -134,6 +139,13 @@ fn orthogonality(v: &Array2<f64>) -> f64 {
 /// `max|A|` in `[1, 2)`, in units of `n * EPS * (n * max|A_scaled|)`: no overflow or
 /// underflow of the check itself, and a bound that does not depend on the matrix's units.
 fn residual_and_reconstruction(a: &Array2<f64>, e: &Eig) -> (f64, f64) {
+    assert!(
+        e.values
+            .iter()
+            .chain(e.vectors.iter())
+            .all(|v| v.is_finite()),
+        "expected finite eigenpairs for a finite input"
+    );
     let n = a.nrows();
     let shift = exponent_of_max(a);
     let a_s = a.mapv(|x| times_pow2(x, -shift));
@@ -150,6 +162,7 @@ fn residual_and_reconstruction(a: &Array2<f64>, e: &Eig) -> (f64, f64) {
 /// `|l - l_ref|` in units of `n * EPS * max|l_ref|`; a zero spectrum must be returned exactly.
 fn eigenvalue_error(values: &[f64], reference: &[f64]) -> f64 {
     assert_eq!(values.len(), reference.len());
+    assert!(values.iter().chain(reference).all(|v| v.is_finite()));
     let scale = reference.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
     let worst = values
         .iter()
@@ -192,7 +205,7 @@ fn clusters(values: &[f64]) -> Vec<(usize, usize, f64)> {
 }
 
 /// Worst `max|P - P_ref|` over the resolved clusters, in units of
-/// `n * EPS * max|l| / gap`, and how many clusters were compared.
+/// `n * EPS * max|l| / gap` (or `n * EPS` for the whole space), and how many clusters were compared.
 fn subspace_error(candidate: &Eig, reference: &Reference) -> (f64, usize) {
     let Some(vectors) = &reference.vectors else {
         return (0.0, 0);
@@ -209,7 +222,11 @@ fn subspace_error(candidate: &Eig, reference: &Reference) -> (f64, usize) {
         let mine = candidate.vectors.slice(ndarray::s![.., first..=last]);
         let theirs = vectors.slice(ndarray::s![.., first..=last]);
         let difference = mine.dot(&mine.t()) - theirs.dot(&theirs.t());
-        let unit = n as f64 * EPS * scale / gap;
+        let unit = if gap.is_infinite() {
+            n as f64 * EPS
+        } else {
+            n as f64 * EPS * scale / gap
+        };
         worst = worst.max(max_abs(&difference) / unit);
     }
     (worst, compared)
@@ -248,6 +265,28 @@ fn check(name: &str, r: Ratios) {
     );
     assert!(r.eigenvalue <= C_EIGENVALUE, "{name}: eigenvalues {r:?}");
     assert!(r.subspace <= C_SUBSPACE, "{name}: subspaces {r:?}");
+}
+
+fn check_exact_diagonal_pairs(diagonal: &[f64], e: &Eig) {
+    let n = diagonal.len();
+    assert_eq!(e.values.len(), n);
+    assert_eq!(e.vectors.dim(), (n, n));
+    let mut seen_rows = vec![false; n];
+    for (value, column) in e.values.iter().zip(e.vectors.columns()) {
+        let mut nonzero = column
+            .iter()
+            .enumerate()
+            .filter(|&(_, &entry)| entry != 0.0);
+        let (row, entry) = nonzero.next().expect("eigenvector is a coordinate axis");
+        assert_eq!(entry.abs(), 1.0);
+        assert!(nonzero.next().is_none());
+        assert!(!seen_rows[row], "a coordinate axis is used twice");
+        assert_eq!(
+            *value, diagonal[row],
+            "eigenvalue must match the selected diagonal entry"
+        );
+        seen_rows[row] = true;
+    }
 }
 
 // ------------------------------------------------------------------ references
@@ -536,6 +575,24 @@ fn every_reference_case_meets_every_bound() {
 }
 
 #[test]
+fn bounds_reject_non_finite_eigenpairs_for_a_finite_input() {
+    let (a, reference) = two_by_two(2.0, 1.0, -1.0);
+    let valid = solve(&a);
+    for invalid in [
+        Eig {
+            values: vec![f64::NAN; 2],
+            vectors: valid.vectors.clone(),
+        },
+        Eig {
+            values: valid.values,
+            vectors: Array2::from_elem((2, 2), f64::NAN),
+        },
+    ] {
+        assert!(catch_unwind(|| measure(&a, &invalid, &reference)).is_err());
+    }
+}
+
+#[test]
 fn reference_eigenvectors_meet_the_same_orthogonality_and_residual_bounds() {
     // The LAPACK vectors are held to the bounds the solver is held to: a bound LAPACK
     // itself could not meet would be measuring the reference, not the solver.
@@ -613,6 +670,23 @@ fn the_identity_has_one_cluster_and_any_orthonormal_basis_is_valid() {
 }
 
 #[test]
+fn the_whole_space_projector_allows_roundoff_in_an_orthonormal_rotation() {
+    let a = Array2::eye(2);
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let e = Eig {
+        values: vec![1.0; 2],
+        vectors: array![[c, -c], [c, c]],
+    };
+    let reference = Reference {
+        values: vec![1.0; 2],
+        vectors: Some(a.clone()),
+    };
+    let r = measure(&a, &e, &reference);
+    assert!(r.subspace > 0.0, "the rotated projector has roundoff");
+    check("rotated identity", r);
+}
+
+#[test]
 fn a_multiple_of_the_identity_plus_a_tiny_perturbation_stays_orthonormal_and_close() {
     let n = 9;
     for (c, delta) in [(1.0, 1e-14), (-3.0, 1e-12), (1e10, 1e-6)] {
@@ -669,15 +743,7 @@ fn graded_diagonal_matrices_keep_every_eigenvalue_exactly() {
         let shuffled: Vec<f64> = (0..n).map(|i| diagonal[(i * 7 + 3) % n]).collect();
         let a = Array2::from_diag(&Array1::from(shuffled.clone()));
         let e = solve(&a);
-        let mut expected = shuffled;
-        expected.sort_by(f64::total_cmp);
-        assert_eq!(e.values, expected, "graded over {orders} orders");
-        // Every column is a coordinate axis.
-        for c in 0..n {
-            let column = e.vectors.column(c);
-            assert_eq!(column.iter().filter(|v| v.abs() == 1.0).count(), 1);
-            assert_eq!(column.iter().filter(|v| **v == 0.0).count(), n - 1);
-        }
+        check_exact_diagonal_pairs(&shuffled, &e);
     }
 }
 
@@ -769,17 +835,17 @@ fn matrices_that_are_already_diagonal_in_any_order_come_back_exactly() {
     // signed coordinate axes. The order the solver returns them in is not pinned.
     let diagonal = [5.0, -2.0, 0.0, 3.25, -2.0, 1e-300, 7.0];
     let a = Array2::from_diag(&Array1::from(diagonal.to_vec()));
-    let (values, vectors) = symmetric_eigen(a).expect("converges");
-    let mut got: Vec<f64> = values.to_vec();
-    got.sort_by(f64::total_cmp);
-    let mut want = diagonal.to_vec();
-    want.sort_by(f64::total_cmp);
-    assert_eq!(got, want);
-    for c in 0..diagonal.len() {
-        let axes = vectors.column(c).iter().filter(|v| v.abs() == 1.0).count();
-        let zeros = vectors.column(c).iter().filter(|v| **v == 0.0).count();
-        assert_eq!((axes, zeros), (1, diagonal.len() - 1));
-    }
+    check_exact_diagonal_pairs(&diagonal, &solve(&a));
+}
+
+#[test]
+#[should_panic(expected = "eigenvalue must match the selected diagonal entry")]
+fn the_exact_diagonal_check_rejects_swapped_eigenvalues() {
+    let e = Eig {
+        values: vec![-1.0, 2.0],
+        vectors: Array2::eye(2),
+    };
+    check_exact_diagonal_pairs(&[2.0, -1.0], &e);
 }
 
 #[test]
@@ -1018,6 +1084,7 @@ fn a_stop_at_the_first_a_middle_and_the_last_event_returns_halt_and_no_result() 
 fn a_stop_at_every_event_halts_there() {
     let a = lcg_symmetric(6, 8);
     let events = count_events(&a);
+    assert!(events > 0, "the nontrivial solve must report progress");
     for index in 0..events {
         let (result, seen) = stopped_at(&a, index);
         assert!(matches!(result, Err(Inner::Halt)), "event {index}");

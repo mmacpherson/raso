@@ -1,4 +1,6 @@
-"""Symmetric-eigenproblem fixtures for the solver's baseline suite (src/linalg/baseline.rs).
+"""Symmetric-eigenproblem fixtures for the solver's baseline suite.
+
+The tests are in src/linalg/baseline.rs.
 
 Run from the repository root:
 
@@ -44,7 +46,7 @@ def orthogonal(rng, n):
 
 
 def swiss_roll_gram(rng, n):
-    """Centred Gram matrix of n points of a swiss roll: rank 2 to 3 plus noise-level zeros."""
+    """Centred Gram matrix of n swiss roll points, rank 2 to 3 plus near-zeros."""
     t = 1.5 * np.pi * (1 + 2 * rng.random(n))
     x = np.stack([t * np.cos(t), 21 * rng.random(n), t * np.sin(t)], axis=1)
     x = x - x.mean(axis=0)
@@ -58,12 +60,20 @@ def cases():
     x = rng.normal(size=(60, 30))
     yield "gram_30", x.T @ x
     q = orthogonal(rng, 24)
-    lam = np.concatenate([np.full(8, 3.0), np.full(8, 3.0) + 1e-9 * np.arange(8), np.full(8, -2.0)])
+    lam = np.concatenate(
+        [np.full(8, 3.0), np.full(8, 3.0) + 1e-9 * np.arange(8), np.full(8, -2.0)]
+    )
     yield "clustered_24", symmetrize(q @ np.diag(lam) @ q.T)
     q = orthogonal(rng, 14)
-    yield "graded_12_orders", symmetrize(q @ np.diag(10.0 ** -np.linspace(0, 12, 14)) @ q.T)
+    yield (
+        "graded_12_orders",
+        symmetrize(q @ np.diag(10.0 ** -np.linspace(0, 12, 14)) @ q.T),
+    )
     q = orthogonal(rng, 20)
-    yield "graded_30_orders", symmetrize(q @ np.diag(10.0 ** -np.linspace(0, 30, 20)) @ q.T)
+    yield (
+        "graded_30_orders",
+        symmetrize(q @ np.diag(10.0 ** -np.linspace(0, 30, 20)) @ q.T),
+    )
     q = orthogonal(rng, 25)
     yield "indefinite_25", symmetrize(q @ np.diag(np.linspace(-5, 7, 25)) @ q.T)
     w = np.abs(rng.normal(size=(30, 30)))
@@ -77,7 +87,11 @@ def cases():
     yield "normalised_laplacian_30", symmetrize(laplacian)
     yield "swiss_roll_gram_50", symmetrize(swiss_roll_gram(rng, 50))
     n = 18
-    t = np.diag(rng.normal(size=n)) + np.diag(rng.normal(size=n - 1), 1) + np.diag(rng.normal(size=n - 1), -1)
+    t = (
+        np.diag(rng.normal(size=n))
+        + np.diag(rng.normal(size=n - 1), 1)
+        + np.diag(rng.normal(size=n - 1), -1)
+    )
     yield "tridiagonal_18", symmetrize(t)
 
 
@@ -96,8 +110,9 @@ def crosscheck(a, values):
             [
                 "Rscript",
                 "-e",
-                'm <- as.matrix(read.csv(commandArgs(TRUE)[1], header = FALSE));'
-                'cat(sprintf("%.17g", sort(eigen(m, symmetric = TRUE, only.values = TRUE)$values)), sep = "\\n")',
+                "m <- as.matrix(read.csv(commandArgs(TRUE)[1], header = FALSE));"
+                'cat(sprintf("%.17g", sort(eigen(m, symmetric = TRUE, '
+                'only.values = TRUE)$values)), sep = "\\n")',
                 path,
             ],
             check=True,
@@ -110,7 +125,7 @@ def crosscheck(a, values):
                 "julia",
                 "-e",
                 "using LinearAlgebra, DelimitedFiles; m = readdlm(ARGS[1], ','); "
-                'for v in sort(eigvals(Symmetric(m))) println(string(v)) end',
+                "for v in sort(eigvals(Symmetric(m))) println(string(v)) end",
                 path,
             ],
             check=True,
@@ -118,19 +133,31 @@ def crosscheck(a, values):
             text=True,
         )
         j_values = np.array([float(x) for x in j.stdout.split()])
-    worst = max(np.abs(r_values - values).max(), np.abs(j_values - values).max()) / scale
+    worst = (
+        max(np.abs(r_values - values).max(), np.abs(j_values - values).max()) / scale
+    )
     if worst > CROSSCHECK_TOLERANCE:
         sys.exit(f"cross-check disagrees: {worst:e} relative to the largest eigenvalue")
 
 
 def versions():
-    r = subprocess.run(["Rscript", "-e", "cat(as.character(getRversion()))"], check=True, capture_output=True, text=True)
-    j = subprocess.run(["julia", "-e", "print(VERSION)"], check=True, capture_output=True, text=True)
+    r = subprocess.run(
+        ["Rscript", "-e", "cat(as.character(getRversion()))"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    j = subprocess.run(
+        ["julia", "-e", "print(VERSION)"], check=True, capture_output=True, text=True
+    )
     return r.stdout.strip(), j.stdout.strip()
 
 
 def wilkinson_plus(n=21, digits=40):
-    """Eigenvalues of W_n^+ (diagonal |m - i|, off-diagonals 1) by Sturm bisection in decimal."""
+    """Eigenvalues of W_n^+ by decimal Sturm bisection.
+
+    The diagonal is |m - i| and the off-diagonals are 1.
+    """
     decimal.getcontext().prec = digits + 10
     m = (n - 1) // 2
     diagonal = [decimal.Decimal(abs(m - i)) for i in range(n)]
@@ -148,7 +175,10 @@ def wilkinson_plus(n=21, digits=40):
 
     values = []
     for k in range(n):
-        low, high = decimal.Decimal(-3), decimal.Decimal(2 * m + 3)  # Gershgorin: |l - d_i| <= 2
+        low, high = (
+            decimal.Decimal(-3),
+            decimal.Decimal(2 * m + 3),
+        )  # Gershgorin: |l - d_i| <= 2
         for _ in range(200):
             mid = (low + high) / 2
             if below(mid) > k:
@@ -166,7 +196,8 @@ packages = {
     "lapack_driver": "dsyev (scipy.linalg.eigh, driver='ev')",
     "R": r_version,
     "julia": julia_version,
-    "cross_check": "R eigen(symmetric=TRUE) and Julia eigvals(Symmetric) agree to 1e-12 of the largest eigenvalue; "
+    "cross_check": "R eigen(symmetric=TRUE) and Julia eigvals(Symmetric) agree to "
+    "1e-12 of the largest eigenvalue; "
     "all three are LAPACK front ends, one numerical oracle, not independent ones",
 }
 
