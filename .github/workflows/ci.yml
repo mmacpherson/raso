@@ -185,7 +185,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc   # master
       with:
         toolchain: stable
-    - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960   # v2.90.13
+    - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd   # v2.91.13
       with:
         tool: cargo-semver-checks
     - name: Report API changes since the latest release
